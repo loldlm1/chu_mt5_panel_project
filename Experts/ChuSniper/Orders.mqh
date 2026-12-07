@@ -145,6 +145,7 @@ bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const doub
    if(!TradePermissionsAllowed()){csmPanelStatus="Trading no permitido";return false;}
    if(!OrderCheck(request,check) || check.retcode!=0)
    {csmPanelStatus=StringFormat("%s: rechazo previo %u %s",caption,check.retcode,check.comment);return false;}
+   if(!ChuRequireEntryLicense()) return false;
    bool sent=OrderSend(request,result);
    bool accepted=sent && (result.retcode==TRADE_RETCODE_DONE || result.retcode==TRADE_RETCODE_DONE_PARTIAL ||
                           result.retcode==TRADE_RETCODE_PLACED);
@@ -170,6 +171,7 @@ bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const doub
 // One market request per deliberate click; draft and management side stay intact.
 void SubmitQuickMarket(const int direction)
 {
+   if(!ChuRequireEntryLicense()) return;
    string side=direction>0?"BUY":"SELL";
    if(!TradePermissionsAllowed()){csmPanelStatus=side+": trading no permitido";return;}
    BrokerRules b;MqlTick q;
@@ -241,6 +243,7 @@ void PrepareOrder(int dir)
 }
 void SubmitOrder()
 {
+   if(!ChuRequireEntryLicense()) return;
    if(!TradePermissionsAllowed()){csmPanelStatus="Trading no permitido";return;}
    if(!orderPrepared){csmPanelStatus="Prepara una orden";return;}
    bool adjusted=false;BrokerRules b;MqlTick q;ENUM_ORDER_TYPE type;
@@ -318,6 +321,7 @@ bool PendingFrozen(const double entry,const double market,const BrokerRules &b)
 
 void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const double expectedEntry,const double expectedSL,const double expectedTP)
 {
+   if(!ChuRequireEntryLicense()) return;
    if(!TradePermissionsAllowed())
    {
       csmPanelStatus="Pendientes: trading no permitido";
@@ -390,6 +394,7 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
          (ENUM_ORDER_TYPE_TIME)OrderGetInteger(ORDER_TYPE_TIME)!=timeType ||
          (datetime)OrderGetInteger(ORDER_TIME_EXPIRATION)!=expiration)
       {csmPanelStatus="Pendiente cambio en broker";return;}
+      if(!ChuRequireEntryLicense()) return;
       bool changed=OrderSend(modify,result);
       if(changed && (result.retcode==TRADE_RETCODE_DONE || result.retcode==TRADE_RETCODE_NO_CHANGES))
       {
@@ -443,6 +448,7 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
       PendingFrozen(price,buy?latest.ask:latest.bid,fresh) ||
       !PendingLevelValid(newType,price,stop,target,latest,fresh,reason))
    {csmPanelStatus="Pendiente conservada: condiciones cambiaron";return;}
+   if(!ChuRequireEntryLicense()) return;
    if(!trade.OrderDelete(ticket) || trade.ResultRetcode()!=TRADE_RETCODE_DONE)
    {
       csmPanelStatus="Pendiente original no eliminada: "+trade.ResultRetcodeDescription();
@@ -450,6 +456,12 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
    }
    // Send exactly the request that passed OrderCheck, preserving magic/expiry/comment.
    MqlTradeResult result={};
+   if(!ChuRequireEntryLicense())
+   {
+      csmPanelStatus=StringFormat("ALERTA: #%I64u eliminada; licencia no valida; nueva NO creada",ticket);
+      Print("Chu Sniper Manager: ",csmPanelStatus);
+      return;
+   }
    bool placed=OrderSend(request,result);
    if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE))
    {

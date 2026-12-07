@@ -17,7 +17,9 @@ int ResolveManualBE(const int direction,const MqlTick &q,const BrokerRules &b,
 {
    if(!BEPriceCrossed(direction,q,wanted)) return 5;
    if((b.orderModes&SYMBOL_ORDER_SL)==0) return 0;
-   return ResolvePositionStop(direction,q,b,wanted,oldSL,oldTP,true,level,true);
+   int decision=ResolvePositionStop(direction,q,b,wanted,oldSL,oldTP,true,level,true);
+   if((decision==1 || decision==2) && !ChuStopPermitted(chuLicenseStatus,direction,oldSL,level)) return 0;
+   return decision;
 }
 // Outcome 5: requested manual BE has not been crossed.
 int ApplyResolvedStop(const ulong ticket,const double wanted,const bool allowExactRetreat,
@@ -37,6 +39,7 @@ int ApplyResolvedStop(const ulong ticket,const double wanted,const bool allowExa
    if(!SelectManagedTicket(ticket) ||
       PriceChanged(PositionGetDouble(POSITION_SL),oldSL,b) ||
       PriceChanged(PositionGetDouble(POSITION_TP),oldTP,b)) return -1;
+   if(!ChuRequireProtectiveStop(dir,oldSL,level)) return 0;
    if(!trade.PositionModify(ticket,level,oldTP) || !TradeResultCompleted())
    {
       PrintFormat("CSM SL #%I64u: %s",ticket,trade.ResultRetcodeDescription());

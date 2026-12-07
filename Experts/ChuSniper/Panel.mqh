@@ -279,13 +279,13 @@ void RenderPanel()
    ClampPanelGeometry();
    int x=8,y=7;
    DrawPanelObject("bg",OBJ_RECTANGLE_LABEL,0,0,460,PanelBaseHeight(),"",PanelBackground(),PanelBorder());
-   DrawPanelButton("title",x,y,407,"Chu Sniper Manager | v0.17.0 | "+AccountModeCaption()+(SupportedTradingAccount()?"":" (solo vista)"));
+   DrawPanelButton("title",x,y,407,"Chu Sniper | v0.18.0 | "+AccountModeCaption()+" | "+ChuLicenseCaption(chuLicenseStatus)+(SupportedTradingAccount()?"":" (solo vista)"));
    DrawPanelButton("minimize",x+412,y,32,panelMinimized?"+":"-");
    y+=29;
    MqlTick quickQuote;
    bool hasQuote=SymbolInfoTick(_Symbol,quickQuote) && quickQuote.bid>0 && quickQuote.ask>=quickQuote.bid;
-   DrawPanelObject("quickSell",OBJ_BUTTON,x,y,219,CSM_QUICK_HEIGHT,QuickQuoteCaption(false,quickQuote,hasQuote),sellColor,textColor);
-   DrawPanelObject("quickBuy",OBJ_BUTTON,x+225,y,219,CSM_QUICK_HEIGHT,QuickQuoteCaption(true,quickQuote,hasQuote),buyColor,textColor);
+   DrawPanelObject("quickSell",OBJ_BUTTON,x,y,219,CSM_QUICK_HEIGHT,QuickQuoteCaption(false,quickQuote,hasQuote),chuLicenseStatus==CHU_LICENSE_VALID?sellColor:CSM_PANEL_NAVY,textColor);
+   DrawPanelObject("quickBuy",OBJ_BUTTON,x+225,y,219,CSM_QUICK_HEIGHT,QuickQuoteCaption(true,quickQuote,hasQuote),chuLicenseStatus==CHU_LICENSE_VALID?buyColor:CSM_PANEL_NAVY,textColor);
    y+=CSM_QUICK_HEIGHT+4;
    // Draw inputs before the quick summary, even if hidden in compact mode.
    DrawPanelInput("riskval",x+319,123+CSM_QUICK_EXTRA,125,savedRiskText);
@@ -344,7 +344,7 @@ void RenderPanel()
       (orderPrepared?(stopDistancePoints==0?"SIN SL | lote/niveles invalidos":"Niveles/riesgo invalidos; revisa o confirma ajuste"):"Prepara la orden y ajusta los niveles");
    DrawPanelButton("preview",x,y,444,draftCaption,orderPrepared && stopDistancePoints==0?highlightColor:CSM_PANEL_NAVY);
    y+=29;
-   DrawPanelButton("send",x,y,444,orderPrepared?"Confirmar "+OrderTypeCaption(type):"Confirmar orden",valid?buyColor:CSM_PANEL_NAVY);
+   DrawPanelButton("send",x,y,444,chuLicenseStatus==CHU_LICENSE_VALID?(orderPrepared?"Confirmar "+OrderTypeCaption(type):"Confirmar orden"):ChuLicenseCaption(chuLicenseStatus),valid && chuLicenseStatus==CHU_LICENSE_VALID?buyColor:CSM_PANEL_NAVY);
    y+=29;
    string trailCaption=trailingMode?StringFormat("Trailing 1R | sin SL %d | desconocido %d",trailingNoSL,trailingUnknown):"Trailing: Apagado";
    DrawPanelButton("trail",x,y,444,trailCaption,trailingMode?highlightColor:CSM_PANEL_NAVY);
