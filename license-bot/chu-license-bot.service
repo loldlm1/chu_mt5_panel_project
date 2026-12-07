@@ -5,7 +5,7 @@ After=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
-Type=simple
+Type=exec
 User=chu-license
 Group=chu-license
 EnvironmentFile=/etc/chu-license/.env

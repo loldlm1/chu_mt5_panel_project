@@ -59,7 +59,11 @@ chmod 0600 "$config/.env"
 chown root:chu-license "$config/private.pem" "$config/public.pem"
 chmod 0640 "$config/private.pem"
 chmod 0644 "$config/public.pem"
-/usr/bin/python3 -m venv --system-site-packages --without-pip "$app/venv"
+# Runtime files are public code, not secrets. Keep umask 077 for configuration.
+(umask 022; /usr/bin/python3 -m venv --system-site-packages --without-pip "$app/venv")
+# Repair restrictive permissions from earlier installations, without touching /etc.
+chmod -R a+rX "$app/venv"
+runuser -u chu-license -- "$app/venv/bin/python" -s -E -B -c 'from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey' || fail 'Service account cannot execute the Python runtime.'
 for f in bot.py licensing.py setup_keys.py; do install -o root -g root -m 0644 "$source_dir/$f" "$app/$f"; done
 install -o root -g root -m 0644 "$source_dir/chu-license-bot.service" /etc/systemd/system/chu-license-bot.service
 systemctl daemon-reload
