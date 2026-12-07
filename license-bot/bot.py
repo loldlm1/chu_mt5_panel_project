@@ -110,6 +110,19 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def read_response(response):
+    raw = response.read(2_000_001)
+    if len(raw) > 2_000_000:
+        raise TelegramError()
+    headers = getattr(response, 'headers', None)
+    if headers is not None and not headers.get('Transfer-Encoding'):
+        length = headers.get('Content-Length')
+        # Bounded HTTPResponse.read(n) can return early EOF without raising.
+        if length is not None and (not re.fullmatch(r'[0-9]{1,10}', length) or int(length) != len(raw)):
+            raise TelegramError()
+    return raw
+
+
 class Telegram:
     def __init__(self, token):
         self._url = f'https://api.telegram.org/bot{token}/'
@@ -124,16 +137,19 @@ class Telegram:
         try:
             try:
                 with self._opener.open(req, timeout=45) as response:
-                    raw = response.read(2_000_001)
+                    raw = read_response(response)
             except HTTPError as exc:
                 status = exc.code
                 with exc:
-                    raw = exc.read(2_000_001)
-            if len(raw) > 2_000_000:
-                raise TelegramError()
-            obj = json.loads(raw)
+                    raw = read_response(exc)
+            try:
+                obj = json.loads(raw)
+            except (ValueError, RecursionError):
+                # Preserve status for complete but unparseable error bodies.
+                raise TelegramError(code=status) from None
             if not isinstance(obj, dict):
-                raise TelegramError()
+                # The complete error body has no Bot API object, but HTTP status is known.
+                raise TelegramError(code=status)
             if status or obj.get('ok') is not True:
                 params = obj.get('parameters')
                 raise TelegramError(params.get('retry_after', 0) if isinstance(params, dict) else 0, status or obj.get('error_code', 0))

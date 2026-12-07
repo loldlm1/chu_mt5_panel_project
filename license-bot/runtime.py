@@ -4,9 +4,11 @@ Run with Python -I -S -B. Only the distribution package path is added; no
 site initialization, user packages, .pth files, or inherited PYTHONPATH.
 """
 import grp
+import importlib.machinery
 import importlib.util
 import os
 import pwd
+import re
 import stat
 import subprocess
 import sys
@@ -18,6 +20,7 @@ APP = Path('/opt/chu-license')
 DIST = Path('/usr/lib/python3/dist-packages')
 MIN_CRYPTO = '46.0.5-1ubuntu2.2'
 UNIT = Path('/etc/systemd/system/chu-license-bot.service')
+UNIT_CGROUP = '0::/system.slice/chu-license-bot.service'
 MODULES = ('licensing', 'bot', 'setup_keys')
 
 
@@ -59,6 +62,45 @@ def check_local_nss(text):
         raise HostCheckError('Unsupported NSS identity sources; dedicated local accounts required.')
 
 
+def check_process_credentials(uid, gid, proc=Path('/proc')):
+    """Reject live credentials left behind by a previously shared UID/GID.
+
+    Inspect threads as well as leaders, including saved and filesystem IDs.
+    Only root and the dedicated systemd service may hold the identity. The
+    installer assumes a trusted host administrator, not concurrent UID/GID
+    changes; recovery from a known collision requires ending old sessions.
+    """
+    if not (proc / '1/task/1/status').is_file():
+        raise HostCheckError('Cannot inspect host process credentials.')
+    for process in proc.iterdir():
+        if not process.name.isdecimal():
+            continue
+        try:
+            threads = list((process / 'task').iterdir())
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # Exited while enumerating /proc.
+        for thread in threads:
+            try:
+                fields = dict(line.split(':', 1) for line in (thread / 'status').read_text().splitlines() if ':' in line)
+                uids = set(map(int, fields['Uid'].split()))
+                gids = set(map(int, fields['Gid'].split()))
+                groups = set(map(int, fields['Groups'].split()))
+                if len(fields['Uid'].split()) != 4 or len(fields['Gid'].split()) != 4:
+                    raise HostCheckError('Cannot inspect host process credentials.')
+                if uids == {0} or (uid not in uids and gid not in gids | groups):
+                    continue
+                if (uids == {uid} and gids == {gid} and groups <= {gid}
+                        and UNIT_CGROUP in (thread / 'cgroup').read_text().splitlines()):
+                    continue
+                raise HostCheckError('Service credentials retained by another process; end stale sessions before installing.')
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            except (KeyError, ValueError) as exc:
+                if isinstance(exc, HostCheckError):
+                    raise
+                raise HostCheckError('Cannot inspect host process credentials.') from None
+
+
 def check_identity():
     check_local_nss(Path('/etc/nsswitch.conf').read_text())
     service, group = pwd.getpwnam(NAME), grp.getgrnam(NAME)
@@ -71,6 +113,7 @@ def check_identity():
                  if len(parts := line.split(':')) >= 2)
     if not (local_user and local_group and locked):
         raise HostCheckError('Service identity must be local and password locked.')
+    check_process_credentials(service.pw_uid, group.gr_gid)
     return group.gr_gid
 
 
@@ -96,8 +139,29 @@ def existing(path, **kwargs):
         safe_node(path, **kwargs)
 
 
+def reject_mounts(roots, mountinfo):
+    """Check mount paths, not device IDs: same-device bind mounts also count."""
+    lines = mountinfo.splitlines()
+    if not lines:
+        raise HostCheckError('Cannot inspect mount inventory.')
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 10 or '-' not in fields[6:]:
+            raise HostCheckError('Cannot inspect mount inventory.')
+        path = Path(re.sub(r'\\(040|011|012|134)', lambda match: chr(int(match[1], 8)), fields[4]))
+        if not path.is_absolute():
+            raise HostCheckError('Cannot inspect mount inventory.')
+        if any(path.is_relative_to(root) for root in roots):
+            raise HostCheckError('Unexpected mount in application/runtime tree; inspect before reinstalling.')
+
+
+def check_mounts(*roots):
+    reject_mounts(tuple(Path(root) for root in roots), Path('/proc/self/mountinfo').read_text())
+
+
 def check_install_paths(gid):
     # Before granting the service group access or writing any existing path.
+    check_mounts(APP)
     for path in (CONFIG, APP, UNIT):
         safe_parents(path)
     existing(CONFIG, directory=True, groups={0, gid}, modes={0o700, 0o750})
@@ -124,17 +188,50 @@ def command(*args):
     return result.stdout.strip()
 
 
-def package_owns(path):
+def package_owns(path, expected="python3-cryptography"):
     answer = command('/usr/bin/dpkg-query', '-S', str(path))
     owners = [line.rsplit(': ', 1) for line in answer.splitlines()]
     if not owners or any(len(parts) != 2 or parts[1] != str(path)
-            or parts[0].split(':', 1)[0] != 'python3-cryptography' for parts in owners):
-        raise HostCheckError('Effective cryptography module is not owned by the Ubuntu package.')
+            or (expected is not None and parts[0].split(':', 1)[0] != expected) for parts in owners):
+        raise HostCheckError('Effective module is not owned by the expected Ubuntu package.')
 
 
 def check_crypto_origin(path, dist=DIST):
     if Path(path).resolve() != (dist / 'cryptography' / '__init__.py').resolve():
         raise HostCheckError('Unexpected cryptography import origin.')
+
+
+class DistributionImports:
+    """Validate each imported distro file before its loader executes it.
+
+    Trust the OS-owned standard library/native loader as part of the host.
+    Check transitive Python/native extensions from DIST, not every unrelated
+    installed package. The guard stays active for lazy imports after startup.
+    """
+    def __init__(self, dist):
+        self.dist = Path(dist)
+
+    def find_spec(self, fullname, path=None, target=None):
+        spec = importlib.machinery.PathFinder.find_spec(fullname, path, target)
+        if spec is None:
+            return None
+        origin = Path(spec.origin) if spec.origin else None
+        if origin is not None and origin.is_relative_to(self.dist):
+            safe_parents(origin)
+            safe_node(origin)
+            expected = 'python3-cryptography' if fullname == 'cryptography' or fullname.startswith('cryptography.') else None
+            package_owns(origin, expected)
+            # -B disables writing bytecode, not reading an existing cache.
+            if spec.cached and os.path.lexists(spec.cached):
+                cached = Path(spec.cached)
+                safe_parents(cached)
+                safe_node(cached)
+        for location in spec.submodule_search_locations or ():
+            directory = Path(location)
+            if directory.is_relative_to(self.dist):
+                safe_parents(directory)
+                safe_node(directory, directory=True)
+        return spec
 
 
 def distribution_crypto():
@@ -149,6 +246,8 @@ def distribution_crypto():
     package_owns(package / '__init__.py')
     version = command('/usr/bin/dpkg-query', '-W', '-f=${Version}', 'python3-cryptography')
     command('/usr/bin/dpkg', '--compare-versions', version, 'ge', MIN_CRYPTO)
+    # Insert before PathFinder, after builtin/frozen importers. No site hooks.
+    sys.meta_path.insert(sys.meta_path.index(importlib.machinery.PathFinder), DistributionImports(DIST))
     sys.path.append(str(DIST))
     import cryptography
     check_crypto_origin(cryptography.__file__)
@@ -197,8 +296,17 @@ def main():
             check_install_paths(check_identity())
             print('Dedicated service identity and install paths validated.')
             return 0
+        if action == 'mount-check':
+            if len(sys.argv) < 3 or any(not Path(arg).is_absolute() for arg in sys.argv[2:]):
+                raise HostCheckError('Expected absolute runtime paths for mount check.')
+            check_mounts(*sys.argv[2:])
+            return 0
+        if action == 'distribution-check':
+            version, origin = distribution_crypto()
+            print(f'Ubuntu package: {version}; cryptography: {origin}')
+            return 0
         if action not in ('setup', 'export-public', 'check', 'run'):
-            raise HostCheckError('Usage: runtime.py setup|export-public|check|run|host-check')
+            raise HostCheckError('Usage: runtime.py setup|export-public|check|run|host-check|mount-check|distribution-check')
         if action in ('check', 'run', 'export-public'):
             check_installed_runtime(base)
         if action == 'export-public':

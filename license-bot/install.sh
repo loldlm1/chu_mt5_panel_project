@@ -52,8 +52,27 @@ else
   useradd --system --gid chu-license --home-dir /nonexistent --shell /usr/sbin/nologin chu-license
 fi
 /usr/bin/python3 -I -S -B "$source_dir/runtime.py" host-check
-install -d -o root -g chu-license -m 0750 "$config"
 install -d -o root -g root -m 0755 "$app"
+# Prepare a clean runtime on the same filesystem BEFORE stopping the service.
+# The staging directory is newly created by this invocation, not reused.
+stage=$(mktemp -d -- "$app-stage.XXXXXX")
+cleanup_stage() {
+  local result=$?
+  trap - EXIT
+  if [[ -d $stage && ! -L $stage ]] && /usr/bin/python3 -I -S -B "$source_dir/runtime.py" mount-check "$stage"; then
+    rm -rf --one-file-system -- "$stage" || printf 'Could not clean staging directory: %s\n' "$stage" >&2
+  elif [[ -e $stage || -L $stage ]]; then
+    printf 'Staging directory preserved; inspect manually: %s\n' "$stage" >&2
+  fi
+  exit "$result"
+}
+trap cleanup_stage EXIT
+[[ $(stat -c %d -- "$stage") == $(stat -c %d -- "$app") ]] || fail 'Runtime staging is not on the application filesystem.'
+(umask 022; /usr/bin/python3 -I -S -B -m venv --without-pip "$stage/venv") || fail 'Could not prepare runtime; existing service not stopped.'
+[[ $(readlink -f -- "$stage/venv/bin/python") == $(readlink -f -- /usr/bin/python3) ]] || fail 'Unexpected staged interpreter.'
+"$stage/venv/bin/python" -I -S -B "$source_dir/runtime.py" distribution-check || fail 'Staged runtime failed validation; existing service not stopped.'
+/usr/bin/python3 -I -S -B "$source_dir/runtime.py" host-check
+install -d -o root -g chu-license -m 0750 "$config"
 # Validate/create keys before updating running application. Never overwrite existing configuration.
 args=(setup --config-dir "$config")
 if [[ -e $app/bot.py || -e $app/venv || -e $app/runtime.py || -e /etc/systemd/system/chu-license-bot.service ]]; then args+=(--existing-install); fi
@@ -64,14 +83,17 @@ chmod 0600 "$config/.env"
 chown root:chu-license "$config/private.pem" "$config/public.pem"
 chmod 0640 "$config/private.pem"
 chmod 0644 "$config/public.pem"
-# Never reuse a previous venv or import from user/global site packages.
-# Existing paths were checked before granting access; stop only our service.
+# Only after successful preparation, verify mount boundaries and stop our service.
+/usr/bin/python3 -I -S -B "$source_dir/runtime.py" host-check
+/usr/bin/python3 -I -S -B "$source_dir/runtime.py" mount-check "$app" "$stage"
 if [[ -e /etc/systemd/system/chu-license-bot.service ]]; then
   systemctl stop chu-license-bot.service
 fi
+# Same-device bind mounts cannot be detected by rm --one-file-system alone.
+/usr/bin/python3 -I -S -B "$source_dir/runtime.py" mount-check "$app" "$stage"
 rm -rf --one-file-system -- "$app/venv" "$app/__pycache__"
-[[ ! -e $app/venv && ! -e $app/__pycache__ ]] || fail 'Old runtime could not be removed safely.'
-(umask 022; /usr/bin/python3 -I -S -B -m venv --without-pip "$app/venv")
+[[ ! -e $app/venv && ! -L $app/venv && ! -e $app/__pycache__ && ! -L $app/__pycache__ ]] || fail 'Old runtime could not be removed safely; inspect and retry without replacing keys.'
+mv -T -- "$stage/venv" "$app/venv" || fail 'Runtime activation failed; retry installation without replacing keys.'
 for f in bot.py licensing.py setup_keys.py runtime.py; do install -o root -g root -m 0644 "$source_dir/$f" "$app/$f"; done
 install -o root -g root -m 0644 "$source_dir/chu-license-bot.service" /etc/systemd/system/chu-license-bot.service
 systemctl daemon-reload
