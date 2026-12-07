@@ -21,7 +21,8 @@ int OnInit()
    ArrayResize(trailingRetryAfter,0);
    tradeExecutionEnabled=SupportedTradingAccount();
    ChuInitializeLicense();
-   csmPanelStatus=tradeExecutionEnabled?AccountModeCaption()+": selecciona Comprar o Vender":"Vista previa: requiere Demo/Real hedging";
+   csmPanelStatus=chuLicenseStatus!=CHU_LICENSE_VALID?ChuLicenseCaption(chuLicenseStatus):
+      (tradeExecutionEnabled?AccountModeCaption()+": selecciona Comprar o Vender":"Vista previa: requiere Demo/Real hedging");
    ObjectsDeleteAll(0,panelObjectPrefix);
    // OnInit may run again without a new EA instance; discard stale object caches.
    ArrayResize(panelObjects,0);ArrayResize(priceLevels,0);InvalidatePositionFeeCache();

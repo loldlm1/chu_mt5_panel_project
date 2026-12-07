@@ -2,7 +2,6 @@
 #define CHU_LICENSE_RUNTIME_MQH
 #include "LicenseValidation.mqh"
 #include "LicensePublicKey.mqh"
-input string LicenseKey=""; // License Key
 ChuLicenseClaims chuClaims;
 ChuLicenseStatus chuVerified=CHU_LICENSE_MISSING,chuLicenseStatus=CHU_LICENSE_MISSING;
 

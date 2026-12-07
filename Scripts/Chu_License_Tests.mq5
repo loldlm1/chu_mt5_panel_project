@@ -41,6 +41,10 @@ void OnStart()
    Check(ChuVerifyLicense(changed,publicKey,claims)==CHU_LICENSE_INVALID,"modified token rejected");
    Check(ChuEntryPermitted(CHU_LICENSE_VALID,true),"valid entry gate");
    Check(!ChuEntryPermitted(CHU_LICENSE_VALID,false),"existing permissions preserved");
+   Check(!ChuEntryPermitted(CHU_LICENSE_MISSING,true),"missing license entry gate");
+   Check(!ChuEntryPermitted(CHU_LICENSE_INVALID,true),"invalid license entry gate");
+   Check(!ChuEntryPermitted(CHU_LICENSE_UNCONFIGURED,true),"unconfigured key entry gate");
+   Check(!ChuEntryPermitted(CHU_LICENSE_NOT_YET,true),"not yet valid entry gate");
    Check(!ChuEntryPermitted(CHU_LICENSE_EXPIRED,true),"expired entry gate");
    Check(!ChuEntryPermitted(CHU_LICENSE_ACCOUNT,true),"wrong account entry gate");
    Check(ChuStopPermitted(CHU_LICENSE_EXPIRED,1,100,101),"expired BUY improving SL");
