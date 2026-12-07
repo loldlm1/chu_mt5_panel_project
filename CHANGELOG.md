@@ -8,7 +8,7 @@ Story #44; tickets #45–#48. Candidate pending native MT5 and Ubuntu QA and ind
 - Offline account-bound or universal Ed25519 licenses, default 30 days, custom days and lifetime.
 - Private owner-only Telegram issuer with native copy button and Ubuntu 26.04 installer; stable key pair and non-root systemd runtime.
 - One License Key input; cached signature and fresh account/UTC validation before new entries and pending edits, while retaining protective management and explicit exits.
-- Empty production public-key placeholder fails closed. Distribution build needs the owner public key. No DB, DLL, Docker, activation service or remote revocation.
+- Owner-authorized public key configured for distribution; an empty public key still fails closed. No DB, DLL, Docker, activation service or remote revocation.
 
 ## [0.17.0] — 2026-11-27
 
