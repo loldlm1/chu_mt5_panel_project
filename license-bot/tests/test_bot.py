@@ -65,3 +65,12 @@ def test_poll_retry_and_offset():
     assert list(poll(fake,cfg,KEY,6,lambda:NOW))==[7]
     assert fake.calls[-2][1]['offset']==6
     assert retry_delay(0,0)==1 and retry_delay(10,9)==60 and retry_delay(0,90)==90
+
+
+def test_blocked_recipient_does_not_stall_other_owners():
+    class Fake:
+        def call(self,method,body):
+            if method=='getUpdates':return [update(),dict(update(uid=1234567890123),update_id=6)]
+            if body['chat_id']==42:raise TelegramError(code=403)
+            return {}
+    assert list(poll(Fake(),Config.from_env(ENV),KEY,0,lambda:NOW)) == [6,7]

@@ -91,9 +91,10 @@ def reply_for(update, config, key, now):
 
 
 class TelegramError(Exception):
-    def __init__(self, retry_after=0):
+    def __init__(self, retry_after=0, code=0):
         super().__init__('Telegram request failed')
         self.retry_after = retry_after if type(retry_after) is int and retry_after > 0 else 0
+        self.code = code if type(code) is int else 0
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -125,7 +126,7 @@ class Telegram:
                 raise TelegramError()
             if obj.get('ok') is not True:
                 params = obj.get('parameters')
-                raise TelegramError(params.get('retry_after', 0) if isinstance(params, dict) else 0)
+                raise TelegramError(params.get('retry_after', 0) if isinstance(params, dict) else 0, obj.get('error_code', 0))
             if 'result' not in obj:
                 raise TelegramError()
             return obj['result']
@@ -146,7 +147,12 @@ def poll(api, config, key, offset, clock):
             continue
         reply = reply_for(update, config, key, clock())
         if reply is not None:
-            api.call('sendMessage', reply)
+            try:
+                api.call('sendMessage', reply)
+            except TelegramError as exc:
+                if exc.code != 403:
+                    raise
+                LOG.warning('Recipient unavailable; skipping blocked reply')
         offset = uid + 1
         yield offset
 

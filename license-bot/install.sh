@@ -51,6 +51,7 @@ install -d -o root -g chu-license -m 0750 "$config"
 install -d -o root -g root -m 0755 "$app"
 # Validate/create keys before updating running application. Never overwrite existing configuration.
 args=(setup --config-dir "$config")
+if [[ -e $app/bot.py || -e /etc/systemd/system/chu-license-bot.service ]]; then args+=(--existing-install); fi
 [[ -z $env_file ]] || args+=(--env "$env_file")
 /usr/bin/python3 -s -E -B "$source_dir/setup_keys.py" "${args[@]}"
 chown root:root "$config/.env"

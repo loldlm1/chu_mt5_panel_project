@@ -43,3 +43,30 @@ def test_no_shell_eval_and_no_overwrite(tmp_path):
     provision(tmp_path,config(tmp_path))
     with pytest.raises(LicenseError): provision(tmp_path,dict(config(tmp_path),TELEGRAM_OWNER_IDS='9'))
     assert '42,43' in (tmp_path/'.env').read_text()
+
+
+def test_previous_installation_without_any_config(tmp_path):
+    with pytest.raises(LicenseError):
+        provision(tmp_path, config(tmp_path), existing_install=True)
+    assert not list(tmp_path.iterdir())
+
+
+def test_export_checks_pair(tmp_path):
+    from setup_keys import owner_public_include
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    provision(tmp_path,config(tmp_path))
+    assert export_public(tmp_path/'public.pem') in owner_public_include(tmp_path)
+    (tmp_path/'public.pem').write_bytes(Ed25519PrivateKey.generate().public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
+    with pytest.raises(LicenseError): owner_public_include(tmp_path)
+
+
+def test_owner_discovery_only_private_start():
+    from setup_keys import discover_owner_ids
+    def message(uid,kind='private',text='/start',sender=None):
+        return {'message':{'chat':{'type':kind,'id':uid},'from':{'id':uid if sender is None else sender},'text':text}}
+    class Fake:
+        def call(self,method,body):
+            assert method=='getUpdates' and body['timeout']==0
+            return [message(42),message(42),message(8,'group'),message(9,text='hello'),message(10,sender=11)]
+    assert discover_owner_ids(Fake()) == [42]
