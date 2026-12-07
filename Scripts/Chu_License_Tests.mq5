@@ -54,5 +54,45 @@ void OnStart()
    Check(ChuStopPermitted(CHU_LICENSE_MISSING,1,0,100),"missing license may add SL");
    Check(!ChuStopPermitted(CHU_LICENSE_MISSING,1,100,0),"missing license cannot remove SL");
    Check(ChuStopPermitted(CHU_LICENSE_VALID,1,100,99),"licensed existing BE retreat preserved");
+   // Adversarial vectors: RFC 8032 test key, never the distribution key.
+   string rfcSignature="e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b";
+   Check(ChuDecodeHex(rfcSignature,sig) && ChuDecodeHex(publicKey,pub),"restore RFC vector");
+   Check(ChuVerifyLicense(temporal,"3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",claims)==CHU_LICENSE_INVALID,"wrong public key");
+   uchar badPoint[32],raw[91];
+   Check(ChuDecodeHex("0100000000000000000000000000000000000000000000000000000000000000",badPoint) && !ChuEdVerify(badPoint,sig,empty,0),"reject A identity");
+   ChuDecodeHex(rfcSignature,sig);
+   for(int i=0;i<32;i++) sig[i]=badPoint[i];
+   Check(!ChuEdVerify(pub,sig,empty,0),"reject R identity");
+   ChuDecodeHex(rfcSignature,sig);
+   Check(ChuDecodeHex("0000000000000000000000000000000000000000000000000000000000000000",badPoint) && !ChuEdVerify(badPoint,sig,empty,0),"reject A order-four point");
+   ChuDecodeHex(rfcSignature,sig);
+   for(int i=0;i<32;i++) sig[i]=badPoint[i];
+   Check(!ChuEdVerify(pub,sig,empty,0),"reject R order-four point");
+   ChuDecodeHex(rfcSignature,sig);
+   Check(ChuDecodeHex("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",badPoint) && !ChuEdVerify(badPoint,sig,empty,0),"reject A noncanonical y=p");
+   ChuDecodeHex(rfcSignature,sig);
+   for(int i=0;i<32;i++) sig[i]=badPoint[i];
+   Check(!ChuEdVerify(pub,sig,empty,0),"reject R noncanonical y=p");
+   ChuDecodeHex(rfcSignature,sig);
+   for(int i=0;i<32;i++) sig[32+i]=CHU_L[i];
+   Check(!ChuEdVerify(pub,sig,empty,0),"reject S equal to L");
+   sig[32]++;Check(!ChuEdVerify(pub,sig,empty,0),"reject S greater than L");
+   string noncanonical=StringSubstr(temporal,0,126)+"R";
+   Check(!ChuDecodeToken(noncanonical,raw),"reject noncanonical base64url tail bits");
+   Check(ChuVerifyLicense(noncanonical,publicKey,claims)==CHU_LICENSE_INVALID,"noncanonical token invalid");
+   Check(ChuVerifyLicense("CHU1.WFgBAAAAAAAAAAAAAAAAaxXwwAAAAAAAAAAAG6QiJjLl25TLz3rhOao1tIi00jZXldjxbqWtzrDGd8cKlzyZN5Mj__lpmfsWX7ZpHnBDMwkdjewzgL5CDaMfAg",publicKey,claims)==CHU_LICENSE_INVALID,"wrong signed product");
+   Check(ChuVerifyLicense("CHU1.Q0gCAAAAAAAAAAAAAAAAaxXwwAAAAAAAAAAAMYZBq3EZgYSvCfOn7uoGz8IbPi1oNT6D4O0emWsa7iAHysQPYqAFB_LBN1REgjCIIUlYti0DPxj8FhGIkDQnAA",publicKey,claims)==CHU_LICENSE_INVALID,"wrong signed version");
+   Check(ChuVerifyLicense("CHU1.Q0gBgAAAAAAAAAAAAAAAaxXwwAAAAAAAAAAAkCNwDUYhoEl-NSfEu1OhvqGt5QBvcTFF2Rtd0tu9uMv34EbmolibdFqEvZqwFNizy17B7BaHV25d6elrCPmYAA",publicKey,claims)==CHU_LICENSE_INVALID,"signed account overflow");
+   Check(ChuVerifyLicense("CHU1.Q0gBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVmiu_Gq8cCOwnxrVIZ2RC6lMVNf1Dtm3ddIjwDAp-Sn0H_5pdjWU7tC0362wQHwxpqaGTCqQpS3De1M3Ve6KAg",publicKey,claims)==CHU_LICENSE_INVALID,"signed zero issuance");
+   Check(ChuVerifyLicense("CHU1.Q0gBAAAAAAAAAAAAAAAHkz__gAAAAAAAAAAAjSP4k1Hh5f1VtO_xcnyxsth8uWh8UYCWbLIsckzvc9SRWTUkPvDf4KB6x3drEdwhIftc5KIAMWnWTEDEN-MkBg",publicKey,claims)==CHU_LICENSE_INVALID,"signed issuance overflow");
+   Check(ChuVerifyLicense("CHU1.Q0gBAAAAAAAAAAAAAAAAaxXwwAAAAABrFfDAa77sJdx4d-3HjWWNiN4rLU_ct_A2NWSKjo0x5TrWxWJqnhzL24htPAXIkPnSA25-o5do0c8FJenvXtp3J2jyAw",publicKey,claims)==CHU_LICENSE_INVALID,"signed expiry equals issuance");
+   Check(ChuVerifyLicense("CHU1.Q0gBAAAAAAAAAAAAAAAAaxXwwAAAAABrFfC_TouKxAvCo1yR2-suvCg9JHGxyvhSeArloeIPc04ypXiy2CRl6z0z4FPgs54z9vXBkio1Siytnx24AYf_lbE6CQ",publicKey,claims)==CHU_LICENSE_INVALID,"signed expiry before issuance");
+   Check(ChuVerifyLicense("CHU1.Q0gBAAAAAAAAAAAAAAAAaxXwwAAAAAeTP_-AWkesP5BC8fzuy4qj7SLIyZHpxj60LnB5YyoNEs98KGa7XuZ6ZkntlhaauSmADJaE5eTI2LqFPdk4W7qH_ceIAw",publicKey,claims)==CHU_LICENSE_INVALID,"signed expiry overflow");
+   Check(ChuVerifyLicense("CHU1.Q0gBf_________8AAAAHkz__fwAAAAAAAAAAW1bUm3sHPRYpTdCj_JtwlBK2C1Gn-vFVgaNWvoTuocXA9LhbSMW0xuM_5zFwP4hzoP9cP4ejUwcP3xfM_9afBg",publicKey,claims)==CHU_LICENSE_VALID,"signed maximum account and issue");
+   Check(ChuLicenseAt(CHU_LICENSE_VALID,claims,(long)CHU_MAX_ACCOUNT,(long)CHU_MAX_TIME)==CHU_LICENSE_VALID,"maximum account lifetime valid");
+   // Replacement policy only; actual broker deletion/send/alert still requires Demo QA.
+   Check(ChuVerifyLicense(temporal,publicKey,claims)==CHU_LICENSE_VALID,"replacement policy fixture");
+   Check(ChuEntryPermitted(ChuLicenseAt(CHU_LICENSE_VALID,claims,12345678,1799191999),true),"replacement pre-delete valid");
+   Check(!ChuEntryPermitted(ChuLicenseAt(CHU_LICENSE_VALID,claims,12345678,1799192000),true),"replacement pre-send expired denied");
    Print("CHU LICENSE TESTS: ",passed," passed, ",failed," failed");
 }
