@@ -2,6 +2,16 @@
 
 All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, with one version per merged update. The MQL5 metadata encodes the minor and patch as three digits (e.g. v0.13.0 = 0.130). Intermediate QA commits are part of the same version.
 
+## [0.18.0] — Unreleased
+
+Story #44; tickets #45–#48. Candidate pending native MT5 and Ubuntu QA and independent review.
+- Offline account-bound or universal Ed25519 licenses, default 30 days, custom days and lifetime.
+- Private owner-only Telegram issuer with native copy button and Ubuntu 26.04 installer; stable key pair and non-root systemd runtime.
+- One License Key input; cached signature and fresh account/UTC validation before new entries and pending edits, while retaining protective management and explicit exits.
+- Review hardening: dedicated local service identity and ACL/path validation, clean isolated Ubuntu runtime with effective package verification, service-identity preflight, bounded per-update permanent delivery retries and default-duration validation; extended native adversarial runner.
+- Review follow-up: reject stale service credentials and mounted runtime trees, validate effective transitive distro imports, stage the new venv before stopping the service, and preserve known HTTP error codes without treating truncated reads as permanent failures.
+- Owner-authorized public key configured for distribution; an empty public key still fails closed. No DB, DLL, Docker, activation service or remote revocation.
+
 ## [0.17.0] — 2026-11-27
 
 Story #34; PR #40; tickets #35–#39.

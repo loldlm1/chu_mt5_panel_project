@@ -1,6 +1,13 @@
+enum ENUM_CSM_PANEL_THEME { PANEL_ORIGINAL=0, PANEL_PANDORA=1 };
+
+input group "LICENSING"
+input string LicenseKey=""; // License Key
+
+input group "TRADING SETTINGS"
 input ulong Magic=110629;
 input bool IncludeOtherPositions=false;
-enum ENUM_CSM_PANEL_THEME { PANEL_ORIGINAL=0, PANEL_PANDORA=1 };
+
+input group "PANEL APPEARANCE"
 input ENUM_CSM_PANEL_THEME PanelTheme=PANEL_ORIGINAL;
 CTrade trade;
 string panelObjectPrefix="CSM_",csmPanelStatus="";

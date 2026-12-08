@@ -1,7 +1,8 @@
 #property strict
-#property version "0.170"
+#property version "0.180"
 #include <Trade/Trade.mqh>
 #include "ChuSniper/State.mqh"
+#include "ChuSniper/LicenseRuntime.mqh"
 #include "ChuSniper/ChartStyle.mqh"
 #include "ChuSniper/ChartObjects.mqh"
 #include "ChuSniper/Positions.mqh"
@@ -19,7 +20,9 @@ int OnInit()
    ApplyPandoraChartStyle(ChartID());
    ArrayResize(trailingRetryAfter,0);
    tradeExecutionEnabled=SupportedTradingAccount();
-   csmPanelStatus=tradeExecutionEnabled?AccountModeCaption()+": selecciona Comprar o Vender":"Vista previa: requiere Demo/Real hedging";
+   ChuInitializeLicense();
+   csmPanelStatus=chuLicenseStatus!=CHU_LICENSE_VALID?ChuLicenseCaption(chuLicenseStatus):
+      (tradeExecutionEnabled?AccountModeCaption()+": selecciona Comprar o Vender":"Vista previa: requiere Demo/Real hedging");
    ObjectsDeleteAll(0,panelObjectPrefix);
    // OnInit may run again without a new EA instance; discard stale object caches.
    ArrayResize(panelObjects,0);ArrayResize(priceLevels,0);InvalidatePositionFeeCache();
@@ -45,6 +48,7 @@ void OnDeinit(const int reason)
 void OnTick(){RefreshQuickQuotes();}
 void OnTimer()
 {
+   ChuRefreshLicense();
    ulong now=GetTickCount64();
    if(chartLineDragging && now-chartDragLastEvent>20000) CancelChartDrag();
    if(panelGesture!=0 && now-panelGestureLastEvent>20000) FinishPanelGesture();

@@ -1,0 +1,27 @@
+[Unit]
+Description=CHU Telegram License Bot
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=chu-license
+Group=chu-license
+EnvironmentFile=/etc/chu-license/.env
+WorkingDirectory=/opt/chu-license
+ExecCondition=/opt/chu-license/venv/bin/python -I -S -B /opt/chu-license/runtime.py check
+ExecStart=/opt/chu-license/venv/bin/python -I -S -B /opt/chu-license/runtime.py run
+Restart=on-failure
+RestartSec=5s
+RestartPreventExitStatus=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

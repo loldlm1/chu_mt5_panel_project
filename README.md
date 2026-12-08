@@ -6,9 +6,9 @@ Expert Advisor for MetaTrader 5. The source-of-truth entry point is `Experts/Chu
 
 The initial `main` commit imports original v0.12 logic from the supplied UTF-16 LE source, as GitHub-readable UTF-8 with the original characters/behavior preserved.
 
-## Current version — v0.17.0
+## Current version — v0.18.0
 
-See [CHANGELOG.md](CHANGELOG.md) for the history of accepted updates and versioning conventions. The EA metadata is `#property version "0.170"`; the project version is v0.17.0. Track new work in [GitHub Issues](https://github.com/loldlm1/chu_mt5_panel_project/issues).
+See [CHANGELOG.md](CHANGELOG.md) for the history of accepted updates and versioning conventions. The EA metadata is `#property version "0.180"`; the project version is v0.18.0. Track new work in [GitHub Issues](https://github.com/loldlm1/chu_mt5_panel_project/issues).
 
 ## Build (MetaEditor)
 
@@ -51,3 +51,12 @@ On BE activation, a sole eligible direction is selected automatically; if both B
 ### QA amendment A — projection presentation and live states
 
 The BE and TP buttons share compact left columns. Apply derives its state from actual levels and fresh broker rules, not a remembered click: exact/applied, adapted, actionable, partial or unavailable. No repeated request for an already matched level. A quote or trailing change may make a valid change available again; only an explicit Apply executes. The two TP informational cells distinguish covered tickets from broker-valid participants (tooltip shows both) and estimate the net P/L of the valid subset at effective prices, including already-equal valid targets. Frozen exact coverage is not a new executable contribution. These are read-only snapshots, not guaranteed fills or profitability; fresh execution preflight remains authoritative. Unknown data suppresses the subset estimate. No new inputs or timer.
+
+
+## v0.18.0 — Offline licensing (Story #44)
+
+Owner: see [license bot setup](license-bot/README.md) and [CHU1 protocol](docs/licensing-crypto.md). The owner-authorized public key is already configured in `Experts/ChuSniper/LicensePublicKey.mqh`. Verify the exported public-key fingerprint matches the tracked include before compiling. For another signing identity, explicitly replace the include with its matching public export; existing licenses will not validate against a different key. Do not copy private.pem or .env into MT5. The public source can be modified to bypass checks; distribute the compiled EX5, not a purported tamper-proof verifier. Customer: paste the exact key in the EA input **License Key**; renew by updating that input and confirming. MT5 may retain input values in its normal presets/chart configuration; do not share these presets with others. The EA does not deliberately log the full license or add it to panel persistence.
+
+Account ID range 1..9223372036854775807; universal accepts any otherwise permitted positive account. Days are positive integers up to floor((32535215999 - issueUTC)/86400), default 30; lifetime has no expiry. Temporal validity is UTC issued-inclusive / expiry-exclusive. Status labels: Licensed, License Required, Invalid License, License Key Setup Required, Account Mismatch, License Expired, License Not Yet Valid. Unlicensed EA stays attached, denies all new entries and pending edits/replacements, permits exits and existing protective management (no weakening SL). Previously placed pendings may still execute at the broker. A deliberate Stop/Limit conversion is not atomic: if validity is lost before the original pending is deleted, it stays untouched; if validity is lost after deletion but before recreation, the EA blocks the new send and reports an explicit partial-replacement alert. No automatic recreation, expiry-triggered cancellation or unauthorized new exposure. Account/symbol/magic/hedging gates remain. Universal keys can be shared and local clocks manipulated; no revocation service.
+
+Native QA: compile the EA and `Scripts/Chu_License_Tests.mq5` together in MetaEditor (0 errors); execute the script and retain the complete PASS/FAIL summary (62 assertions, including adversarial RFC/test-only signed vectors). Test the two replacement expiry boundaries in Demo, including the original order state and the alert; the runner's pure policy checks do not simulate broker execution. Test only Demo hedging or Strategy Tester: valid/invalid/missing/expired/account-bound/universal/lifetime/renewal, account switch, expiry without ticks, manual/quick/pending entries, pending modifications/replacements, BE/TP/1R trailing/close/partial close, zero SL, magic/symbol restrictions, panel normal/minimized/BE/TP layout and persistence. No real trades. Validate installer/reinstall/fingerprint/permissions/crash/reboot/network recovery and actual Telegram owner-only issuance/copy on an authorized Ubuntu test host. Pending independent review.
