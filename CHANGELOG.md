@@ -4,7 +4,7 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.0] — Candidate (SJ-005, not merged)
 
-- Opt-in Guardian policy from Journal; account-bound lease, local risk evaluator and durable reservation before increased exposure, account-wide inventory and audit.
+- Opt-in Guardian policy from Journal; account-bound lease, local risk evaluator and durable reservation before increased exposure, account-wide inventory, proof-based broker reference recovery, observed consumption and audit.
 - Keep existing classic trade and licensing paths, protective reductions and explicit closes. Observe external activity without remote order execution or automatic liquidation.
 - Guardian v1 fixture and static QA; native compilation and demo validation deferred to Codex by owner decision. See docs/guardian.md for limitations.
 

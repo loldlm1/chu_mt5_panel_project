@@ -36,6 +36,7 @@ class GuardianSourceTests(unittest.TestCase):
         self.assertIn('wall<issuedWall', source)
         self.assertIn('wall-issuedWall>=ttl', source)
         self.assertIn('expires-issued>900', source)
+        self.assertIn('MathAbs((double)requestWall-(double)issued)>5.0',source)
         self.assertIn('JournalIdentity()', source)
         self.assertIn('JournalHash(', source)
         self.assertNotIn('OrderSend(', source)
@@ -178,6 +179,37 @@ class GuardianSourceTests(unittest.TestCase):
         self.assertNotIn('GuardianRefresh(',callback)
         audit=(MOD/'GuardianAudit.mqh').read_text()
         self.assertLess(audit.index('JournalField(reply,"ack")'),audit.index('FileDelete(path)'))
+
+
+    def test_reference_free_recovery_uses_unique_broker_tag_not_similarity(self):
+        source=(MOD / 'GuardianOrders.mqh').read_text()
+        self.assertIn('GuardianFindTaggedOrder(',source)
+        self.assertIn('ORDER_COMMENT',source)
+        self.assertIn('HistoryOrderGetString',source)
+        self.assertIn('a.reservation.state="prepared"',source)
+        self.assertIn('a.reservation.state="uncertain"',source)
+        self.assertIn('GuardianMarkSending(',source)
+        orders=(MOD / 'Orders.mqh').read_text()
+        self.assertLess(orders.index('GuardianTagRequest(request,guard)'),orders.index('OrderSend(request,result)'))
+        tag=source.split('bool GuardianFindTaggedOrder(',1)[1].split('bool GuardianRecoverReservation(',1)[0]
+        self.assertIn('if(candidate==0)return false;',tag)
+        self.assertIn('candidate!=0 && candidate!=t',tag)
+        self.assertNotIn('GuardianFinalizeReservation(',tag)
+        self.assertIn('r.positionIdentifier>0?GuardianPositionObserved',source)
+
+    def test_observations_and_storage_faults_have_auditable_contract(self):
+        source=(MOD / 'GuardianOrders.mqh').read_text()
+        audit=(MOD / 'GuardianAudit.mqh').read_text()
+        self.assertIn('GuardianPublishConsumption(',source)
+        self.assertIn('GuardianFlushDeferredAudit(',audit)
+        self.assertIn('lease_sequence',audit)
+        self.assertIn('GUARDIAN_DEFERRED_LIMIT',audit)
+        self.assertIn('guardianDeferred[i].occurred',audit)
+        self.assertIn('GuardianObserveEntryRules(',audit)
+        self.assertIn('utc<lease.issuedServer || utc>=lease.expiresServer',audit)
+        self.assertIn('if(budget<=0 || unresolved)return true;',audit)
+        self.assertIn('"observation"',source)
+        self.assertIn('"violation"',source)
 
 
 if __name__ == '__main__':

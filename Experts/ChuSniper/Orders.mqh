@@ -148,6 +148,7 @@ bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const doub
    if(!ChuRequireEntryLicense()) return false;
    GuardianAttempt guard;
    if(!GuardianBegin(request,guard) || !GuardianReadyToSend(request,guard)) return false;
+   GuardianTagRequest(request,guard);
    bool sent=OrderSend(request,result);
    GuardianFinish(guard,sent,result);
    bool accepted=sent && (result.retcode==TRADE_RETCODE_DONE || result.retcode==TRADE_RETCODE_DONE_PARTIAL ||
@@ -479,6 +480,7 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
    {GuardianCancelUnsent(replacementGuard);csmPanelStatus="ALERTA: cancelacion no reconciliada; nueva NO creada";return;}
    if(!GuardianReadyToSend(request,replacementGuard,ticket,true))
    {csmPanelStatus="ALERTA: pendiente eliminada; Guardian bloqueo reemplazo";return;}
+   GuardianTagRequest(request,replacementGuard);
    bool placed=OrderSend(request,result);
    GuardianFinish(replacementGuard,placed,result);
    if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE))

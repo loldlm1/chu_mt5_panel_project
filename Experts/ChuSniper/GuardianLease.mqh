@@ -7,7 +7,7 @@ struct GuardianLease
 {
    bool enabled;
    string account,device,instance,rules;
-   ulong sequence,policy,ttl,issuedTick,issuedWall;
+   ulong sequence,policy,ttl,issuedTick,issuedWall,issuedServer,expiresServer;
 };
 bool GuardianLeaseFresh(const GuardianLease &lease,const ulong tick,const ulong wall)
 {
@@ -31,7 +31,8 @@ bool GuardianParseLease(const string json,const string account,const string devi
    if(!JournalParseUInt(JournalField(json,"sequence"),seq) || seq!=sequence || seq==0 ||
       !JournalParseUInt(JournalField(json,"policy_version"),policy) || policy>2147483647 ||
       !JournalParseUInt(JournalField(json,"ttl_seconds"),ttl) ||
-      !JournalParseUInt(JournalPlain(JournalField(json,"issued_epoch")),issued))return false;
+      !JournalParseUInt(JournalPlain(JournalField(json,"issued_epoch")),issued) ||
+      MathAbs((double)requestWall-(double)issued)>5.0)return false; // unknown UTC clock
    string enabled=JournalField(json,"enabled"),rules=JournalField(json,"rules");
    string items[];
    if(!GuardianArray(rules,items))return false;
@@ -50,7 +51,7 @@ bool GuardianParseLease(const string json,const string account,const string devi
    out.enabled=enabled=="true";out.account=account;out.device=device;out.instance=instance;
    out.rules=rules;out.sequence=seq;out.policy=policy;out.ttl=ttl;
    // Start at request transmission, never receipt (network delay cannot extend lease).
-   out.issuedTick=requestTick;out.issuedWall=requestWall;
+   out.issuedTick=requestTick;out.issuedWall=requestWall;out.issuedServer=issued;out.expiresServer=expires;
    return GuardianLeaseFresh(out,GetTickCount64(),(ulong)TimeGMT());
 }
 string GuardianAccountRoot()

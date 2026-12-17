@@ -7,7 +7,7 @@
 struct GuardianReservation
 {
    string id,idea,device,symbol,state;
-   ulong policy,magic,order,position,resultOrder,resultDeal;
+   ulong policy,magic,order,position,resultOrder,resultDeal,brokerStart,positionIdentifier;
    uint retcode;
    int action,type;
    double risk,volume,price,stop,tp;
@@ -25,7 +25,7 @@ bool GuardianSaveReservation(const GuardianReservation &r)
    string record=r.id+"\n"+r.idea+"\n"+r.device+"\n"+JournalQuote(r.symbol)+"\n"+r.state+"\n"+JournalUInt(r.policy)+"\n"+
       JournalUInt(r.magic)+"\n"+JournalUInt(r.order)+"\n"+JournalUInt(r.position)+"\n"+JournalUInt(r.resultOrder)+"\n"+
       JournalUInt(r.resultDeal)+"\n"+JournalUInt(r.retcode)+"\n"+IntegerToString(r.action)+"\n"+IntegerToString(r.type)+"\n"+
-      JournalDecimal(r.risk)+"\n"+JournalDecimal(r.volume)+"\n"+JournalDecimal(r.price)+"\n"+JournalDecimal(r.stop)+"\n"+JournalDecimal(r.tp);
+      JournalDecimal(r.risk)+"\n"+JournalDecimal(r.volume)+"\n"+JournalDecimal(r.price)+"\n"+JournalDecimal(r.stop)+"\n"+JournalDecimal(r.tp)+"\n"+JournalUInt(r.brokerStart)+"\n"+JournalUInt(r.positionIdentifier);
    return GuardianWriteRecord(GuardianReservationPath(),record);
 }
 bool GuardianReadReservation(GuardianReservation &r,bool &exists)
@@ -33,12 +33,17 @@ bool GuardianReadReservation(GuardianReservation &r,bool &exists)
    string path=GuardianReservationPath(),record,f[];exists=FileIsExist(path) || FileIsExist(path+".tmp");
    if(!exists)return true;
    ulong ret=0,action=0,type=0;
-   if(!GuardianReadRecord(path,record) || StringSplit(record,10,f)!=19 || f[0]=="" || f[1]=="" || !JournalUuidValid(f[2]) ||
+   if(!GuardianReadRecord(path,record))return false;
+   int count=StringSplit(record,10,f);
+   if((count!=19 && count!=20 && count!=21) || f[0]=="" || f[1]=="" || !JournalUuidValid(f[2]) ||
       !JournalParseUInt(f[5],r.policy) || r.policy==0 || !JournalParseUInt(f[6],r.magic) || !JournalParseUInt(f[7],r.order) ||
       !JournalParseUInt(f[8],r.position) || !JournalParseUInt(f[9],r.resultOrder) || !JournalParseUInt(f[10],r.resultDeal) ||
       !JournalParseUInt(f[11],ret) || ret>4294967295 || !JournalParseUInt(f[12],action) || action>TRADE_ACTION_CLOSE_BY ||
       !JournalParseUInt(f[13],type) || type>ORDER_TYPE_CLOSE_BY || !GuardianDecimal(f[14],r.risk) || !GuardianDecimal(f[15],r.volume) ||
       !GuardianDecimal(f[16],r.price) || !GuardianDecimal(f[17],r.stop) || !GuardianDecimal(f[18],r.tp))return false;
+   r.brokerStart=0;r.positionIdentifier=0;
+   if(count>=20 && !JournalParseUInt(f[19],r.brokerStart))return false;
+   if(count==21 && !JournalParseUInt(f[20],r.positionIdentifier))return false;
    r.id=f[0];r.idea=f[1];r.device=f[2];r.symbol=JournalPlain(f[3]);r.state=f[4];r.retcode=(uint)ret;r.action=(int)action;r.type=(int)type;
    return r.symbol!="" && r.volume>0 && r.stop>0;
 }
@@ -49,7 +54,8 @@ bool GuardianFinalizeReservation(GuardianReservation &r,const string state,const
    r.state=state;
    // Persist terminal evidence before deleting the reservation. A crash can
    // repeat the evidence, but cannot restore consumed risk or lose uncertainty.
-   if(!GuardianSaveReservation(r) || !GuardianReservationEvent(r,state,reason))return false;
+   if(!GuardianSaveReservation(r) || !GuardianReservationEvent(r,state,reason))
+   {GuardianDeferAudit("storage",r.device,r.policy);return false;}
    return FileDelete(GuardianReservationPath());
 }
 bool GuardianDefiniteReject(const uint code)
@@ -109,7 +115,8 @@ bool GuardianEntryObserved(const GuardianReservation &r)
    if(active)
    {
       if(OrderGetString(ORDER_SYMBOL)!=r.symbol || (ulong)OrderGetInteger(ORDER_MAGIC)!=r.magic ||
-         !GuardianSameLevel(r.symbol,OrderGetDouble(ORDER_SL),r.stop))return false;
+         OrderGetInteger(ORDER_TYPE)!=r.type ||
+         !GuardianStopAtLeastAsProtective(r.symbol,JournalBuyOrder((ENUM_ORDER_TYPE)r.type),OrderGetDouble(ORDER_SL),r.stop))return false;
       state=OrderGetInteger(ORDER_STATE);setup=OrderGetInteger(ORDER_TIME_SETUP);
       initial=OrderGetDouble(ORDER_VOLUME_INITIAL);remaining=OrderGetDouble(ORDER_VOLUME_CURRENT);
       if(state!=ORDER_STATE_PLACED && state!=ORDER_STATE_PARTIAL)return false;
@@ -117,7 +124,7 @@ bool GuardianEntryObserved(const GuardianReservation &r)
    else
    {
       if(!HistoryOrderSelect(order) || HistoryOrderGetString(order,ORDER_SYMBOL)!=r.symbol ||
-         (ulong)HistoryOrderGetInteger(order,ORDER_MAGIC)!=r.magic)return false;
+         (ulong)HistoryOrderGetInteger(order,ORDER_MAGIC)!=r.magic || HistoryOrderGetInteger(order,ORDER_TYPE)!=r.type)return false;
       state=HistoryOrderGetInteger(order,ORDER_STATE);setup=HistoryOrderGetInteger(order,ORDER_TIME_SETUP);
       initial=HistoryOrderGetDouble(order,ORDER_VOLUME_INITIAL);remaining=HistoryOrderGetDouble(order,ORDER_VOLUME_CURRENT);
       if(state!=ORDER_STATE_FILLED && state!=ORDER_STATE_CANCELED && state!=ORDER_STATE_EXPIRED && state!=ORDER_STATE_REJECTED)return false;
@@ -139,12 +146,49 @@ bool GuardianEntryObserved(const GuardianReservation &r)
       int n=ArraySize(deals);if(ArrayResize(deals,n+1)!=n+1 || ArrayResize(positions,n+1)!=n+1)return false;
       deals[n]=t;positions[n]=identifier;filled+=v;if(t==r.resultDeal)responseSeen=true;
    }
-   if(!responseSeen || MathAbs(filled-expectedFilled)>1e-8 || (r.action==TRADE_ACTION_DEAL && filled<=0))return false;
+   if(!responseSeen || MathAbs(filled-expectedFilled)>1e-8 || (r.action==TRADE_ACTION_DEAL && filled<=0 && state!=ORDER_STATE_REJECTED && state!=ORDER_STATE_CANCELED && state!=ORDER_STATE_EXPIRED))return false;
    for(int i=0;i<ArraySize(positions);i++)if(!GuardianPositionObserved(positions[i],r))return false;
    if(!JournalIdeaPut("o",order,r.idea))return false;
    for(int i=0;i<ArraySize(deals);i++)
       if(!JournalIdeaPut("d",deals[i],r.idea) || !JournalIdeaPut("p",positions[i],r.idea))return false;
    return true;
+}
+// A protected entry carries a unique reservation tag. A broker may strip it;
+// absence, truncation or multiple matches never proves rejection.
+string GuardianReservationTag(const GuardianReservation &r)
+{return StringLen(r.id)==66?"CSG-"+StringSubstr(r.id,2,26):"";}
+void GuardianTagRequest(MqlTradeRequest &request,const GuardianAttempt &a)
+{
+   if(a.protectedMode && (request.action==TRADE_ACTION_DEAL || request.action==TRADE_ACTION_PENDING))
+      request.comment=GuardianReservationTag(a.reservation);
+}
+bool GuardianFindTaggedOrder(GuardianReservation &r)
+{
+   string tag=GuardianReservationTag(r);ulong candidate=0;
+   if(tag=="" || r.brokerStart==0 || !TerminalInfoInteger(TERMINAL_CONNECTED))return false;
+   datetime end=TimeTradeServer();if(end<(datetime)r.brokerStart)return false;
+   int count=OrdersTotal();if(count<0 || count>GUARDIAN_MAX_INVENTORY)return false;
+   for(int i=0;i<count;i++)
+   {
+      ulong t=OrderGetTicket(i);if(t==0)return false;
+      if(OrderGetString(ORDER_COMMENT)!=tag)continue;
+      if(OrderGetString(ORDER_SYMBOL)!=r.symbol || (ulong)OrderGetInteger(ORDER_MAGIC)!=r.magic ||
+         OrderGetInteger(ORDER_TYPE)!=r.type || MathAbs(OrderGetDouble(ORDER_VOLUME_INITIAL)-r.volume)>1e-8 ||
+         (ulong)OrderGetInteger(ORDER_TIME_SETUP)<r.brokerStart || (candidate!=0 && candidate!=t))return false;
+      candidate=t;
+   }
+   if(OrdersTotal()!=count || !HistorySelect((datetime)r.brokerStart,end) || HistoryOrdersTotal()>GUARDIAN_MAX_HISTORY)return false;
+   for(int i=0;i<HistoryOrdersTotal();i++)
+   {
+      ulong t=HistoryOrderGetTicket(i);if(t==0)return false;
+      if(HistoryOrderGetString(t,ORDER_COMMENT)!=tag)continue;
+      if(HistoryOrderGetString(t,ORDER_SYMBOL)!=r.symbol || (ulong)HistoryOrderGetInteger(t,ORDER_MAGIC)!=r.magic ||
+         HistoryOrderGetInteger(t,ORDER_TYPE)!=r.type || MathAbs(HistoryOrderGetDouble(t,ORDER_VOLUME_INITIAL)-r.volume)>1e-8 ||
+         (ulong)HistoryOrderGetInteger(t,ORDER_TIME_SETUP)<r.brokerStart || (candidate!=0 && candidate!=t))return false;
+      candidate=t;
+   }
+   if(candidate==0)return false;
+   r.resultOrder=candidate;return GuardianSaveReservation(r);
 }
 bool GuardianRecoverReservation(const string device)
 {
@@ -153,20 +197,36 @@ bool GuardianRecoverReservation(const string device)
    if(!exists)return true;
    if(r.device!=device)return false; // never relabel another device's reservation
    if(r.state=="rejected" || r.state=="cancelled" || r.state=="reconciled")return GuardianFinalizeReservation(r,r.state,r.state=="rejected"?"broker":"reconciliation");
+   if(r.state=="prepared" && r.brokerStart>0)return GuardianFinalizeReservation(r,"cancelled","reconciliation");
    if(r.state=="uncertain")
    {
-      // A timeout with broker references can subsequently be proven. Without
-      // references, a similar-looking order is not reliable evidence.
-      if(r.resultOrder==0 && r.resultDeal==0)return false;
-      if(r.action!=TRADE_ACTION_DEAL && r.action!=TRADE_ACTION_PENDING)return false;
+      // Entry recovery requires the exact broker tag or a response identifier.
+      // Modifications retain their target ticket and can reconcile its current protection.
+      if((r.action==TRADE_ACTION_DEAL || r.action==TRADE_ACTION_PENDING) &&
+         r.resultOrder==0 && r.resultDeal==0 && !GuardianFindTaggedOrder(r))return false;
    }
    else if(r.state!="accepted" && r.state!="partial")return false;
    bool observed=false;
    if(r.action==TRADE_ACTION_MODIFY)
-      observed=OrderSelect(r.order) && OrderGetString(ORDER_SYMBOL)==r.symbol && (ulong)OrderGetInteger(ORDER_MAGIC)==r.magic &&
-         GuardianSameLevel(r.symbol,OrderGetDouble(ORDER_PRICE_OPEN),r.price) && GuardianSameLevel(r.symbol,OrderGetDouble(ORDER_SL),r.stop);
+   {
+      if(OrderSelect(r.order))
+         observed=OrderGetString(ORDER_SYMBOL)==r.symbol && (ulong)OrderGetInteger(ORDER_MAGIC)==r.magic &&
+            OrderGetInteger(ORDER_TYPE)==r.type && GuardianSameLevel(r.symbol,OrderGetDouble(ORDER_PRICE_OPEN),r.price) &&
+            GuardianStopAtLeastAsProtective(r.symbol,JournalBuyOrder((ENUM_ORDER_TYPE)r.type),OrderGetDouble(ORDER_SL),r.stop);
+      else if(HistoryOrderSelect(r.order))
+      {
+         // The same pending ticket may have filled/expired/cancelled while we
+         // were disconnected. Prove its entire fill/remaining-volume history.
+         GuardianReservation original=r;original.resultOrder=r.order;original.resultDeal=0;
+         original.volume=HistoryOrderGetDouble(r.order,ORDER_VOLUME_INITIAL);
+         if(MathIsValidNumber(original.volume) && original.volume>=r.volume)
+            observed=GuardianEntryObserved(original);
+      }
+   }
    else if(r.action==TRADE_ACTION_SLTP)
-      observed=PositionSelectByTicket(r.position) && PositionGetString(POSITION_SYMBOL)==r.symbol && GuardianSameLevel(r.symbol,PositionGetDouble(POSITION_SL),r.stop);
+      observed=r.positionIdentifier>0?GuardianPositionObserved(r.positionIdentifier,r):
+         PositionSelectByTicket(r.position) && PositionGetString(POSITION_SYMBOL)==r.symbol &&
+         (ulong)PositionGetInteger(POSITION_MAGIC)==r.magic && GuardianStopAtLeastAsProtective(r.symbol,PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY,PositionGetDouble(POSITION_SL),r.stop);
    else observed=GuardianEntryObserved(r);
    if(!observed)return false;
    GuardianExposure rows[];string fingerprint;
@@ -182,7 +242,7 @@ bool GuardianBlock(GuardianAttempt &a,const string reason,const double risk=-1,c
    string device=a.lease.device;
    if(device=="")GuardianCurrentDevice(device);
    if(device!="" && !GuardianAppend(device,a.lease.policy,"blocked",reason,"","","",0,risk,limit,observed))
-      Print("Guardian: blocked; audit storage unavailable");
+      GuardianDeferAudit(reason,device,a.lease.policy,"blocked",risk,limit,observed);
    csmPanelStatus="Guardian: "+reason;panelDirty=true;GuardianRelease(a);return false;
 }
 bool GuardianNewRisk(const MqlTradeRequest &request,double &risk,double &realized,double &equity)
@@ -215,7 +275,7 @@ bool GuardianBegin(const MqlTradeRequest &request,GuardianAttempt &a,const ulong
    string root=GuardianAccountRoot();
    if(!JournalEnabled && (root=="" || (!FileIsExist(root+"mode") && !FileIsExist(root+"mode.tmp") && !FileIsExist(root+"reservation") && !FileIsExist(root+"reservation.tmp"))))return true;
    a.lock=GuardianLock();
-   if(a.lock==INVALID_HANDLE){csmPanelStatus="Guardian: concurrent";Print("Guardian: blocked concurrent attempt; mutex unavailable");return false;}
+   if(a.lock==INVALID_HANDLE){csmPanelStatus="Guardian: concurrent";string device;GuardianCurrentDevice(device);GuardianDeferAudit("concurrent",device,0,"blocked");return false;}
    int mode=GuardianLoad(a.lease);
    if(mode==0 && !FileIsExist(GuardianReservationPath()) && !FileIsExist(GuardianReservationPath()+".tmp")){GuardianRelease(a);return true;}
    a.protectedMode=true;
@@ -253,7 +313,15 @@ bool GuardianBegin(const MqlTradeRequest &request,GuardianAttempt &a,const ulong
    a.reservation.id=id;a.reservation.idea=idea;a.reservation.device=a.lease.device;a.reservation.policy=a.lease.policy;
    a.reservation.symbol=request.symbol;a.reservation.magic=request.magic;a.reservation.order=request.order;a.reservation.position=request.position;
    a.reservation.action=(int)request.action;a.reservation.type=(int)request.type;a.reservation.volume=request.volume;
-   a.reservation.price=request.price;a.reservation.stop=request.sl;a.reservation.tp=request.tp;a.reservation.risk=freshRisk;a.reservation.state="reserved";
+   a.reservation.price=request.price;a.reservation.stop=request.sl;a.reservation.tp=request.tp;a.reservation.risk=freshRisk;a.reservation.state="prepared";
+   a.reservation.brokerStart=(ulong)TimeTradeServer();
+   if(a.reservation.brokerStart==0)return GuardianBlock(a,"unknown");
+   if(request.action==TRADE_ACTION_SLTP)
+   {
+      if(!PositionSelectByTicket(request.position))return GuardianBlock(a,"unknown");
+      a.reservation.positionIdentifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
+      if(a.reservation.positionIdentifier==0)return GuardianBlock(a,"unknown");
+   }
    if(!GuardianSaveReservation(a.reservation) || !GuardianReservationEvent(a.reservation,"reserved","allowed") ||
       !GuardianAppend(a.lease.device,a.lease.policy,"allowed","allowed",id,"",idea,0,freshRisk) ||
       !GuardianWriteRecord(root+"last-request",key+"\n"+JournalUInt(now)))return GuardianBlock(a,"storage",freshRisk);
@@ -262,6 +330,15 @@ bool GuardianBegin(const MqlTradeRequest &request,GuardianAttempt &a,const ulong
    if(!GuardianLeaseFresh(a.lease,GetTickCount64(),(ulong)TimeGMT()))
    {GuardianFinalizeReservation(a.reservation,"cancelled","expired");return GuardianBlock(a,"expired",freshRisk);}
    return true;
+}
+// A crash before this durable transition is provably pre-send (new format).
+// A crash afterwards is uncertain until broker evidence reconciles the result.
+bool GuardianMarkSending(GuardianAttempt &a)
+{
+   a.reservation.state="uncertain";
+   Print("Guardian: broker reconciliation reference ",GuardianReservationTag(a.reservation));
+   return GuardianSaveReservation(a.reservation) && GuardianReservationEvent(a.reservation,"uncertain","reconciliation") &&
+      GuardianLeaseFresh(a.lease,GetTickCount64(),(ulong)TimeGMT());
 }
 // Final revalidation after the reservation/audit disk writes, immediately before send.
 // A larger projection requires a new deliberate attempt; no silent risk increase.
@@ -287,7 +364,8 @@ bool GuardianReadyToSend(const MqlTradeRequest &request,GuardianAttempt &a,const
    if(reason=="allowed" && GuardianLeaseFresh(a.lease,GetTickCount64(),(ulong)TimeGMT()))
    {
       // A lengthy local history read must not extend the existing license gate.
-      if(ChuRequireEntryLicense() && GuardianLeaseFresh(a.lease,GetTickCount64(),(ulong)TimeGMT()))return true;
+      if(ChuRequireEntryLicense() && GuardianLeaseFresh(a.lease,GetTickCount64(),(ulong)TimeGMT()) &&
+         ((replacement>0 && !afterCancellation && request.action!=TRADE_ACTION_MODIFY) || GuardianMarkSending(a)))return true;
       GuardianFinalizeReservation(a.reservation,"cancelled","configuration");GuardianRelease(a);return false;
    }
    GuardianFinalizeReservation(a.reservation,"cancelled","reconciliation");
@@ -312,6 +390,7 @@ void GuardianFinish(GuardianAttempt &a,const bool sent,const MqlTradeResult &res
       a.reservation.state=result.retcode==TRADE_RETCODE_DONE_PARTIAL?"partial":"accepted";
       if(GuardianSaveReservation(a.reservation) && GuardianReservationEvent(a.reservation,a.reservation.state,"allowed"))
          GuardianRecoverReservation(a.lease.device);
+      else GuardianDeferAudit("storage",a.lease.device,a.lease.policy);
    }
    else if(result.order==0 && result.deal==0 && GuardianDefiniteReject(result.retcode))
    {
@@ -320,7 +399,9 @@ void GuardianFinish(GuardianAttempt &a,const bool sent,const MqlTradeResult &res
    }
    else
    {
-      a.reservation.state="uncertain";GuardianSaveReservation(a.reservation);GuardianReservationEvent(a.reservation,"uncertain","reconciliation");
+      a.reservation.state="uncertain";
+      if(!GuardianSaveReservation(a.reservation) || !GuardianReservationEvent(a.reservation,"uncertain","reconciliation"))
+         GuardianDeferAudit("storage",a.lease.device,a.lease.policy);
    }
    GuardianRelease(a);
 }
@@ -345,6 +426,77 @@ void GuardianRecoverOnTimer(const ulong now)
    int lock=GuardianLock();if(lock==INVALID_HANDLE)return;
    GuardianRecoverReservation(journalDevice);FileClose(lock);
 }
+// Periodic, account-wide observations are distinct from projected entry facts.
+// A pending/uncertain reservation makes aggregate consumption unknown rather
+// than counting the same exposure twice. No trading or HTTP is performed here.
+string GuardianMetric(const string id,const string code,const string unit,const double value,const double limit)
+{
+   return "{\"id\":"+JournalQuote(id)+",\"code\":"+JournalQuote(code)+",\"unit\":"+JournalQuote(unit)+
+      ",\"observed\":"+(value<0?"null":JournalDecimal(value))+",\"limit\":"+(limit<0?"null":JournalDecimal(limit))+"}";
+}
+ulong guardianConsumptionAt=0;
+void GuardianPublishConsumption(const ulong now)
+{
+   if(journalLock==INVALID_HANDLE || now<guardianConsumptionAt || !TerminalInfoInteger(TERMINAL_CONNECTED))return;
+   guardianConsumptionAt=now+60000;
+   int lock=GuardianLock();if(lock==INVALID_HANDLE)return;
+   GuardianLease lease;
+   if(GuardianLoad(lease)!=1 || lease.device!=journalDevice){FileClose(lock);return;}
+   GuardianExposure rows[];string fingerprint;GuardianFact facts[];string rules[];
+   MqlTradeRequest probe={};probe.action=TRADE_ACTION_SLTP;
+   bool reliable=!FileIsExist(GuardianReservationPath()) && !FileIsExist(GuardianReservationPath()+".tmp") &&
+      GuardianInventory(rows,fingerprint) && GuardianArray(lease.rules,rules) &&
+      GuardianProject(lease,probe,rows,"",0,0,0,0,0,facts);
+   double total=0,maxIdea=0,maxLots=0;bool groupsKnown=reliable;
+   if(reliable)
+   {
+      for(int i=0;i<ArraySize(rows);i++)
+      {
+         total+=rows[i].risk;
+         if(rows[i].idea==""){groupsKnown=false;continue;}
+         double risk=0,lots=0;
+         for(int j=0;j<ArraySize(rows);j++)if(rows[j].idea==rows[i].idea){risk+=rows[j].risk;lots+=rows[j].volume;}
+         maxIdea=MathMax(maxIdea,risk);maxLots=MathMax(maxLots,lots);
+      }
+   }
+   GuardianExposure check[];string confirm;
+   if(reliable && (!GuardianInventory(check,confirm) || fingerprint!=confirm))reliable=false;
+   bool unknown=!reliable || JournalDecimal(total)=="null";
+   string metrics="["+GuardianMetric("account-exposure","account_risk","account_currency",unknown?-1:total,-1);
+   if(reliable && ArraySize(rules)<=127)
+   {
+      for(int i=0;i<ArraySize(rules);i++)
+      {
+         string rule=rules[i],code=JournalPlain(JournalField(rule,"code")),id=facts[i].id;
+         bool counts=code=="ideas" || code=="stops",lots=code=="idea_lots";
+         if(code!="idea_risk" && code!="account_risk" && code!="daily_loss" && code!="total_loss" && !counts && !lots)continue;
+         double value=-1,limit=-1,raw=0,reference=0;
+         if(code=="account_risk")value=total;
+         else if(code=="idea_risk" && groupsKnown)value=maxIdea;
+         else if(lots && groupsKnown)value=maxLots;
+         else if(code=="ideas" && facts[i].projectedKnown)value=facts[i].projected;
+         else if(facts[i].actualKnown)value=facts[i].actual;
+         if(GuardianDecimal(JournalField(rule,"limit"),raw) && raw>0)
+         {
+            if(JournalPlain(JournalField(rule,"unit"))!="percent")limit=raw;
+            else if(JournalPlain(JournalField(rule,"reference"))=="fixed" && GuardianDecimal(JournalField(rule,"reference_amount"),reference))limit=raw*reference/100;
+            else if(JournalPlain(JournalField(rule,"reference"))=="day_balance" && facts[i].referenceKnown)limit=raw*facts[i].reference/100;
+         }
+         if(value<0 || limit<0 || JournalDecimal(value)=="null" || JournalDecimal(limit)=="null")unknown=true;
+         metrics+=","+GuardianMetric(id,code,counts?"count":lots?"lots":"account_currency",value,limit);
+         // Report observed aggregate excess, not an attribution to a specific external trade.
+         if(value>=0 && limit>0 && value>limit && JournalDecimal(value)!="null" && JournalDecimal(limit)!="null")
+            if(!GuardianAppend(lease.device,lease.policy,"violation",code,"","","",0,-1,limit,value))
+            {GuardianDeferAudit("storage",lease.device,lease.policy);FileClose(lock);return;}
+      }
+   }
+   else unknown=true;
+   metrics+="]";
+   if(GuardianLeaseFresh(lease,GetTickCount64(),(ulong)TimeGMT()) &&
+      !GuardianAppend(lease.device,lease.policy,"observation",unknown?"unknown":"allowed","","","",0,-1,-1,-1,lease.sequence,metrics))
+      GuardianDeferAudit("storage",lease.device,lease.policy);
+   FileClose(lock);
+}
 string GuardianStatusCaption()
 {
    string root=GuardianAccountRoot();
@@ -352,9 +504,11 @@ string GuardianStatusCaption()
    int lock=GuardianLock();if(lock==INVALID_HANDLE)return "Guardian: ocupado";
    GuardianLease lease;int mode=GuardianLoad(lease);
    bool reservation=FileIsExist(GuardianReservationPath()) || FileIsExist(GuardianReservationPath()+".tmp");
+   GuardianReservation r;bool exists=false;string reference="";
+   if(reservation && GuardianReadReservation(r,exists) && exists)reference=GuardianReservationTag(r);
    FileClose(lock);
    if(mode==0 && !reservation)return "";
-   if(reservation)return "Guardian: reserva pendiente";
+   if(reservation)return "Guardian: reserva pendiente"+(reference==""?"":" "+reference);
    if(mode<0)return "Guardian: bloqueado";
    return "Guardian: v"+JournalUInt(lease.policy)+" vigente";
 }

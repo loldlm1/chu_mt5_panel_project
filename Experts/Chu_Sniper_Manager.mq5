@@ -70,7 +70,9 @@ void OnTimer()
    if(panelStateReady && now-lastStateSave>=5000) SavePanelState();
    GuardianKnownConnectorFailure();
    GuardianRecoverOnTimer(now);
+   GuardianFlushDeferredAudit();
    GuardianObserveExternal(now);
+   GuardianPublishConsumption(now);
    if(GuardianRefresh(now)) return;
    if(GuardianFlushAudit(now)) return;
    JournalTimer();
