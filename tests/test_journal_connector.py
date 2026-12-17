@@ -48,14 +48,32 @@ class ConnectorSourceTests(unittest.TestCase):
             value = text.encode('utf-8')
             return hashlib.sha1(f'blob {len(value)}\0'.encode() + value).hexdigest()
         ea = EA.read_text()
+        for hook in ('#include "ChuSniper/GuardianOrders.mqh"\n', '   GuardianClientInit();\n', '   GuardianKnownConnectorFailure();\n   GuardianRecoverOnTimer(now);\n   GuardianFlushDeferredAudit();\n   GuardianObserveExternal(now);\n   GuardianPublishConsumption(now);\n   if(GuardianRefresh(now)) return;\n   if(GuardianFlushAudit(now)) return;\n', '   JournalTimer();\n   GuardianKnownConnectorFailure();\n'):
+            self.assertIn(hook,ea)
+            ea=ea.replace(hook,'   JournalTimer();\n' if hook.startswith('   JournalTimer') else '',1)
         for line in ('#include "ChuSniper/JournalConnector.mqh"', '   JournalInit();',
                      '   JournalShutdown();', '   JournalTimer();', '   JournalCapture(trans);'):
             self.assertEqual(ea.count(line + '\n'), 1)
             ea = ea.replace(line + '\n', '')
-        ea = ea.replace('#property version "0.190"', '#property version "0.180"')
+        ea = ea.replace('#property version "0.200"', '#property version "0.180"')
         self.assertEqual(git_blob(ea), 'd7b84ce43ebce6a7b09b10cdabd02aaf377488eb')
         orders = (MODULES / 'Orders.mqh').read_text()
-        for line in ('   JournalAcceptedEntry(request,result);', '      JournalAcceptedEntry(request,result,ticket);'):
+        guardian_hooks = [
+            ('   GuardianAttempt guard;\n   if(!GuardianBegin(request,guard) || !GuardianReadyToSend(request,guard)) return false;\n', ''),
+            ('   GuardianTagRequest(request,guard);\n', ''),
+            ('   GuardianFinish(guard,sent,result);\n', ''),
+            ('      MqlTradeRequest guardianCandidate=modify;guardianCandidate.type=newType;guardianCandidate.volume=volume;\n      bool guardianNeeded=!GuardianPendingReduces(_Symbol,buy,volume,oldPrice,oldStop,price,stop);\n      GuardianAttempt guard;\n      if(guardianNeeded && (!GuardianBegin(guardianCandidate,guard,ticket) || !GuardianReadyToSend(guardianCandidate,guard))) return;\n', ''),
+            ('      if(guardianNeeded) GuardianFinish(guard,changed,result);\n', ''),
+            ('   GuardianAttempt replacementGuard;\n   if(!GuardianBegin(request,replacementGuard,ticket) || !GuardianReadyToSend(request,replacementGuard,ticket)) return;\n', ''),
+            ('      GuardianCancelUnsent(replacementGuard);\n', ''),
+            ('   if(replacementGuard.protectedMode && !GuardianReplacementCancelled(ticket,volume))\n   {GuardianCancelUnsent(replacementGuard);csmPanelStatus="ALERTA: cancelacion no reconciliada; nueva NO creada";return;}\n   if(!GuardianReadyToSend(request,replacementGuard,ticket,true))\n   {csmPanelStatus="ALERTA: pendiente eliminada; Guardian bloqueo reemplazo";return;}\n', ''),
+            ('   GuardianTagRequest(request,replacementGuard);\n', ''),
+            ('   GuardianFinish(replacementGuard,placed,result);\n', ''),
+        ]
+        for hook,replacement in guardian_hooks:
+            self.assertIn(hook,orders)
+            orders=orders.replace(hook,replacement)
+        for line in ('   if(!guard.protectedMode) JournalAcceptedEntry(request,result);', '      if(!replacementGuard.protectedMode) JournalAcceptedEntry(request,result,ticket);'):
             self.assertEqual(orders.count(line + '\n'), 1)
             orders = orders.replace(line + '\n', '')
         self.assertEqual(git_blob(orders), '50c06b33523683befa458ca4bcab29060019ccfb')

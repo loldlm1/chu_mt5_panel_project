@@ -6,9 +6,9 @@ Expert Advisor for MetaTrader 5. The source-of-truth entry point is `Experts/Chu
 
 The initial `main` commit imports original v0.12 logic from the supplied UTF-16 LE source, as GitHub-readable UTF-8 with the original characters/behavior preserved.
 
-## Current version — v0.19.0
+## Candidate version — v0.20.0 (SJ-005)
 
-See [CHANGELOG.md](CHANGELOG.md) for the history of accepted updates and versioning conventions. The EA metadata is `#property version "0.190"`; the project version is v0.19.0. Track new work in [GitHub Issues](https://github.com/loldlm1/chu_mt5_panel_project/issues).
+See [CHANGELOG.md](CHANGELOG.md) for the history of accepted updates and versioning conventions. The EA metadata is `#property version "0.200"`; the candidate version is v0.20.0. Track new work in [GitHub Issues](https://github.com/loldlm1/chu_mt5_panel_project/issues).
 
 ## Build (MetaEditor)
 
@@ -52,6 +52,10 @@ On BE activation, a sole eligible direction is selected automatically; if both B
 
 The BE and TP buttons share compact left columns. Apply derives its state from actual levels and fresh broker rules, not a remembered click: exact/applied, adapted, actionable, partial or unavailable. No repeated request for an already matched level. A quote or trailing change may make a valid change available again; only an explicit Apply executes. The two TP informational cells distinguish covered tickets from broker-valid participants (tooltip shows both) and estimate the net P/L of the valid subset at effective prices, including already-equal valid targets. Frozen exact coverage is not a new executable contribution. These are read-only snapshots, not guaranteed fills or profitability; fresh execution preflight remains authoritative. Unknown data suppresses the subset estimate. No new inputs or timer.
 
+
+## v0.20.0 — Guardian (candidate, not merged)
+
+Optional per Journal account. Once synchronized as protected, new exposure uses a local policy gate, exclusive time-bounded authorization and durable reservations. Protective reductions and explicit closes remain available under existing broker/license constraints. No orders from the web and no automatic liquidation. See [Guardian](docs/guardian.md). Native compile and demo QA are explicitly deferred, not passed.
 
 ## v0.19.0 — Journal connector (SJ-004)
 

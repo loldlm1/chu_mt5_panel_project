@@ -146,7 +146,11 @@ bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const doub
    if(!OrderCheck(request,check) || check.retcode!=0)
    {csmPanelStatus=StringFormat("%s: rechazo previo %u %s",caption,check.retcode,check.comment);return false;}
    if(!ChuRequireEntryLicense()) return false;
+   GuardianAttempt guard;
+   if(!GuardianBegin(request,guard) || !GuardianReadyToSend(request,guard)) return false;
+   GuardianTagRequest(request,guard);
    bool sent=OrderSend(request,result);
+   GuardianFinish(guard,sent,result);
    bool accepted=sent && (result.retcode==TRADE_RETCODE_DONE || result.retcode==TRADE_RETCODE_DONE_PARTIAL ||
                           result.retcode==TRADE_RETCODE_PLACED);
    if(!accepted)
@@ -166,7 +170,7 @@ bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const doub
    if(adjusted && protection>=0 && request.sl>0) csmPanelStatus+=" | SL "+PanelNumberText(MathAbs(request.price-request.sl)/_Point)+" pts ajust.";
    PrintFormat("CSM: %s order=%I64u deal=%I64u retcode=%u SL=%s TP=%s",
                csmPanelStatus,result.order,result.deal,result.retcode,DoubleToString(request.sl,_Digits),DoubleToString(request.tp,_Digits));
-   JournalAcceptedEntry(request,result);
+   if(!guard.protectedMode) JournalAcceptedEntry(request,result);
    return true;
 }
 // One market request per deliberate click; draft and management side stay intact.
@@ -396,7 +400,12 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
          (datetime)OrderGetInteger(ORDER_TIME_EXPIRATION)!=expiration)
       {csmPanelStatus="Pendiente cambio en broker";return;}
       if(!ChuRequireEntryLicense()) return;
+      MqlTradeRequest guardianCandidate=modify;guardianCandidate.type=newType;guardianCandidate.volume=volume;
+      bool guardianNeeded=!GuardianPendingReduces(_Symbol,buy,volume,oldPrice,oldStop,price,stop);
+      GuardianAttempt guard;
+      if(guardianNeeded && (!GuardianBegin(guardianCandidate,guard,ticket) || !GuardianReadyToSend(guardianCandidate,guard))) return;
       bool changed=OrderSend(modify,result);
+      if(guardianNeeded) GuardianFinish(guard,changed,result);
       if(changed && (result.retcode==TRADE_RETCODE_DONE || result.retcode==TRADE_RETCODE_NO_CHANGES))
       {
          bool verified=IsManagedPendingOrder(ticket) &&
@@ -450,8 +459,11 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
       !PendingLevelValid(newType,price,stop,target,latest,fresh,reason))
    {csmPanelStatus="Pendiente conservada: condiciones cambiaron";return;}
    if(!ChuRequireEntryLicense()) return;
+   GuardianAttempt replacementGuard;
+   if(!GuardianBegin(request,replacementGuard,ticket) || !GuardianReadyToSend(request,replacementGuard,ticket)) return;
    if(!trade.OrderDelete(ticket) || trade.ResultRetcode()!=TRADE_RETCODE_DONE)
    {
+      GuardianCancelUnsent(replacementGuard);
       csmPanelStatus="Pendiente original no eliminada: "+trade.ResultRetcodeDescription();
       return;
    }
@@ -459,16 +471,23 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
    MqlTradeResult result={};
    if(!ChuRequireEntryLicense())
    {
+      GuardianCancelUnsent(replacementGuard);
       csmPanelStatus=StringFormat("ALERTA: #%I64u eliminada; licencia no valida; nueva NO creada",ticket);
       Print("Chu Sniper Manager: ",csmPanelStatus);
       return;
    }
+   if(replacementGuard.protectedMode && !GuardianReplacementCancelled(ticket,volume))
+   {GuardianCancelUnsent(replacementGuard);csmPanelStatus="ALERTA: cancelacion no reconciliada; nueva NO creada";return;}
+   if(!GuardianReadyToSend(request,replacementGuard,ticket,true))
+   {csmPanelStatus="ALERTA: pendiente eliminada; Guardian bloqueo reemplazo";return;}
+   GuardianTagRequest(request,replacementGuard);
    bool placed=OrderSend(request,result);
+   GuardianFinish(replacementGuard,placed,result);
    if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE))
    {
       ForgetPriceLevel(key);
       int protection=VerifyEntryProtection(request,result);
-      JournalAcceptedEntry(request,result,ticket);
+      if(!replacementGuard.protectedMode) JournalAcceptedEntry(request,result,ticket);
       csmPanelStatus=protection==1?StringFormat("Pendiente #%I64u sustituida por #%I64u",ticket,result.order):
          protection<0?"ALERTA: reemplazo con SL/TP distintos o ausentes":
                       "Reemplazo aceptado: SL/TP no verificado";
