@@ -1,0 +1,220 @@
+[
+  {
+    "name": "empty",
+    "rules": [],
+    "reliable": true,
+    "stop_valid": true,
+    "symbol": "EURUSD",
+    "facts": {},
+    "expected": "allowed"
+  },
+  {
+    "name": "no_stop",
+    "rules": [],
+    "reliable": true,
+    "stop_valid": false,
+    "symbol": "EURUSD",
+    "facts": {},
+    "expected": "stop"
+  },
+  {
+    "name": "unknown",
+    "rules": [],
+    "reliable": false,
+    "stop_valid": true,
+    "symbol": "EURUSD",
+    "facts": {},
+    "expected": "unknown"
+  },
+  {
+    "name": "window",
+    "rules": [
+      {
+        "id": "1:plan:window",
+        "code": "window",
+        "satisfied": false
+      }
+    ],
+    "reliable": true,
+    "stop_valid": true,
+    "symbol": "EURUSD",
+    "facts": {},
+    "expected": "window"
+  },
+  {
+    "name": "funding",
+    "rules": [
+      {
+        "id": "1:plan:funding",
+        "code": "funding",
+        "satisfied": null
+      }
+    ],
+    "reliable": true,
+    "stop_valid": true,
+    "symbol": "EURUSD",
+    "facts": {},
+    "expected": "unknown"
+  },
+  {
+    "name": "symbol",
+    "rules": [
+      {
+        "id": "1:plan:symbol",
+        "code": "symbol",
+        "symbols": [
+          "GBPUSD"
+        ]
+      }
+    ],
+    "reliable": true,
+    "stop_valid": true,
+    "symbol": "EURUSD",
+    "facts": {},
+    "expected": "symbol"
+  },
+  {
+    "name": "risk_equal",
+    "rules": [
+      {
+        "id": "1:plan:idea_risk",
+        "code": "idea_risk",
+        "unit": "account_currency",
+        "limit": "100"
+      }
+    ],
+    "reliable": true,
+    "stop_valid": true,
+    "symbol": "EURUSD",
+    "facts": {
+      "1:plan:idea_risk": {
+        "projected": 100
+      }
+    },
+    "expected": "allowed"
+  },
+  {
+    "name": "risk_over",
+    "rules": [
+      {
+        "id": "1:plan:account_risk",
+        "code": "account_risk",
+        "unit": "percent",
+        "limit": "1",
+        "reference": "fixed",
+        "reference_amount": "10000"
+      }
+    ],
+    "reliable": true,
+    "stop_valid": true,
+    "symbol": "EURUSD",
+    "facts": {
+      "1:plan:account_risk": {
+        "projected": 101
+      }
+    },
+    "expected": "account_risk"
+  },
+  {
+    "name": "loss_equal",
+    "rules": [
+      {
+        "id": "1:plan:daily_loss",
+        "code": "daily_loss",
+        "unit": "account_currency",
+        "limit": "100",
+        "basis": "realized"
+      }
+    ],
+    "reliable": true,
+    "stop_valid": true,
+    "symbol": "EURUSD",
+    "facts": {
+      "1:plan:daily_loss": {
+        "actual": 100,
+        "projected": 100
+      }
+    },
+    "expected": "daily_loss"
+  },
+  {
+    "name": "stop_count",
+    "rules": [
+      {
+        "id": "1:plan:stops",
+        "code": "stops",
+        "unit": "count",
+        "limit": "2"
+      }
+    ],
+    "reliable": true,
+    "stop_valid": true,
+    "symbol": "EURUSD",
+    "facts": {
+      "1:plan:stops": {
+        "actual": 2
+      }
+    },
+    "expected": "stops"
+  },
+  {
+    "name": "review",
+    "rules": [
+      {
+        "id": "1:plan:review",
+        "code": "review",
+        "satisfied": true
+      }
+    ],
+    "reliable": true,
+    "stop_valid": true,
+    "symbol": "EURUSD",
+    "facts": {
+      "1:plan:review": {
+        "review": false
+      }
+    },
+    "expected": "review"
+  },
+  {
+    "name": "reference_unknown",
+    "rules": [
+      {
+        "id": "1:plan:idea_risk",
+        "code": "idea_risk",
+        "unit": "percent",
+        "limit": "1",
+        "reference": "unknown"
+      }
+    ],
+    "reliable": true,
+    "stop_valid": true,
+    "symbol": "EURUSD",
+    "facts": {
+      "1:plan:idea_risk": {
+        "projected": 1
+      }
+    },
+    "expected": "unknown"
+  },
+  {
+    "name": "lots",
+    "rules": [
+      {
+        "id": "1:plan:idea_lots",
+        "code": "idea_lots",
+        "unit": "lots",
+        "limit": "1"
+      }
+    ],
+    "reliable": true,
+    "stop_valid": true,
+    "symbol": "EURUSD",
+    "facts": {
+      "1:plan:idea_lots": {
+        "projected": 2
+      }
+    },
+    "expected": "idea_lots"
+  }
+]

@@ -16,6 +16,11 @@ string JournalIdeaGet(const string kind,const ulong ticket)
    if(ticket==0 || journalIdeaRoot=="") return "";
    string value;
    if(!JournalReadText(journalIdeaRoot+kind+"-"+JournalUInt(ticket),value,128)) return "";
+   if(StringFind(value,"g-")==0 && StringLen(value)==66)
+   {
+      for(int i=2;i<66;i++){ushort ch=StringGetCharacter(value,i);if(!((ch>=48 && ch<=57)||(ch>=97 && ch<=102)))return "";}
+      return value;
+   }
    if(StringFind(value,"idea-")!=0 || StringLen(value)>30) return "";
    for(int i=5;i<StringLen(value);i++) if(StringGetCharacter(value,i)<48 || StringGetCharacter(value,i)>57) return "";
    return value;
@@ -50,7 +55,8 @@ bool JournalBuyOrder(const ENUM_ORDER_TYPE type)
 void JournalAcceptedEntry(const MqlTradeRequest &request,const MqlTradeResult &result,const ulong replacement=0)
 {
    if(!JournalEnabled || journalIdeaRoot=="" || (result.order==0 && result.deal==0)) return;
-   string idea=JournalIdeaGet("o",replacement);bool ambiguous=false;
+   string idea=JournalIdeaGet("o",result.order);if(idea=="")idea=JournalIdeaGet("d",result.deal);
+   if(idea=="")idea=JournalIdeaGet("o",replacement);bool ambiguous=false;
    if(idea=="" && groupMode)
    {
       bool buy=JournalBuyOrder(request.type);

@@ -40,7 +40,19 @@ int ApplyResolvedStop(const ulong ticket,const double wanted,const bool allowExa
       PriceChanged(PositionGetDouble(POSITION_SL),oldSL,b) ||
       PriceChanged(PositionGetDouble(POSITION_TP),oldTP,b)) return -1;
    if(!ChuRequireProtectiveStop(dir,oldSL,level)) return 0;
-   if(!trade.PositionModify(ticket,level,oldTP) || !TradeResultCompleted())
+   bool guardianNeeded=!GuardianStopReduces(dir,oldSL,level);
+   GuardianAttempt guard;
+   if(guardianNeeded)
+   {
+      MqlTradeRequest candidate={};candidate.action=TRADE_ACTION_SLTP;candidate.position=ticket;
+      candidate.symbol=_Symbol;candidate.magic=(ulong)PositionGetInteger(POSITION_MAGIC);
+      candidate.type=dir>0?ORDER_TYPE_BUY:ORDER_TYPE_SELL;candidate.volume=PositionGetDouble(POSITION_VOLUME);
+      candidate.price=PositionGetDouble(POSITION_PRICE_OPEN);candidate.sl=level;candidate.tp=oldTP;
+      if(!GuardianBegin(candidate,guard) || !GuardianReadyToSend(candidate,guard))return 0;
+   }
+   bool modified=trade.PositionModify(ticket,level,oldTP);
+   if(guardianNeeded){MqlTradeResult guardianResult={};trade.Result(guardianResult);GuardianFinish(guard,modified,guardianResult);}
+   if(!modified || !TradeResultCompleted())
    {
       PrintFormat("CSM SL #%I64u: %s",ticket,trade.ResultRetcodeDescription());
       return trade.ResultRetcode()==TRADE_RETCODE_FROZEN?4:-1;

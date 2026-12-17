@@ -279,7 +279,7 @@ void RenderPanel()
    ClampPanelGeometry();
    int x=8,y=7;
    DrawPanelObject("bg",OBJ_RECTANGLE_LABEL,0,0,460,PanelBaseHeight(),"",PanelBackground(),PanelBorder());
-   DrawPanelButton("title",x,y,407,"Chu Sniper | v0.18.0 | "+AccountModeCaption()+" | "+ChuLicenseCaption(chuLicenseStatus)+(SupportedTradingAccount()?"":" (solo vista)"));
+   DrawPanelButton("title",x,y,407,"Chu Sniper | v0.20.0 | "+AccountModeCaption()+" | "+ChuLicenseCaption(chuLicenseStatus)+(SupportedTradingAccount()?"":" (solo vista)"));
    DrawPanelButton("minimize",x+412,y,32,panelMinimized?"+":"-");
    y+=29;
    MqlTick quickQuote;
@@ -365,7 +365,9 @@ void RenderPanel()
    DrawPanelButton("realize",x,y,218,"Realizar ganancia",infoColor);
    DrawPanelButton("close",x+222,y,222,closeConfirmationDeadline>GetTickCount64()?"Confirmar cerrar todo":"Cerrar todo",sellColor);
    y+=29;
-   DrawPanelButton("status",x,y,panelMinimized?444:415,csmPanelStatus);
+   string guardianCaption=GuardianStatusCaption();
+   DrawPanelButton("status",x,y,panelMinimized?444:415,guardianCaption==""?csmPanelStatus:guardianCaption+" | "+csmPanelStatus);
+   if(guardianCaption!="")ObjectSetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP,guardianCaption+" | "+csmPanelStatus);
    DrawPanelButton("resize",428,y,24,"//");
    if(breakEvenShown)
    {

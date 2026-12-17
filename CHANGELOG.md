@@ -2,6 +2,12 @@
 
 All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, with one version per merged update. The MQL5 metadata encodes the minor and patch as three digits (e.g. v0.13.0 = 0.130). Intermediate QA commits are part of the same version.
 
+## [0.20.0] — Candidate (SJ-005, not merged)
+
+- Opt-in Guardian policy from Journal; account-bound lease, local risk evaluator and durable reservation before increased exposure, account-wide inventory and audit.
+- Keep existing classic trade and licensing paths, protective reductions and explicit closes. Observe external activity without remote order execution or automatic liquidation.
+- Guardian v1 fixture and static QA; native compilation and demo validation deferred to Codex by owner decision. See docs/guardian.md for limitations.
+
 ## [0.19.0] — Integrated 2026-12-17
 
 - Opt-in Journal protocol v1 reporting for the whole account, including external activity; no web order execution.

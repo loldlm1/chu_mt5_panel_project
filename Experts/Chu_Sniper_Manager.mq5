@@ -1,5 +1,5 @@
 #property strict
-#property version "0.190"
+#property version "0.200"
 #include <Trade/Trade.mqh>
 #include "ChuSniper/State.mqh"
 #include "ChuSniper/LicenseRuntime.mqh"
@@ -8,6 +8,7 @@
 #include "ChuSniper/Positions.mqh"
 #include "ChuSniper/BrokerConstraints.mqh"
 #include "ChuSniper/JournalConnector.mqh"
+#include "ChuSniper/GuardianOrders.mqh"
 #include "ChuSniper/Orders.mqh"
 #include "ChuSniper/TradeManagement.mqh"
 #include "ChuSniper/Panel.mqh"
@@ -33,6 +34,7 @@ int OnInit()
    LoadPanelState();
    InitializeChartInteraction();
    JournalInit();
+   GuardianClientInit();
    EventSetMillisecondTimer(250);
    RenderPanel();
    return INIT_SUCCEEDED;
@@ -66,7 +68,13 @@ void OnTimer()
    if(panelGesture!=0) return; // No full periodic repaint during a live gesture.
    if(panelDirty || now-lastPanelRefresh>=750) RenderPanel();
    if(panelStateReady && now-lastStateSave>=5000) SavePanelState();
+   GuardianKnownConnectorFailure();
+   GuardianRecoverOnTimer(now);
+   GuardianObserveExternal(now);
+   if(GuardianRefresh(now)) return;
+   if(GuardianFlushAudit(now)) return;
    JournalTimer();
+   GuardianKnownConnectorFailure();
 }
 void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
 {
