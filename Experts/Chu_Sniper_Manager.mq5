@@ -1,5 +1,5 @@
 #property strict
-#property version "0.180"
+#property version "0.190"
 #include <Trade/Trade.mqh>
 #include "ChuSniper/State.mqh"
 #include "ChuSniper/LicenseRuntime.mqh"
@@ -7,6 +7,7 @@
 #include "ChuSniper/ChartObjects.mqh"
 #include "ChuSniper/Positions.mqh"
 #include "ChuSniper/BrokerConstraints.mqh"
+#include "ChuSniper/JournalConnector.mqh"
 #include "ChuSniper/Orders.mqh"
 #include "ChuSniper/TradeManagement.mqh"
 #include "ChuSniper/Panel.mqh"
@@ -31,6 +32,7 @@ int OnInit()
    panelDirty=true;lastPanelRefresh=0;lastQuickQuoteRefresh=0;lastBEProjectionRefresh=0;lastTPProjectionRefresh=0;
    LoadPanelState();
    InitializeChartInteraction();
+   JournalInit();
    EventSetMillisecondTimer(250);
    RenderPanel();
    return INIT_SUCCEEDED;
@@ -38,6 +40,7 @@ int OnInit()
 void OnDeinit(const int reason)
 {
    EventKillTimer();
+   JournalShutdown();
    if(chartLineDragging) CancelChartDrag();
    FinishPanelGesture();
    CapturePanelInputs();
@@ -63,6 +66,7 @@ void OnTimer()
    if(panelGesture!=0) return; // No full periodic repaint during a live gesture.
    if(panelDirty || now-lastPanelRefresh>=750) RenderPanel();
    if(panelStateReady && now-lastStateSave>=5000) SavePanelState();
+   JournalTimer();
 }
 void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
 {
@@ -268,4 +272,5 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &
    if(trans.type==TRADE_TRANSACTION_DEAL_UPDATE || trans.type==TRADE_TRANSACTION_DEAL_DELETE)
       ArrayResize(initialRiskCache,0);
    panelDirty=true;
+   JournalCapture(trans);
 }

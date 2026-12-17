@@ -6,9 +6,9 @@ Expert Advisor for MetaTrader 5. The source-of-truth entry point is `Experts/Chu
 
 The initial `main` commit imports original v0.12 logic from the supplied UTF-16 LE source, as GitHub-readable UTF-8 with the original characters/behavior preserved.
 
-## Current version — v0.18.0
+## Current version — v0.19.0
 
-See [CHANGELOG.md](CHANGELOG.md) for the history of accepted updates and versioning conventions. The EA metadata is `#property version "0.180"`; the project version is v0.18.0. Track new work in [GitHub Issues](https://github.com/loldlm1/chu_mt5_panel_project/issues).
+See [CHANGELOG.md](CHANGELOG.md) for the history of accepted updates and versioning conventions. The EA metadata is `#property version "0.190"`; the project version is v0.19.0. Track new work in [GitHub Issues](https://github.com/loldlm1/chu_mt5_panel_project/issues).
 
 ## Build (MetaEditor)
 
@@ -52,6 +52,10 @@ On BE activation, a sole eligible direction is selected automatically; if both B
 
 The BE and TP buttons share compact left columns. Apply derives its state from actual levels and fresh broker rules, not a remembered click: exact/applied, adapted, actionable, partial or unavailable. No repeated request for an already matched level. A quote or trailing change may make a valid change available again; only an explicit Apply executes. The two TP informational cells distinguish covered tickets from broker-valid participants (tooltip shows both) and estimate the net P/L of the valid subset at effective prices, including already-equal valid targets. Frozen exact coverage is not a new executable contribution. These are read-only snapshots, not guaranteed fills or profitability; fresh execution preflight remains authoritative. Unknown data suppresses the subset estimate. No new inputs or timer.
 
+
+## v0.19.0 — Journal connector (SJ-004)
+
+Optional account-wide, read-only reporting to Sniper Journal 0.4.0, with pairing, durable outbox, broker history and explicit recovery. See [configuration and limitations](docs/journal-connector.md). Native compile and demo QA are deferred to Codex at roadmap completion; this is not native runtime validation.
 
 ## v0.18.0 — Offline licensing (Story #44)
 

@@ -166,6 +166,7 @@ bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const doub
    if(adjusted && protection>=0 && request.sl>0) csmPanelStatus+=" | SL "+PanelNumberText(MathAbs(request.price-request.sl)/_Point)+" pts ajust.";
    PrintFormat("CSM: %s order=%I64u deal=%I64u retcode=%u SL=%s TP=%s",
                csmPanelStatus,result.order,result.deal,result.retcode,DoubleToString(request.sl,_Digits),DoubleToString(request.tp,_Digits));
+   JournalAcceptedEntry(request,result);
    return true;
 }
 // One market request per deliberate click; draft and management side stay intact.
@@ -467,6 +468,7 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
    {
       ForgetPriceLevel(key);
       int protection=VerifyEntryProtection(request,result);
+      JournalAcceptedEntry(request,result,ticket);
       csmPanelStatus=protection==1?StringFormat("Pendiente #%I64u sustituida por #%I64u",ticket,result.order):
          protection<0?"ALERTA: reemplazo con SL/TP distintos o ausentes":
                       "Reemplazo aceptado: SL/TP no verificado";
