@@ -2,6 +2,7 @@
 from pathlib import Path
 import unittest
 import hashlib
+import json
 
 ROOT = Path(__file__).resolve().parents[1]
 EA = ROOT / 'Experts/Chu_Sniper_Manager.mq5'
@@ -74,6 +75,15 @@ class ConnectorSourceTests(unittest.TestCase):
         self.assertIn('DEAL_POSITION_ID', facts)
         self.assertIn('ms>=(long)from*1000 && ms<(long)to*1000', wire)
         self.assertIn('requestHeaders,1000,payload', wire)
+
+    def test_shared_wire_fixture_matches_native_test_literals(self):
+        fixture = json.loads((ROOT / 'tests/fixtures/mt5_wire_v1.json').read_text())
+        native = (ROOT / 'Scripts/Chu_Journal_Wire_Tests.mq5').read_text()
+        for key in ('unknown', 'confirmed', 'event_ack', 'snapshot_ack'):
+            literal = json.dumps(json.dumps(fixture[key], separators=(',', ':')))
+            self.assertIn(literal, native)
+        self.assertIn(fixture['ticket'], native)
+        self.assertIn(fixture['commission'], native)
 
 
 if __name__ == '__main__':

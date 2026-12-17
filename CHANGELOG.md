@@ -2,6 +2,12 @@
 
 All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, with one version per merged update. The MQL5 metadata encodes the minor and patch as three digits (e.g. v0.13.0 = 0.130). Intermediate QA commits are part of the same version.
 
+## [0.19.0] — Candidate
+
+- Opt-in Journal protocol v1 reporting for the whole account, including external activity; no web order execution.
+- Persistent outbox, idempotent ACK, historical intervals, observations and recoverable error states; execution and licensing unchanged.
+- SJ-004 / Journal PR #43 / Manager PR #53. Native MetaEditor and demo validation deferred to Codex after the roadmap, by owner decision.
+
 ## [0.18.0] — Unreleased
 
 Story #44; tickets #45–#48. Candidate pending native MT5 and Ubuntu QA and independent review.

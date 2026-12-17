@@ -1,5 +1,5 @@
 #property strict
-#property version "0.180"
+#property version "0.190"
 #include <Trade/Trade.mqh>
 #include "ChuSniper/State.mqh"
 #include "ChuSniper/LicenseRuntime.mqh"
