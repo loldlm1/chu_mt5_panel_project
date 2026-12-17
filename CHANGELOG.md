@@ -2,7 +2,7 @@
 
 All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, with one version per merged update. The MQL5 metadata encodes the minor and patch as three digits (e.g. v0.13.0 = 0.130). Intermediate QA commits are part of the same version.
 
-## [0.19.0] — Candidate
+## [0.19.0] — Integrated 2026-12-17
 
 - Opt-in Journal protocol v1 reporting for the whole account, including external activity; no web order execution.
 - Persistent outbox, idempotent ACK, historical intervals, observations and recoverable error states; execution and licensing unchanged.
