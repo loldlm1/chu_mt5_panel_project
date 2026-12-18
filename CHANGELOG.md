@@ -2,7 +2,14 @@
 
 All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, with one version per merged update. The MQL5 metadata encodes the minor and patch as three digits (e.g. v0.13.0 = 0.130). Intermediate QA commits are part of the same version.
 
-## [0.20.0] — Candidate (SJ-005, not merged)
+## [0.20.1] — Integrated 2026-12-18
+
+- Recognize an empty, successfully read account inventory in Guardian. Previously, hashing a zero-length input failed on build 6410 and blocked a first protected entry. Existing positions, pending orders and unreadable inventory retain their checks.
+- Match ASCII case differences in the broker and server labels returned by Journal. Keep exact checks on account, device, instance, login and currency.
+- Retry the consumption sample after the grant issue second. A whole-second timestamp during that first second can precede the precise grant and leave the web display empty.
+- Added read-only demo regressions for consecutive flat snapshots and lease identity mismatches. Remaining [predeployment checks](https://github.com/loldlm1/sniper_journal/blob/main/docs/QA-EXTERNAL.md#controles-de-predespliegue) are still open.
+
+## [0.20.0] — Integrated 2026-12-17 (SJ-005, PR #58)
 
 - Opt-in Guardian policy from Journal; account-bound lease, local risk evaluator and durable reservation before increased exposure, account-wide inventory, proof-based broker reference recovery, observed consumption and audit.
 - Keep existing classic trade and licensing paths, protective reductions and explicit closes. Observe external activity without remote order execution or automatic liquidation.

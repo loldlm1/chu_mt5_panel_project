@@ -123,7 +123,8 @@ bool GuardianInventory(GuardianExposure &rows[],string &fingerprint)
    for(int i=0;i<orders;i++)if(!GuardianReadPending(OrderGetTicket(i),rows[positions+i]))return false;
    if(positions!=PositionsTotal() || orders!=OrdersTotal())return false;
    // Stable order is not assumed: a change in ordering conservatively aborts.
-   string raw="";
+   // CryptEncode rejects a zero-byte input. A verified flat account is known.
+   string raw=ArraySize(rows)==0?"empty":"";
    for(int i=0;i<ArraySize(rows);i++)
    {
       GuardianExposure r=rows[i];

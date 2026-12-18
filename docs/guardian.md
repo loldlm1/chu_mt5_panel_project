@@ -1,4 +1,4 @@
-# Guardian — SJ-005 (0.20.0 candidate)
+# Guardian — SJ-005
 
 Guardian is optional per paired Journal account. After protected synchronization, local exposure-increasing actions require valid identity, current policy, exclusive authorization (at most 900 seconds, shorter at boundaries), reliable facts, valid stop and a durable reservation. The Manager still makes only user-directed trades. Existing license and broker gates remain; explicit reductions/closures do not require new risk capacity. Confirmed classic/unlinked accounts retain baseline execution; a linked account without a confirmed configuration fails closed for new exposure. A newly enabled policy is only known after synchronization. No HTTP in order or trade callback; periodic connector timer handles leases, recovery and audit.
 
@@ -8,4 +8,16 @@ One unresolved local reservation per account is deliberately conservative. New r
 
 Other EAs, manual trades or local tampering are outside preventive control. Direct external entry violations (SL, symbol, window, lotage) are attributed only with broker evidence and confirmed UTC inside the exact known grant; aggregate numeric breaches are separate observations, not blame. Historic rules and missing groups/fees/equity are not guessed. Periodic account consumption is published only as a grant-bound observation, with unknown metrics and no double-counting an unresolved reservation. Journal considers data older than 120 seconds unknown; authorization alone is not protection certification. Audit failures fail conservatively: per-chart bounded deferred queue retries blocked attempts and discrepancies with original timestamp and identity, plus Experts log; physical disk loss, crash or overflow cannot guarantee durable recording. Corrupt persistent state must be preserved and investigated, not reset to grant new exposure. A server policy change becomes effective locally after synchronization; unlinked/classic installations cannot be remotely forced to enforce it.
 
-Local QA: `python -m unittest discover -s tests -v` 24 structural/contract tests, including shared 13-case `tests/fixtures/guardian_v1.json` and source literal assertions for `Scripts/Chu_Guardian_Rules_Tests.mq5`. These do NOT compile or execute MQL5. Native compile, fixtures, isolated demo accounts, disconnect/reconnect, multi-chart concurrency, true broker fills and latency **NO EJECUTADO — DIFERIDO A CODEX** by explicit SJ-005 authorization (Journal #44 / Manager #54); not a merge/closure gate, required before beta/deployment. No live trades. Separate final Standards/Spec review evidence and explicit limitations in Journal `docs/SJ-005.md` and linked PRs #56/#58. Do not bypass risk controls for QA.
+## Identity and inventory
+
+As of 0.20.1, the fingerprint represents a successfully read empty account as well as a non-empty one. Unreadable inventory still blocks new exposure. Journal canonicalizes the server name and compares broker names without regard to case at pairing. Manager accepts ASCII case differences in these two labels only. Non-ASCII characters must match exactly. Login, currency, device and instance must match exactly. The first accepted lease binds the Journal account ID to the paired device locally. Later leases must match that stored binding.
+
+## Verification
+
+For the consumption regression, start with an empty audit queue and a freshly refreshed protected lease in a demo sandbox. Call `GuardianPublishConsumption` during the UTC second of issue, then again at least one second later under the same valid lease. The first call should defer the sample. Flush the next event and check that Journal shows the new consumption with its actual observation time. After 120 seconds without new samples the view should return to unknown.
+
+Run [Chu_Guardian_Lease_Tests.mq5](../Scripts/Chu_Guardian_Lease_Tests.mq5) in a connected hedging demo terminal to check case handling and rejection of unrelated identities. Require zero failures.
+
+Run [Chu_Guardian_Inventory_Tests.mq5](../Scripts/Chu_Guardian_Inventory_Tests.mq5) on an isolated, connected hedging demo account before opening any positions or pending orders. Expect two consistent reads with no exposure. A skipped run leaves this check pending. The script never places orders.
+
+The shared `tests/fixtures/guardian_v1.json` covers the decisions exercised by `Scripts/Chu_Guardian_Rules_Tests.mq5`. Run the [local checks](../README.md#local-checks) and follow the [joint QA checklist](https://github.com/loldlm1/sniper_journal/blob/main/docs/QA-EXTERNAL.md) for native compilation, script execution and demo scenarios. Keep uncertain reservations intact during QA.

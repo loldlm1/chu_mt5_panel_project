@@ -442,6 +442,14 @@ void GuardianPublishConsumption(const ulong now)
    int lock=GuardianLock();if(lock==INVALID_HANDLE)return;
    GuardianLease lease;
    if(GuardianLoad(lease)!=1 || lease.device!=journalDevice){FileClose(lock);return;}
+   // Observations carry whole UTC seconds, grants retain subsecond precision.
+   // Sample again after the issue second instead of publishing a pre-grant time.
+   if((ulong)TimeGMT()<=lease.issuedServer)
+   {
+      guardianConsumptionAt=now+1000;
+      FileClose(lock);
+      return;
+   }
    GuardianExposure rows[];string fingerprint;GuardianFact facts[];string rules[];
    MqlTradeRequest probe={};probe.action=TRADE_ACTION_SLTP;
    bool reliable=!FileIsExist(GuardianReservationPath()) && !FileIsExist(GuardianReservationPath()+".tmp") &&

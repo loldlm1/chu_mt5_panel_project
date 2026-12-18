@@ -2,17 +2,17 @@
 
 Expert Advisor for MetaTrader 5. The source-of-truth entry point is `Experts/Chu_Sniper_Manager.mq5`.
 
-## Baseline
+## Version
 
-The initial `main` commit imports original v0.12 logic from the supplied UTF-16 LE source, as GitHub-readable UTF-8 with the original characters/behavior preserved.
+v0.20.1 (MQL5 `0.201`) targets Sniper Journal 0.5.0. It fixes flat-account inventory detection, lease identity checks and consumption timestamps. See [connector setup](docs/journal-connector.md) and [Guardian rules and recovery](docs/guardian.md).
 
-## Candidate version — v0.20.0 (SJ-005)
+**Predeployment QA is open.** MetaEditor build 6410 compiled the EA with zero errors and a Market version warning. One hedging demo account exercised the licensed order path. Before beta, complete the [joint MT5 checklist](https://github.com/loldlm1/sniper_journal/blob/main/docs/QA-EXTERNAL.md#controles-de-predespliegue) on the final revisions. It covers three accounts, ten sessions, the full panel, license transitions, restart, broker failures and sustained performance.
 
-See [CHANGELOG.md](CHANGELOG.md) for the history of accepted updates and versioning conventions. The EA metadata is `#property version "0.200"`; the candidate version is v0.20.0. Track new work in [GitHub Issues](https://github.com/loldlm1/chu_mt5_panel_project/issues).
+For history, see the [changelog](CHANGELOG.md) and archived implementation notes for [SJ-004](docs/archive/SJ-004.md) and [SJ-005](docs/archive/SJ-005.md). The initial commit preserves the original v0.12 logic in UTF-8.
 
 ## Build (MetaEditor)
 
-Place the `Experts/` tree under the MetaTrader 5 data folder's `MQL5/Experts/`, keeping the relative header paths unchanged. Open `Chu_Sniper_Manager.mq5` in MetaEditor and press **F7**.
+Copy the contents of `Experts/` and `Scripts/` into the corresponding folders under an isolated demo terminal’s `MQL5/` directory. Preserve the relative header paths. Open `Chu_Sniper_Manager.mq5` in MetaEditor and press **F7**.
 
 The equivalent command-line call in a configured Windows/MetaEditor environment is:
 
@@ -22,9 +22,9 @@ MetaEditor64.exe /compile:"<full path>/Chu_Sniper_Manager.mq5" /log
 
 Review the resulting compiler log. Only a real compiler invocation with 0 errors qualifies as compile-pass evidence. Use a demo hedging account or MT5 Strategy Tester for runtime checks; no live trading.
 
-## Workflow
+## Local checks
 
-The project reads `AGENTS.md`, `docs/agents/` and `GLOSSARY.md`. Matt Pocock's workflow in Codex CLI is the native reference; GitHub-only sessions may reproduce its issue/PR convention but cannot claim to run Codex CLI skills or delegates.
+Run `python -m unittest discover -s tests -v` from the repository root for structural and shared contract checks. For the optional [license service](license-bot/README.md), run `python -m pytest -q` from `license-bot/` with test dependencies. Neither suite requires production credentials. The EA uses terminal inputs. The MCP client reads its own private environment.
 
 ## Panel preferences
 
@@ -40,7 +40,7 @@ Break-even displays an estimated closing level for the selected side/scope. Drag
 
 On BE activation, a sole eligible direction is selected automatically; if both BUY and SELL are open, use the selected side. A prepared order keeps its own direction and prices; the BE side is labeled and persisted separately. CSM140 and CSM160 state is read and upgraded to CSM170 on save. At explicit Apply, each position requires its fresh executable quote to have strictly crossed the requested BE (Bid > BE for BUY, Ask < BE for SELL). Otherwise no stop modification is sent. After crossing, exact or existing broker-aware improving adaptation is allowed; frozen/rejected/no-improvement tickets retain their protection. No deferred execution. Automatic trailing does not use this crossing requirement.
 
-## v0.17.0 — Drafts, independent TP, and initial-risk trailing
+## Drafts, independent TP, and initial-risk trailing
 
 - **Draft controls:** click Comprar/Vender to prepare, click the same active button again to cancel only the draft. The selected side remains marked (*); an active draft shows X. Quick entries leave the draft untouched. Broker orders are never canceled by this toggle.
 - **Management TP:** Activate TP independently of BE and the entry draft. The initial line starts at the scoped estimated BE, independent of existing targets. Both solid 3 px chart lines show their own live projection caption directly above the level when space permits (v0.16.0 BE presentation). Drag either line or its separate caption; overlapping captions use nearby nonoverlapping slots or panel fallback rows only when needed. The footer keeps its normal height when both captions fit outside, and grows by one row per actual in-panel caption without empty slots. Only `Aplicar TP` modifies executed positions' TP; it preserves each SL. Pending orders are untouched. Individual requires positive projected net P/L; Grupo requires a positive aggregate including individual losses and zeros. The projection includes all scoped positions and known costs, not just executable tickets. Before each send, revalidate the profitable executable subset and verified targets. Targets already reached are rejected; a still-ahead but too-close target may be adapted outward. Frozen, rejected or uncertain positions may cause partial application. Panel reports coverage/frozen/other counts, Experts log gives details; there is no atomic guarantee, rollback, automatic retry or compensating SL/close. BE remains independently available. All estimates exclude unknown future costs/slippage.
@@ -48,20 +48,20 @@ On BE activation, a sole eligible direction is selected automatically; if both B
 - **Explicit no SL:** Stop (puntos)=0 means no initial SL. Fixed lot uses the specified valid lot; %/money uses broker minimum only if allowed, with no SL-based loss estimate. Quick and R:B draft entries have no initial TP; switching to manual TP creates a draggable valid target. Zero-SL pending draft starts at placement gap plus one tick. Positive stops retain protected sizing. No silent fallback. Pending edits retain optional levels only when original explicit no-SL marker (Chu Sniper NS0/NS1) confirms their intended absence; a broker that strips that marker may prevent editing such a pending order. Always inspect accepted protection verification. No-SL positions are never eligible for 1R trailing, even after adding a BE. Minimum lot is not a loss limit.
 - **Persistence:** CSM170 retains independent BE/TP sides/prices, optional draft levels and existing favorable quote history. CSM140/160 readers migrate; older EA versions cannot read CSM170. No execution intent is persisted and no action on restore. Demo/Real hedging compatibility retained; development and QA Demo/Tester only.
 
-### QA amendment A — projection presentation and live states
+### Projection presentation and live states
 
 The BE and TP buttons share compact left columns. Apply derives its state from actual levels and fresh broker rules, not a remembered click: exact/applied, adapted, actionable, partial or unavailable. No repeated request for an already matched level. A quote or trailing change may make a valid change available again; only an explicit Apply executes. The two TP informational cells distinguish covered tickets from broker-valid participants (tooltip shows both) and estimate the net P/L of the valid subset at effective prices, including already-equal valid targets. Frozen exact coverage is not a new executable contribution. These are read-only snapshots, not guaranteed fills or profitability; fresh execution preflight remains authoritative. Unknown data suppresses the subset estimate. No new inputs or timer.
 
 
-## v0.20.0 — Guardian (candidate, not merged)
+## Guardian
 
-Optional per Journal account. Once synchronized as protected, new exposure uses a local policy gate, exclusive time-bounded authorization and durable reservations. Protective reductions and explicit closes remain available under existing broker/license constraints. No orders from the web and no automatic liquidation. See [Guardian](docs/guardian.md). Native compile and demo QA are explicitly deferred, not passed.
+Optional per Journal account. Once synchronized as protected, new exposure uses a local policy gate, exclusive time-bounded authorization and durable reservations. Protective reductions and explicit closes remain available under existing broker/license constraints. No orders from the web and no automatic liquidation. See [Guardian](docs/guardian.md).
 
-## v0.19.0 — Journal connector (SJ-004)
+## Journal connector (SJ-004)
 
-Optional account-wide, read-only reporting to Sniper Journal 0.4.0, with pairing, durable outbox, broker history and explicit recovery. See [configuration and limitations](docs/journal-connector.md). Native compile and demo QA are deferred to Codex at roadmap completion; this is not native runtime validation.
+Optional account-wide, read-only reporting to Sniper Journal since 0.4.0, with pairing, durable outbox, broker history and explicit recovery. See [configuration and limitations](docs/journal-connector.md).
 
-## v0.18.0 — Offline licensing (Story #44)
+## Offline licensing (Story #44)
 
 Owner: see [license bot setup](license-bot/README.md) and [CHU1 protocol](docs/licensing-crypto.md). The owner-authorized public key is already configured in `Experts/ChuSniper/LicensePublicKey.mqh`. Verify the exported public-key fingerprint matches the tracked include before compiling. For another signing identity, explicitly replace the include with its matching public export; existing licenses will not validate against a different key. Do not copy private.pem or .env into MT5. The public source can be modified to bypass checks; distribute the compiled EX5, not a purported tamper-proof verifier. Customer: paste the exact key in the EA input **License Key**; renew by updating that input and confirming. MT5 may retain input values in its normal presets/chart configuration; do not share these presets with others. The EA does not deliberately log the full license or add it to panel persistence.
 

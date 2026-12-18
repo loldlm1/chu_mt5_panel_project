@@ -55,7 +55,7 @@ class ConnectorSourceTests(unittest.TestCase):
                      '   JournalShutdown();', '   JournalTimer();', '   JournalCapture(trans);'):
             self.assertEqual(ea.count(line + '\n'), 1)
             ea = ea.replace(line + '\n', '')
-        ea = ea.replace('#property version "0.200"', '#property version "0.180"')
+        ea = ea.replace('#property version "0.201"', '#property version "0.180"')
         self.assertEqual(git_blob(ea), 'd7b84ce43ebce6a7b09b10cdabd02aaf377488eb')
         orders = (MODULES / 'Orders.mqh').read_text()
         guardian_hooks = [

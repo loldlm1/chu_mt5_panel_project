@@ -16,6 +16,22 @@ bool GuardianLeaseFresh(const GuardianLease &lease,const ulong tick,const ulong 
    if(tick-issuedTick>=ttl*1000 || wall-issuedWall>=ttl)return false;
    return true;
 }
+// Journal folds the server name and accepts case variants of the broker at
+// pairing. Match ASCII case only. Other characters must still agree exactly.
+bool GuardianLabelMatches(const string wire,const string terminal)
+{
+   if(StringLen(terminal)==0 || StringLen(wire)==0)return false;
+   string expected=JournalQuote(terminal);
+   if(expected=="null" || StringLen(wire)!=StringLen(expected))return false;
+   for(int i=0;i<StringLen(expected);i++)
+   {
+      ushort a=StringGetCharacter(expected,i),b=StringGetCharacter(wire,i);
+      if(a>='A' && a<='Z')a+=32;
+      if(b>='A' && b<='Z')b+=32;
+      if(a!=b)return false;
+   }
+   return true;
+}
 bool GuardianParseLease(const string json,const string account,const string device,const string instance,
                        const ulong sequence,const ulong requestTick,const ulong requestWall,GuardianLease &out)
 {
@@ -23,8 +39,8 @@ bool GuardianParseLease(const string json,const string account,const string devi
       JournalPlain(JournalField(json,"account_id"))!=account || JournalPlain(JournalField(json,"device_id"))!=device ||
       JournalPlain(JournalField(json,"instance_id"))!=instance || instance=="")return false;
    string broker=JournalField(json,"broker_account");
-   if(JournalField(broker,"broker")!=JournalQuote(AccountInfoString(ACCOUNT_COMPANY)) ||
-      JournalField(broker,"server")!=JournalQuote(AccountInfoString(ACCOUNT_SERVER)) ||
+   if(!GuardianLabelMatches(JournalField(broker,"broker"),AccountInfoString(ACCOUNT_COMPANY)) ||
+      !GuardianLabelMatches(JournalField(broker,"server"),AccountInfoString(ACCOUNT_SERVER)) ||
       JournalField(broker,"login")!=JournalQuote(JournalUInt((ulong)AccountInfoInteger(ACCOUNT_LOGIN))) ||
       JournalField(broker,"currency")!=JournalQuote(AccountInfoString(ACCOUNT_CURRENCY)))return false;
    ulong seq=0,policy=0,ttl=0,issued=0,expires=0;

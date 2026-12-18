@@ -60,13 +60,11 @@ from an absent historical page. Do not interpret absence of errors as proof of
 complete reconciliation. Retain the queue on errors, inspect the Journal and
 broker data, and recover before clearing local files.
 
-## QA status
+## Verification
 
-Source safeguards: `python -m unittest discover -s tests -v`. The separate
-`Scripts/Chu_Journal_Wire_Tests.mq5` contains pure wire fixtures for MetaEditor /
-terminal validation. **Compilation, fixture execution in MQL5, actual demo
-WebRequest, disconnect/restart, file-system behavior and latency: NOT RUN —
-deferred by the owner to Codex at completion of the roadmap.** Static checks are
-not runtime evidence. Verify demo partial fills/closures, broker corrections,
-external trading, duplicate ACKs, lost responses, 401/409/422, saturated queue,
-restart, account switch, and uninterrupted trailing before production.
+Run the [local checks](../README.md#local-checks), compile and execute
+`Scripts/Chu_Journal_Wire_Tests.mq5`, then follow the
+[joint QA checklist](https://github.com/loldlm1/sniper_journal/blob/main/docs/QA-EXTERNAL.md)
+on demo. Verify WebRequest, latency, partial fills and closures, broker corrections,
+external activity, duplicate ACKs, lost responses, 401/409/422, saturated queue,
+restart, account switch and uninterrupted trailing before production.
