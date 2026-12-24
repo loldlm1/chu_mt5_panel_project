@@ -1,14 +1,9 @@
-# Domain documentation
+# Domain guide
 
-Single-context Expert Advisor project. Read root `GLOSSARY.md` before modifying code, and read applicable ADRs under `docs/adr/` if they exist.
+Read the [glossary](../../GLOSSARY.md) and any relevant decisions under `docs/adr/`. Use the same terms in issues, tests, code and documentation. Flag conflicting decisions against the approved Spec before changing behavior.
 
-Retain these terms consistently in issues, tests, code and documentation:
-- **EA:** the chart-attached Expert Advisor.
-- **panel:** clickable chart interface and preview.
-- **position scope:** one selected position or a group, restricted by symbol, direction and optional magic filter.
-- **order plan:** entry, stop loss, take profit, estimated loss and volume before order submission.
-- **break-even:** cost-adjusted level estimated from positions and deals.
-- **trade management:** stop improvement, trailing, realized-profit partial closes and close-all.
-- **demo/hedging gate:** account eligibility for execution.
+- For panel or execution changes, check the [panel guide](../panel.md).
+- For integration changes, compare the [connector](../journal-connector.md) and [Guardian](../guardian.md) guides with Journal's [MT5](https://github.com/loldlm1/sniper_journal/blob/main/docs/MT5-PROTOCOL.md) and [Guardian](https://github.com/loldlm1/sniper_journal/blob/main/docs/GUARDIAN-PROTOCOL.md) protocols at the revisions under test.
+- For licensing, check the [license guide](../licensing.md) and [CHU1 contract](../licensing-crypto.md).
 
-Do not invent a new domain model or persistence layer for a structural refactor. Raise conflicting existing decisions explicitly.
+Keep refactors within the existing domain model and persistence design.

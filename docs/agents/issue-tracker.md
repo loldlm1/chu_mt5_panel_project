@@ -1,14 +1,7 @@
-# Issue tracker: GitHub
+# GitHub Issues
 
-Issues and specs live in [loldlm1/chu_mt5_panel_project](https://github.com/loldlm1/chu_mt5_panel_project/issues).
+Use [Manager issues](https://github.com/loldlm1/chu_mt5_panel_project/issues) for Specs and tickets. Before writing, verify that `gh repo view --json nameWithOwner` identifies `loldlm1/chu_mt5_panel_project`. **PRs as a request surface: no.** Qualify cross-repository references with the repository name.
 
-## Conventions
-- Confirm that the GitHub integration or CLI targets this repository before updating issues.
-- Publish one parent story/spec issue, then child tickets in blocker-first order.
-- Use native sub-issues and dependencies if the available GitHub interface supports them. Otherwise put `Part of #<parent>` and `Blocked by #<issue>` explicitly in ticket bodies.
-- A ticket with open blockers is not ready to start. Do not close the parent story before all work is accepted.
-- Link the PR to the story and tickets; final merge and issue closure require user acceptance.
-- Use `ready-for-agent` when the label exists, and record readiness in the issue body if it is unavailable.
-
-## Pull requests as a triage surface
-**PRs as a request surface: no.** Only dedicated issues are triaged.
+- **Plan.** Publish the approved parent Spec, then one issue per ticket in dependency order. Use native sub-issues and dependencies where available. Otherwise include `Part of #<parent>` and `Blocked by #<issue>` in the ticket body.
+- **Start.** Read the Spec, ticket, comments and [triage state](triage-labels.md). Verify each prerequisite is integrated and its acceptance evidence passes. Its issue may stay open until merge.
+- **Close.** Include closing references for fully covered issues in the Story PR. Verify closure after the accepted, authorized merge. Keep incomplete work open.

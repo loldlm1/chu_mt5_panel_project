@@ -7,7 +7,7 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 - Recognize an empty, successfully read account inventory in Guardian. Previously, hashing a zero-length input failed on build 6410 and blocked a first protected entry. Existing positions, pending orders and unreadable inventory retain their checks.
 - Match ASCII case differences in the broker and server labels returned by Journal. Keep exact checks on account, device, instance, login and currency.
 - Retry the consumption sample after the grant issue second. A whole-second timestamp during that first second can precede the precise grant and leave the web display empty.
-- Added read-only demo regressions for consecutive flat snapshots and lease identity mismatches. Remaining [predeployment checks](https://github.com/loldlm1/sniper_journal/blob/main/docs/QA-EXTERNAL.md#controles-de-predespliegue) are still open.
+- Added read-only demo regressions for consecutive flat snapshots and lease identity mismatches. Remaining [predeployment checks](https://github.com/loldlm1/sniper_journal/blob/main/docs/QA-EXTERNAL.md) are still open.
 
 ## [0.20.0] — Integrated 2026-12-17 (SJ-005, PR #58)
 

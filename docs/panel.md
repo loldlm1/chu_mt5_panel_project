@@ -1,0 +1,53 @@
+# Panel guide
+
+Drag the header to move the panel or the corner to resize it. Minimize to show quick market buttons. `PanelTheme` changes the panel palette. The chart always uses Pandora.
+
+## Prepare an order
+
+- Click **Comprar** or **Vender** to prepare a draft. The selected side shows `*` and an active draft shows `X`. Click the same active button to discard the draft. Broker orders stay in place.
+- **Quick BUY/SELL** uses the configured stop distance, R:B and risk. It leaves the draft untouched. Check the side, size and protection before clicking.
+- New panels default to 1% of balance per entry. Grupo adds no group risk or position cap. Broker volume and margin limits apply.
+
+### Broker checks
+
+Manager checks Bid/Ask, stop distance and tick size during preparation, edits and confirmation. A changed manual projection needs fresh confirmation. Quick orders adapt automatically and send once after `OrderCheck`. Money and percentage sizing use the effective stop. Fixed lots are preserved or rejected.
+
+Pending edits, break-even and trailing respect freeze levels. Automatic adjustments never weaken existing protection. A rejected positive stop cannot silently become an unprotected order. Manager does not retry failed orders automatically. Check actual fills and protection at the broker. Acceptance alone cannot guarantee a fill or a loss amount.
+
+### Orders without an initial stop
+
+**Stop (puntos) = 0** removes the initial stop loss (SL). A fixed lot must be valid. Money or percentage sizing uses the broker minimum where allowed. There is no bounded loss estimate. Minimum volume does not cap losses.
+
+Quick and R:B orders start without take profit (TP). Manual TP creates a draggable target. A pending draft starts one tick beyond the placement gap. Editing may be unavailable if the broker strips the original `Chu Sniper NS0` or `NS1` marker. Manual break-even and TP remain available. Adding a stop later cannot enable 1R trailing.
+
+## Adjust open positions
+
+Drag either projection line or its caption to preview the result. Releasing or canceling a drag changes no broker order. Only **Aplicar BE** or **Aplicar TP** requests the corresponding changes. Automatic trailing runs independently. Projections exclude unknown future costs and slippage.
+
+### Break-even (BE)
+
+If only one side has eligible positions, BE selects it. Otherwise it uses the selected side. The draft keeps its own direction and prices. The preview shows estimated net P/L, balance percentage and retracement.
+
+On Apply, Bid must be strictly above the requested BE for BUY, or Ask strictly below it for SELL. Each ticket can receive the exact level or a broker-valid improvement. Frozen, rejected or unimproved stops stay unchanged. No change is queued for a later crossing.
+
+### Take profit
+
+The TP preview starts at estimated BE for the selected positions, independently of existing targets. **Individual** requires a positive projected net result per ticket. **Grupo** includes losses and zeros in the total and requires both a positive total and a profitable executable subset.
+
+Manager rechecks targets before each request. A reached target is rejected. A target still ahead but too close may move outward. Partial application is possible. Existing SL and pending orders stay unchanged. There is no rollback, automatic retry or compensating close. Check the panel counts and Experts log for each outcome.
+
+### Read the display
+
+Overlapping captions move apart or into temporary footer rows. Apply reflects current prices, existing levels and broker rules. Already matched levels generate no repeat request. The TP tooltip distinguishes covered tickets from valid participants. Estimated P/L uses effective targets, including valid matches and excluding frozen matches. Missing data can suppress the estimate.
+
+### Trailing at 1R
+
+Activation and distance both equal the original SL gap for each position. Manager verifies weighted opening fills, entry `DEAL_SL`, `POSITION_IDENTIFIER`, opening order and volumes. Missing or conflicting history disables trailing for that position. The current SL cannot replace opening history.
+
+Partial closes and manual BE preserve initial risk. Trailing tracks favorable quotes, respects cooldown and requires no BE crossing. Toggling it resets quote tracking. Restart reconstructs initial risk from history. Older presets cannot configure `ActivationPoints`, `TrailPoints` or `StepPoints`.
+
+## Restore preferences
+
+Keep the chart, profile and its file in the terminal's MQL5 Files sandbox. Settings are keyed by chart identity, account, symbol and magic number. Deleting the chart or file starts fresh. Strategy Tester skips restoration.
+
+CSM170 stores independent BE and TP sides and prices, optional draft levels and favorable quote history. CSM140 and CSM160 upgrade on save. Older versions cannot read CSM170. Restoring settings never sends an order.

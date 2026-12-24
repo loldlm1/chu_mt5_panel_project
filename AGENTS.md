@@ -1,33 +1,36 @@
-# Project instructions — Chu Sniper Manager
+# Chu Sniper Manager
 
-Follow the applicable global Codex instructions from the active `.codex/AGENTS.md` and its `workflow/` references when running in Codex CLI. Project constraints below take precedence where more specific.
+Start with the task and Git status. Follow the installed Matt skills and the workflow in `$CODEX_HOME/workflow/README.md` (default `$HOME/.codex/workflow/README.md`). Keep documentation and review records in English. Preserve panel labels and wire formats.
 
 ## Agent skills
 
 ### Issue tracker
-Stories, specifications and tickets live in this repository's GitHub Issues. See `docs/agents/issue-tracker.md`.
+
+Use [GitHub Issues](docs/agents/issue-tracker.md) for Specs, tickets and dependencies. Keep progress and handoff evidence on the ticket or PR.
 
 ### Triage labels
-Use Matt's five canonical triage roles when available; where the host cannot create labels, the issue body carries its status. See `docs/agents/triage-labels.md`.
+
+Use [Matt's five states](docs/agents/triage-labels.md). Record unavailable labels in the issue body.
 
 ### Domain docs
-Single-context MQL5 project. Read `GLOSSARY.md` and applicable `docs/adr/` entries. See `docs/agents/domain.md`.
 
-## Engineering scope
-- Use Matt-only engineering flow: setup → specification → tickets → implementation → independent Standards/Spec review → pull request.
-- Favor small, readable MQL5 modules and explicit descriptive names; do not add external libraries or speculative abstractions.
-- Preserve the existing public EA inputs, chart UI behavior, order calculations, magic-number and symbol filters, approved Demo/Real hedging eligibility gates, pending-order logic, partial closes, break-even and trailing semantics.
-- Do not silently alter order execution, risk formulas, or account eligibility while performing a structural refactor.
-- Keep `Experts/Chu_Sniper_Manager.mq5` as the EA entry point. Local modules live under `Experts/ChuSniper/`.
-- A no-errors MetaEditor compilation and manual behavior checks are required acceptance evidence. Static comparisons are useful but are NOT compilation or runtime verification.
-- The EA supports operator-directed execution in Demo and Real hedging accounts as explicitly approved in story #22. Every subsequent update must preserve compatibility with both account modes and existing permission gates unless the owner explicitly approves an eligibility change. Development, agent actions and verification must never place real trades or use live-account verification. Test only in MetaTrader demo/Strategy Tester.
-- Avoid unrelated infrastructure, repeated end-to-end tests, artificial coverage targets, generated reports, and unnecessary filesystem artifacts.
-- Create changes in a review branch and PR. Never merge into `main` without the owner's explicit authorization.
-- When MetaEditor is unavailable, report the exact blocker and request the user's MetaEditor compilation log; do not claim the code compiled.
+This is a single-context MQL5 project. Follow the [domain guide](docs/agents/domain.md) for terminology, decisions and Journal contracts.
 
-## Versioning and changelog
-- Every accepted code update delivered through a PR must increment the project version and update `CHANGELOG.md`, the current version in `README.md`, and `#property version` in the main EA, before the authorized squash merge.
-- Use project versions `MAJOR.MINOR.PATCH`: increment MINOR for new functionality, PATCH for compatible fixes, and MAJOR for breaking releases. Use one version per merged update, not per intermediate QA commit.
-- MQL5's two-component metadata maps `MAJOR.MINOR.PATCH` to `MAJOR.YYY`, where YYY is MINOR × 10 + PATCH padded to three digits (e.g. 0.13.0 → 0.130; 0.13.1 → 0.131; 0.14.0 → 0.140). Carry into the next minor after patch 9, or major after minor 99, to keep the metadata strictly increasing. The project changelog uses the three-component version; do not claim Market compatibility without a real compiler check.
-- Identify the version in the PR and squash commit; use a matching Git tag when the host supports it. No deployment, Market publication or GitHub Release is implicit in a merge.
-- For a version-only metadata change after user QA, verify the exact diff contains no executable change; report that the new metadata has not been compiled if MetaEditor is unavailable.
+## Project boundaries
+
+- Keep [the EA](Experts/Chu_Sniper_Manager.mq5) as the entry point and small, descriptive MQL5 modules in `Experts/ChuSniper/`. Avoid external libraries, unrelated infrastructure and generated reports.
+- Preserve public inputs, chart behavior, symbol and magic filters, order and risk calculations, pending orders, partial closes, break-even and trailing. Refactors must preserve execution semantics.
+- Preserve operator-directed Demo and Real retail hedging and permission checks under [Story #22](https://github.com/loldlm1/chu_mt5_panel_project/issues/22). Eligibility changes require explicit owner approval. **Never use live accounts or place real trades during development or verification.** Use demo or Strategy Tester only.
+
+## Work and verification
+
+- Use a review branch and PR. For an approved Story, use one integration branch and one draft PR through QA corrections. Keep it in draft until required checks and independent Standards and Spec reviews pass on the same revision.
+- Check prose directly. For behavior changes, use Matt TDD and record RED and GREEN. Follow the [local checks](README.md#local-checks) and [QA handoff](docs/ROADMAP.md).
+- EA acceptance requires a zero-error MetaEditor build and manual behavior checks. Record warnings and mark missing evidence **NOT RUN**. If MetaEditor is unavailable, report the exact blocker and request the user's compilation log. Static checks cannot establish runtime behavior.
+- Require user acceptance and explicit authorization to squash into `main`. Verify the approved revision before merging and the result afterward. Release, Market publication and deployment each require separate approval.
+
+## Versioning
+
+- Use one version per merged code update, including its QA fixes. Before merge, update [CHANGELOG.md](CHANGELOG.md), [README.md](README.md) and the EA's `#property version`. Identify the version in the PR and squash commit. Use a matching Git tag where supported.
+- Increment MAJOR for breaking changes, MINOR for features and PATCH for compatible fixes. Encode `MAJOR.MINOR.PATCH` as `MAJOR.YYY`, padding `MINOR × 10 + PATCH` to three digits (0.20.1 → 0.201). Carry after patch 9 or minor 99.
+- For metadata-only changes after QA, verify the diff contains no executable changes. Disclose any uncompiled metadata. A Market compatibility claim requires a real compiler check.

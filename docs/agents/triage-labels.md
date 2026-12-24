@@ -1,11 +1,13 @@
 # Triage labels
 
-| Canonical role | GitHub label | Meaning |
-| --- | --- | --- |
-| needs-triage | needs-triage | Needs evaluation |
-| needs-info | needs-info | Requires information |
-| ready-for-agent | ready-for-agent | Specified and unblocked for implementation |
-| ready-for-human | ready-for-human | Requires user action (including MetaEditor compile or acceptance) |
-| wontfix | wontfix | Intentionally not implemented |
+Use one state and a category (`bug` or `enhancement`) on each triaged [issue](issue-tracker.md). If a state label is missing, write it in the issue body. Resolve conflicting states with the maintainer.
 
-When the GitHub integration cannot create a missing label, preserve the canonical status as text on the issue or PR instead of inventing label creation.
+| State | Next step |
+| --- | --- |
+| `needs-triage` | Maintainer evaluates the request. |
+| `needs-info` | Reporter supplies missing information. |
+| `ready-for-agent` | Agent can take the next approved step. |
+| `ready-for-human` | A person must implement the work. |
+| `wontfix` | Maintainer has declined the request. |
+
+On a Spec, `ready-for-agent` means ready to split into tickets. Story implementation requires approved tickets and explicit selection of that stage. Labels grant no merge authority.
