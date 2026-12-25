@@ -135,6 +135,19 @@ class GuardianSourceTests(unittest.TestCase):
         self.assertIn('GuardianStopAtLeastAsProtective(',position)
         self.assertIn('POSITION_MAGIC',position)
 
+    def test_expiry_during_preparation_cannot_authorize_submission(self):
+        source = (MOD / 'GuardianOrders.mqh').read_text()
+        ready = source.split('bool GuardianReadyToSend(', 1)[1].split('\n}', 1)[0]
+        self.assertIn('if(!a.protectedMode)return ChuRequireEntryLicense();', ready)
+        self.assertLess(ready.index('GuardianMarkSending('), ready.rindex('ChuRequireEntryLicense()'))
+        orders = (MOD / 'Orders.mqh').read_text()
+        for send in ('OrderSend(request,result)', 'OrderSend(modify,result)', 'trade.OrderDelete(ticket)'):
+            for before in orders.split(send)[:-1]:
+                last_check = before.rsplit('GuardianReadyToSend(', 1)[-1]
+                self.assertNotIn('GuardianTagRequest(', last_check)
+        modify = orders.split('bool guardianNeeded=!GuardianPendingReduces(', 1)[1].split('OrderSend(modify', 1)[0]
+        self.assertIn('ChuRequireEntryLicense()', modify)
+
     def test_numeric_block_retains_limit_and_observed_evidence(self):
         rules=(MOD / 'GuardianRules.mqh').read_text()
         self.assertIn('GuardianEvaluateDetailed(',rules)

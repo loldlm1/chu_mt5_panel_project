@@ -147,8 +147,9 @@ bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const doub
    {csmPanelStatus=StringFormat("%s: rechazo previo %u %s",caption,check.retcode,check.comment);return false;}
    if(!ChuRequireEntryLicense()) return false;
    GuardianAttempt guard;
-   if(!GuardianBegin(request,guard) || !GuardianReadyToSend(request,guard)) return false;
+   if(!GuardianBegin(request,guard)) return false;
    GuardianTagRequest(request,guard);
+   if(!GuardianReadyToSend(request,guard)) return false;
    bool sent=OrderSend(request,result);
    GuardianFinish(guard,sent,result);
    bool accepted=sent && (result.retcode==TRADE_RETCODE_DONE || result.retcode==TRADE_RETCODE_DONE_PARTIAL ||
@@ -404,6 +405,7 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
       bool guardianNeeded=!GuardianPendingReduces(_Symbol,buy,volume,oldPrice,oldStop,price,stop);
       GuardianAttempt guard;
       if(guardianNeeded && (!GuardianBegin(guardianCandidate,guard,ticket) || !GuardianReadyToSend(guardianCandidate,guard))) return;
+      if(!guardianNeeded && !ChuRequireEntryLicense()) return;
       bool changed=OrderSend(modify,result);
       if(guardianNeeded) GuardianFinish(guard,changed,result);
       if(changed && (result.retcode==TRADE_RETCODE_DONE || result.retcode==TRADE_RETCODE_NO_CHANGES))
@@ -478,9 +480,14 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
    }
    if(replacementGuard.protectedMode && !GuardianReplacementCancelled(ticket,volume))
    {GuardianCancelUnsent(replacementGuard);csmPanelStatus="ALERTA: cancelacion no reconciliada; nueva NO creada";return;}
-   if(!GuardianReadyToSend(request,replacementGuard,ticket,true))
-   {csmPanelStatus="ALERTA: pendiente eliminada; Guardian bloqueo reemplazo";return;}
    GuardianTagRequest(request,replacementGuard);
+   if(!GuardianReadyToSend(request,replacementGuard,ticket,true))
+   {
+      csmPanelStatus=chuLicenseStatus==CHU_LICENSE_VALID?"ALERTA: pendiente eliminada; Guardian bloqueo reemplazo":
+         StringFormat("ALERTA: #%I64u eliminada; licencia no valida; nueva NO creada",ticket);
+      Print("Chu Sniper Manager: ",csmPanelStatus);
+      return;
+   }
    bool placed=OrderSend(request,result);
    GuardianFinish(replacementGuard,placed,result);
    if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE))

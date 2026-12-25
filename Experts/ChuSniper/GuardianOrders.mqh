@@ -344,7 +344,7 @@ bool GuardianMarkSending(GuardianAttempt &a)
 // A larger projection requires a new deliberate attempt; no silent risk increase.
 bool GuardianReadyToSend(const MqlTradeRequest &request,GuardianAttempt &a,const ulong replacement=0,const bool afterCancellation=false)
 {
-   if(!a.protectedMode)return true;
+   if(!a.protectedMode)return ChuRequireEntryLicense();
    GuardianExposure rows[];string fingerprint;GuardianFact facts[];double risk=0,realized=0,equity=0;
    bool valid=GuardianLeaseFresh(a.lease,GetTickCount64(),(ulong)TimeGMT()) &&
       TerminalInfoInteger(TERMINAL_CONNECTED) && GuardianInventory(rows,fingerprint) &&
@@ -363,9 +363,11 @@ bool GuardianReadyToSend(const MqlTradeRequest &request,GuardianAttempt &a,const
       reason=GuardianEvaluateDetailed(a.lease.rules,facts,true,true,request.symbol,limit,observed);
    if(reason=="allowed" && GuardianLeaseFresh(a.lease,GetTickCount64(),(ulong)TimeGMT()))
    {
-      // A lengthy local history read must not extend the existing license gate.
+      // Recheck after history reads and again after persisting send intent.
+      // Before deleting the original pending order there is no send intent yet.
+      bool beforeDelete=replacement>0 && !afterCancellation && request.action!=TRADE_ACTION_MODIFY;
       if(ChuRequireEntryLicense() && GuardianLeaseFresh(a.lease,GetTickCount64(),(ulong)TimeGMT()) &&
-         ((replacement>0 && !afterCancellation && request.action!=TRADE_ACTION_MODIFY) || GuardianMarkSending(a)))return true;
+         (beforeDelete || (GuardianMarkSending(a) && ChuRequireEntryLicense())))return true;
       GuardianFinalizeReservation(a.reservation,"cancelled","configuration");GuardianRelease(a);return false;
    }
    GuardianFinalizeReservation(a.reservation,"cancelled","reconciliation");

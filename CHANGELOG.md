@@ -4,6 +4,8 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Recheck the offline license immediately before submission, including after Guardian records its send intent. A pending replacement blocked after deletion reports that no new order was created. Existing protective reductions remain available.
+- Add a [no-order expiry regression](Scripts/Chu_Guardian_Expiry_Tests.mq5) with an isolated clock and storage for the final license check.
 - Correct the chart title to show the current EA version. A structural test now checks the displayed version against the MQL5 metadata.
 
 ## [0.20.1] — Integrated 2026-12-18

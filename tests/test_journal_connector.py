@@ -59,15 +59,25 @@ class ConnectorSourceTests(unittest.TestCase):
         self.assertEqual(git_blob(ea), 'd7b84ce43ebce6a7b09b10cdabd02aaf377488eb')
         orders = (MODULES / 'Orders.mqh').read_text()
         guardian_hooks = [
-            ('   GuardianAttempt guard;\n   if(!GuardianBegin(request,guard) || !GuardianReadyToSend(request,guard)) return false;\n', ''),
-            ('   GuardianTagRequest(request,guard);\n', ''),
+            ('   GuardianAttempt guard;\n   if(!GuardianBegin(request,guard)) return false;\n', ''),
+            ('   GuardianTagRequest(request,guard);\n   if(!GuardianReadyToSend(request,guard)) return false;\n', ''),
             ('   GuardianFinish(guard,sent,result);\n', ''),
             ('      MqlTradeRequest guardianCandidate=modify;guardianCandidate.type=newType;guardianCandidate.volume=volume;\n      bool guardianNeeded=!GuardianPendingReduces(_Symbol,buy,volume,oldPrice,oldStop,price,stop);\n      GuardianAttempt guard;\n      if(guardianNeeded && (!GuardianBegin(guardianCandidate,guard,ticket) || !GuardianReadyToSend(guardianCandidate,guard))) return;\n', ''),
+            ('      if(!guardianNeeded && !ChuRequireEntryLicense()) return;\n', ''),
             ('      if(guardianNeeded) GuardianFinish(guard,changed,result);\n', ''),
             ('   GuardianAttempt replacementGuard;\n   if(!GuardianBegin(request,replacementGuard,ticket) || !GuardianReadyToSend(request,replacementGuard,ticket)) return;\n', ''),
             ('      GuardianCancelUnsent(replacementGuard);\n', ''),
-            ('   if(replacementGuard.protectedMode && !GuardianReplacementCancelled(ticket,volume))\n   {GuardianCancelUnsent(replacementGuard);csmPanelStatus="ALERTA: cancelacion no reconciliada; nueva NO creada";return;}\n   if(!GuardianReadyToSend(request,replacementGuard,ticket,true))\n   {csmPanelStatus="ALERTA: pendiente eliminada; Guardian bloqueo reemplazo";return;}\n', ''),
-            ('   GuardianTagRequest(request,replacementGuard);\n', ''),
+            ('''   if(replacementGuard.protectedMode && !GuardianReplacementCancelled(ticket,volume))
+   {GuardianCancelUnsent(replacementGuard);csmPanelStatus="ALERTA: cancelacion no reconciliada; nueva NO creada";return;}
+   GuardianTagRequest(request,replacementGuard);
+   if(!GuardianReadyToSend(request,replacementGuard,ticket,true))
+   {
+      csmPanelStatus=chuLicenseStatus==CHU_LICENSE_VALID?"ALERTA: pendiente eliminada; Guardian bloqueo reemplazo":
+         StringFormat("ALERTA: #%I64u eliminada; licencia no valida; nueva NO creada",ticket);
+      Print("Chu Sniper Manager: ",csmPanelStatus);
+      return;
+   }
+''', ''),
             ('   GuardianFinish(replacementGuard,placed,result);\n', ''),
         ]
         for hook,replacement in guardian_hooks:
