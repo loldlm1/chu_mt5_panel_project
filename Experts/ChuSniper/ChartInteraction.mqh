@@ -117,10 +117,10 @@ void FinishChartDrag()
    {
       // Releasing the projection is strictly visual. Only the Apply button
       // can invoke the existing per-ticket BE modification path.
-      csmPanelStatus="BE "+BESideCaption()+" proyectado: pendiente de aplicar";
+      csmPanelStatus=PendingProjectionStatus(false);
    }
    else if(key=="ManagedTP" && takeProfitShown)
-      csmPanelStatus="TP "+TPSideCaption()+" proyectado: pendiente de aplicar";
+      csmPanelStatus=PendingProjectionStatus(true);
    else if(StringFind(key,"Pending_")==0)
       AdjustBrokerPendingOrder(key,price,initial,chartDragStartSL,chartDragStartTP);
    else if(key=="Entrada" || key=="Stop loss" || key=="Take profit")

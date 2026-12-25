@@ -56,6 +56,10 @@ class ConnectorSourceTests(unittest.TestCase):
             self.assertEqual(ea.count(line + '\n'), 1)
             ea = ea.replace(line + '\n', '')
         ea = ea.replace('#property version "0.202"', '#property version "0.180"')
+        for tag, tp in [('BE', 'false'), ('TP', 'true')]:
+            hint = f'csmPanelStatus=PendingProjectionStatus({tp});'
+            self.assertEqual(ea.count(hint), 1)
+            ea = ea.replace(hint, f'csmPanelStatus="{tag} "+{tag}SideCaption()+" proyectado: pendiente de aplicar";')
         self.assertEqual(git_blob(ea), 'd7b84ce43ebce6a7b09b10cdabd02aaf377488eb')
         orders = (MODULES / 'Orders.mqh').read_text()
         guardian_hooks = [

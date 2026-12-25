@@ -40,6 +40,10 @@ Manager rechecks targets before each request. A reached target is rejected. A ta
 
 Overlapping captions move apart or into temporary footer rows. Apply reflects current prices, existing levels and broker rules. Already matched levels generate no repeat request. The TP tooltip distinguishes covered tickets from valid participants. Estimated P/L uses effective targets, including valid matches and excluding frozen matches. Missing data can suppress the estimate.
 
+### Check canceled previews
+
+Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. The script tests the displayed message and tooltip when BE or TP is canceled, the scope changes or positions disappear. It uses temporary chart objects and sends no orders. Expect zero failures. Confirm actual drags and cancellations with positions separately.
+
 ### Trailing at 1R
 
 Activation and distance both equal the original SL gap for each position. Manager verifies weighted opening fills, entry `DEAL_SL`, `POSITION_IDENTIFIER`, opening order and volumes. Missing or conflicting history disables trailing for that position. The current SL cannot replace opening history.

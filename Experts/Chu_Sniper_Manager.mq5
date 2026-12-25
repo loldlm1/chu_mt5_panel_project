@@ -224,7 +224,7 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
             {
                breakEvenSide=direction;breakEvenPrice=level;breakEvenShown=true;
                if(!orderPrepared) tradeSide=direction;
-               csmPanelStatus="BE "+BESideCaption()+" proyectado: pendiente de aplicar";
+               csmPanelStatus=PendingProjectionStatus(false);
             }
             else csmPanelStatus="BE: nivel no disponible";
          }
@@ -246,7 +246,7 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
             {
                takeProfitSide=direction;takeProfitPrice=level;takeProfitShown=true;
                if(!orderPrepared) tradeSide=direction;
-               csmPanelStatus="TP "+TPSideCaption()+" proyectado: pendiente de aplicar";
+               csmPanelStatus=PendingProjectionStatus(true);
             }
             else csmPanelStatus="TP: nivel no disponible";
          }

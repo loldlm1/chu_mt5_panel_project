@@ -255,6 +255,19 @@ void RefreshManagementProjectionDuringDrag(const bool force=false)
    }
    ChartRedraw();
 }
+string PendingProjectionStatus(const bool tp)
+{
+   return (tp?"TP "+TPSideCaption():"BE "+BESideCaption())+" proyectado: pendiente de aplicar";
+}
+// Scope changes and disappearing positions can dismiss a preview without a
+// button click. Replace only its own pending hint, never a later alert.
+void RefreshProjectionStatus()
+{
+   if(!breakEvenShown && csmPanelStatus==PendingProjectionStatus(false))
+      csmPanelStatus=takeProfitShown?PendingProjectionStatus(true):"Proyeccion BE cancelada";
+   else if(!takeProfitShown && csmPanelStatus==PendingProjectionStatus(true))
+      csmPanelStatus=breakEvenShown?PendingProjectionStatus(false):"Proyeccion TP cancelada";
+}
 void RenderPanel()
 {
    PositionRow rows[];
@@ -365,9 +378,11 @@ void RenderPanel()
    DrawPanelButton("realize",x,y,218,"Realizar ganancia",infoColor);
    DrawPanelButton("close",x+222,y,222,closeConfirmationDeadline>GetTickCount64()?"Confirmar cerrar todo":"Cerrar todo",sellColor);
    y+=29;
+   RefreshProjectionStatus();
    string guardianCaption=GuardianStatusCaption();
-   DrawPanelButton("status",x,y,panelMinimized?444:415,guardianCaption==""?csmPanelStatus:guardianCaption+" | "+csmPanelStatus);
-   if(guardianCaption!="")ObjectSetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP,guardianCaption+" | "+csmPanelStatus);
+   string status=guardianCaption==""?csmPanelStatus:guardianCaption+" | "+csmPanelStatus;
+   DrawPanelButton("status",x,y,panelMinimized?444:415,status);
+   ObjectSetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP,status);
    DrawPanelButton("resize",428,y,24,"//");
    if(breakEvenShown)
    {
