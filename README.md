@@ -1,6 +1,6 @@
 # Chu Sniper Manager
 
-MetaTrader 5 Expert Advisor for preparing orders and managing positions from a chart. **v0.20.1** (MQL5 `0.201`) · [Changelog](CHANGELOG.md) · [Roadmap and QA](docs/ROADMAP.md)
+MetaTrader 5 Expert Advisor for preparing orders and managing positions from a chart. **v0.20.2** (MQL5 `0.202`) · [Changelog](CHANGELOG.md) · [Roadmap and QA](docs/ROADMAP.md)
 
 **Use an isolated demo hedging account for setup and testing.** The EA supports operator-directed trading on Demo and Real retail hedging accounts. Netting and contest accounts are view-only. Never use live accounts for verification.
 

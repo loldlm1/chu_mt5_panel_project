@@ -2,6 +2,10 @@
 
 All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, with one version per merged update. The MQL5 metadata encodes the minor and patch as three digits (e.g. v0.13.0 = 0.130). Intermediate QA commits are part of the same version.
 
+## [0.20.2] — Unreleased
+
+- Correct the chart title to show the current EA version. A structural test now checks the displayed version against the MQL5 metadata.
+
 ## [0.20.1] — Integrated 2026-12-18
 
 - Recognize an empty, successfully read account inventory in Guardian. Previously, hashing a zero-length input failed on build 6410 and blocked a first protected entry. Existing positions, pending orders and unreadable inventory retain their checks.
