@@ -337,8 +337,14 @@ bool GuardianMarkSending(GuardianAttempt &a)
 {
    a.reservation.state="uncertain";
    Print("Guardian: broker reconciliation reference ",GuardianReservationTag(a.reservation));
-   return GuardianSaveReservation(a.reservation) && GuardianReservationEvent(a.reservation,"uncertain","reconciliation") &&
-      GuardianLeaseFresh(a.lease,GetTickCount64(),(ulong)TimeGMT());
+   return GuardianSaveReservation(a.reservation) && GuardianReservationEvent(a.reservation,"uncertain","reconciliation");
+}
+// A rollover between independent clock reads must not authorize one check
+// using an older second than the other. The lease also has a monotonic limit.
+bool GuardianSubmissionCurrent(const GuardianLease &lease)
+{
+   long now=(long)TimeGMT();
+   return ChuRequireEntryLicenseAt(now) && GuardianLeaseFresh(lease,GetTickCount64(),(ulong)now);
 }
 // Final revalidation after the reservation/audit disk writes, immediately before send.
 // A larger projection requires a new deliberate attempt; no silent risk increase.
@@ -366,8 +372,8 @@ bool GuardianReadyToSend(const MqlTradeRequest &request,GuardianAttempt &a,const
       // Recheck after history reads and again after persisting send intent.
       // Before deleting the original pending order there is no send intent yet.
       bool beforeDelete=replacement>0 && !afterCancellation && request.action!=TRADE_ACTION_MODIFY;
-      if(ChuRequireEntryLicense() && GuardianLeaseFresh(a.lease,GetTickCount64(),(ulong)TimeGMT()) &&
-         (beforeDelete || (GuardianMarkSending(a) && ChuRequireEntryLicense())))return true;
+      if(GuardianSubmissionCurrent(a.lease) &&
+         (beforeDelete || (GuardianMarkSending(a) && GuardianSubmissionCurrent(a.lease))))return true;
       GuardianFinalizeReservation(a.reservation,"cancelled","configuration");GuardianRelease(a);return false;
    }
    GuardianFinalizeReservation(a.reservation,"cancelled","reconciliation");

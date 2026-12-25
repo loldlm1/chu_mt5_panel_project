@@ -6,6 +6,8 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 - Recheck the offline license immediately before submission, including after Guardian records its send intent. A pending replacement blocked after deletion reports that no new order was created. Existing protective reductions remain available.
 - Add a [no-order expiry regression](Scripts/Chu_Guardian_Expiry_Tests.mq5) with an isolated clock and storage for the final license check.
+- Check the lease and license against the same UTC second at each final submission decision.
+- Keep chart levels behind panel labels so the active side, order type and sizing controls stay readable during a draft.
 - Correct the chart title to show the current EA version. A structural test now checks the displayed version against the MQL5 metadata.
 
 ## [0.20.1] — Integrated 2026-12-18

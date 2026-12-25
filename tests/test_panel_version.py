@@ -16,3 +16,10 @@ class PanelVersionTests(unittest.TestCase):
         title = re.search(r'"Chu Sniper \| (v[\d.]+) \| ', panel)
         self.assertIsNotNone(title, 'Missing version in panel title')
         self.assertEqual(title.group(1), f'v{major}.{minor}.{patch}')
+
+    def test_price_levels_stay_behind_panel_controls(self):
+        objects = (EXPERTS / 'ChuSniper/ChartObjects.mqh').read_text()
+        levels = objects.split('void DrawPriceLevel(', 1)[1]
+        self.assertIn('OBJPROP_BACK,true', levels)
+        self.assertIn('OBJPROP_WIDTH,3', levels)
+        self.assertIn('OBJPROP_SELECTABLE,false', levels)

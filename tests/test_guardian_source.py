@@ -139,7 +139,7 @@ class GuardianSourceTests(unittest.TestCase):
         source = (MOD / 'GuardianOrders.mqh').read_text()
         ready = source.split('bool GuardianReadyToSend(', 1)[1].split('\n}', 1)[0]
         self.assertIn('if(!a.protectedMode)return ChuRequireEntryLicense();', ready)
-        self.assertLess(ready.index('GuardianMarkSending('), ready.rindex('ChuRequireEntryLicense()'))
+        self.assertLess(ready.index('GuardianMarkSending('), ready.rindex('GuardianSubmissionCurrent('))
         orders = (MOD / 'Orders.mqh').read_text()
         for send in ('OrderSend(request,result)', 'OrderSend(modify,result)', 'trade.OrderDelete(ticket)'):
             for before in orders.split(send)[:-1]:

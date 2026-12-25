@@ -11,7 +11,13 @@ const ulong expirySecond=1799192000;
 string runFolder,fixtureCase;
 string FixtureRoot(){return runFolder+fixtureCase+"\\";}
 bool AuditExists(){return FileIsExist(FixtureRoot()+testDevice+"\\event-00000000000000000001.json");}
-datetime FixtureNow(){return (datetime)(AuditExists()?expirySecond:expirySecond-1);}
+int boundaryReads=0;
+datetime FixtureNow()
+{
+   if(fixtureCase=="before-delete-clock" || (fixtureCase=="after-intent-clock" && AuditExists()))
+      return (datetime)(++boundaryReads==1?expirySecond-1:expirySecond);
+   return (datetime)(AuditExists()?expirySecond:expirySecond-1);
+}
 #define GuardianAccountRoot FixtureRoot
 #define TimeGMT FixtureNow
 #include "../Experts/ChuSniper/LicenseRuntime.mqh"
@@ -49,7 +55,9 @@ void CheckGate(const string label,const bool protect,const ulong expiry,
    a.reservation.risk=1000000;a.reservation.symbol=_Symbol;a.reservation.stop=candidate.sl;
    a.reservation.price=candidate.price;a.reservation.volume=candidate.volume;a.reservation.idea="synthetic";
 
+   if(label=="after-intent-clock")a.lease.ttl=1;
    bool allowed=GuardianReadyToSend(candidate,a,replaced,deleted);
+   if(label=="after-intent-clock")Check(allowed && boundaryReads==1,"one post-intent clock sample");
    bool ok=allowed==expected && AuditExists()==protect && (expected || chuLicenseStatus==CHU_LICENSE_EXPIRED);
    if(protect)
       ok=ok && a.reservation.state==(expected?"uncertain":"cancelled") && FileIsExist(GuardianReservationPath())==expected;
@@ -74,5 +82,15 @@ void OnStart()
    Check(ChuRequireProtectiveStop(1,100,101) && GuardianStopReduces(1,100,101),"expired-improve-buy");
    Check(ChuRequireProtectiveStop(-1,100,99) && GuardianStopReduces(-1,100,99),"expired-improve-sell");
    Check(!ChuRequireProtectiveStop(1,100,99) && !GuardianStopReduces(1,100,99),"expired-block-retreat");
+   CheckGate("after-intent-clock",true,expirySecond+20,0,false,true);
+   fixtureCase="before-delete-clock";boundaryReads=0;
+   GuardianLease lease={};lease.issuedTick=GetTickCount64();lease.issuedWall=expirySecond-1;lease.ttl=600;
+   chuClaims.expires=expirySecond;
+   Check(GuardianSubmissionCurrent(lease) && boundaryReads==1,"one pre-delete clock sample");
+   Check(!GuardianSubmissionCurrent(lease) && chuLicenseStatus==CHU_LICENSE_EXPIRED,"expired pre-delete license");
+   chuClaims.expires=expirySecond+20;lease.ttl=1;
+   Check(!GuardianSubmissionCurrent(lease) && chuLicenseStatus==CHU_LICENSE_VALID,"expired wall-clock lease");
+   lease.ttl=600;lease.issuedTick=GetTickCount64()-600000;
+   Check(!GuardianSubmissionCurrent(lease),"expired monotonic lease");
    Print("Guardian expiry fixture failures: ",failures);
 }

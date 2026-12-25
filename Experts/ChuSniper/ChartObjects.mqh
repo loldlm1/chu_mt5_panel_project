@@ -242,6 +242,8 @@ void DrawPriceLevel(string key,double price,color shade,bool draggable)
       ObjectSetInteger(0,object,OBJPROP_COLOR,shade);
       ObjectSetInteger(0,object,OBJPROP_STYLE,STYLE_SOLID);
       ObjectSetInteger(0,object,OBJPROP_WIDTH,3);
+      // Mouse hit priority alone does not keep new levels behind panel text.
+      ObjectSetInteger(0,object,OBJPROP_BACK,true);
       // EA levels are handled exclusively by the mouse state machine.
       ObjectSetInteger(0,object,OBJPROP_SELECTABLE,false);
       ObjectSetInteger(0,object,OBJPROP_SELECTED,false);
