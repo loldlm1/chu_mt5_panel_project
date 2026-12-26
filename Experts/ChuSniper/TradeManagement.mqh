@@ -4,6 +4,14 @@ bool SelectManagedTicket(const ulong ticket)
    return PositionSelectByTicket(ticket) && PositionGetString(POSITION_SYMBOL)==_Symbol &&
           (IncludeOtherPositions || PositionGetInteger(POSITION_MAGIC)==(long)Magic);
 }
+bool UnchangedProtection(const ulong ticket,const int direction,const double volume,const double sl,const double tp)
+{
+   return TradePermissionsAllowed() && SelectManagedTicket(ticket) &&
+      PositionGetInteger(POSITION_TYPE)==(direction>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL) &&
+      SameBrokerVolume(PositionGetDouble(POSITION_VOLUME),volume) &&
+      MathAbs(PositionGetDouble(POSITION_SL)-sl)<=_Point*1e-6 &&
+      MathAbs(PositionGetDouble(POSITION_TP)-tp)<=_Point*1e-6;
+}
 // A manual BE may adapt only after the executable quote has strictly crossed
 // the requested level. This guard is NOT part of automatic trailing.
 bool BEPriceCrossed(const int direction,const MqlTick &q,const double wanted)
@@ -49,6 +57,13 @@ int ApplyResolvedStop(const ulong ticket,const double wanted,const bool allowExa
       candidate.type=dir>0?ORDER_TYPE_BUY:ORDER_TYPE_SELL;candidate.volume=PositionGetDouble(POSITION_VOLUME);
       candidate.price=PositionGetDouble(POSITION_PRICE_OPEN);candidate.sl=level;candidate.tp=oldTP;
       if(!GuardianBegin(candidate,guard) || !GuardianReadyToSend(candidate,guard))return 0;
+      // Another chart can improve SL or update TP during durable preparation.
+      // Never send our stale counterpart or retry with a different snapshot.
+      if(!UnchangedProtection(ticket,dir,candidate.volume,oldSL,oldTP) ||
+         (ulong)PositionGetInteger(POSITION_MAGIC)!=candidate.magic ||
+         (guard.protectedMode && (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=guard.reservation.positionIdentifier) ||
+         !(guard.protectedMode?GuardianSubmissionCurrent(guard.lease):ChuRequireEntryLicense()))
+      {GuardianCancelUnsent(guard);return -1;}
    }
    bool modified=trade.PositionModify(ticket,level,oldTP);
    if(guardianNeeded){MqlTradeResult guardianResult={};trade.Result(guardianResult);GuardianFinish(guard,modified,guardianResult);}
@@ -244,11 +259,7 @@ void ApplyTakeProfitTargets()
       if(!MathIsValidNumber(total-priorNet+plans[i].net) || total-priorNet+plans[i].net<=0) break;
       if(decision==3){plans[i].state=1;same++;continue;}
       // Never replace a counterpart protection changed after the last snapshot.
-      if(!TradePermissionsAllowed() || !SelectManagedTicket(rows[i].id) ||
-         PositionGetInteger(POSITION_TYPE)!=(direction>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL) ||
-         MathAbs(PositionGetDouble(POSITION_VOLUME)-rows[i].vol)>1e-8 ||
-         MathAbs(PositionGetDouble(POSITION_SL)-plans[i].sl)>_Point*1e-6 ||
-         MathAbs(PositionGetDouble(POSITION_TP)-plans[i].oldTP)>_Point*1e-6)
+      if(!UnchangedProtection(rows[i].id,direction,rows[i].vol,plans[i].sl,plans[i].oldTP))
       {ExcludeTPPlan(plans[i],0,blocked,skipped,unknown);continue;}
       if(!trade.PositionModify(rows[i].id,plans[i].sl,plans[i].level) || !TradeResultCompleted())
       {
@@ -306,6 +317,27 @@ bool VerifiedCloseNet(const PositionRow &row,const ulong identifier,const double
    net=total+row.cost*filled/row.vol;
    return MathIsValidNumber(net);
 }
+double TargetCloseVolume(const double volume,const double estimate,const double remaining,const double minimum)
+{
+   if(estimate<=remaining+0.005)return volume;
+   double amount=RoundVolumeDown(volume*remaining/estimate);
+   if(volume-amount<minimum-1e-9)amount=RoundVolumeDown(volume-minimum);
+   return amount>=minimum-1e-9?amount:0;
+}
+// Grupo preserves the selected worst-first order. Check the same lot steps
+// before closing a loss that the planned profitable exits cannot cover.
+bool CanRealizeProfit(const PositionRow &rows[],const double target,const double minimum)
+{
+   double projected=0;
+   for(int i=0;i<ArraySize(rows) && projected<target-0.005;i++)
+   {
+      if(!rows[i].costKnown || !MathIsValidNumber(rows[i].floatPL) || rows[i].vol<=0)return false;
+      double amount=TargetCloseVolume(rows[i].vol,rows[i].floatPL,target-projected,minimum);
+      if(amount<=0)break;
+      projected+=rows[i].floatPL*amount/rows[i].vol;
+   }
+   return MathIsValidNumber(projected) && projected>0;
+}
 void CloseManagedPositions(bool all)
 {
    if(!TradePermissionsAllowed()){csmPanelStatus="Cierre: trading no permitido";return;}
@@ -317,6 +349,8 @@ void CloseManagedPositions(bool all)
    if(n==0 || (!all && (target<=0 || target>floating+0.000001 || (percentTargetMode && PanelInputNumber("amount")>100))))
    {csmPanelStatus="Selecciona posiciones y un monto valido";return;}
    double executed=0, min=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+   if(!all && !CanRealizeProfit(rows,target,min))
+   {csmPanelStatus="Sin ganancia verificable: revisa monto, lote y costes";return;}
    int changes=0, failures=0;
    bool incomplete=false;
    for(int i=0;i<n;i++)
@@ -328,13 +362,8 @@ void CloseManagedPositions(bool all)
       double vol=PositionGetDouble(POSITION_VOLUME);
       ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
       double estimated=PositionGetDouble(POSITION_PROFIT)+PositionGetDouble(POSITION_SWAP)+rows[i].cost;
-      double amount=vol;
-      if(!all && estimated>target-executed+0.005)
-      {
-         amount=RoundVolumeDown(vol*(target-executed)/estimated);
-         if(vol-amount<min-1e-9) amount=RoundVolumeDown(vol-min);
-         if(amount<min-1e-9) break;
-      }
+      double amount=all?vol:TargetCloseVolume(vol,estimated,target-executed,min);
+      if(amount<=0)break;
       bool full=amount>=vol-1e-9;
       if(!full && AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
       {csmPanelStatus="El cierre parcial de esta version requiere cuenta hedging";return;}
@@ -351,6 +380,8 @@ void CloseManagedPositions(bool all)
    }
    if(incomplete){csmPanelStatus="ALERTA: neto sin confirmar; revisa historial";return;}
    int remaining=CollectManagedPositions(rows);
+   if(!all && executed<target-0.005)
+   {csmPanelStatus=StringFormat("Neto %.2f | objetivo pendiente | revisa monto y lote",executed);return;}
    csmPanelStatus=StringFormat("Neto %.2f | cierres %d | abiertas %d | incidencias %d",executed,changes,remaining,failures);
 }
 // Read opening deals from the stable position identifier, not from today's SL.

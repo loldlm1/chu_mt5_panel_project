@@ -292,7 +292,7 @@ void DrawPanelTitle(const int x,const int y)
    // The six-point font floor stops shrinking before the chart does.
    if(panelDrawScale<0.55)StringReplace(title," | "," ");
    DrawPanelButton("title",x,y,407,title);
-   ObjectSetString(0,PanelObjectName("title"),OBJPROP_TOOLTIP,title);
+   ObjectSetString(0,PanelObjectName("title"),OBJPROP_TOOLTIP,title+(panelTimerSlow?" | Timer 1 s":""));
 }
 void RenderPanel()
 {
@@ -386,6 +386,7 @@ void RenderPanel()
    DrawPanelButton("send",x,y,444,chuLicenseStatus==CHU_LICENSE_VALID?(orderPrepared?"Confirmar "+OrderTypeCaption(type):"Confirmar orden"):ChuLicenseCaption(chuLicenseStatus),valid && chuLicenseStatus==CHU_LICENSE_VALID?buyColor:CSM_PANEL_NAVY);
    y+=29;
    string trailCaption=trailingMode?StringFormat("Trailing 1R | sin SL %d | desconocido %d",trailingNoSL,trailingUnknown):"Trailing: Apagado";
+   if(panelTimerSlow)trailCaption="Timer 1 s | "+trailCaption;
    DrawPanelButton("trail",x,y,444,trailCaption,trailingMode?highlightColor:CSM_PANEL_NAVY);
    y+=29;
    DrawPanelButton("scopeinfo",x,y,444,StringFormat("%s %s | %d posiciones | Flotante %+.2f",_Symbol,tradeSide>0?"Compras":"Ventas",count,floating));

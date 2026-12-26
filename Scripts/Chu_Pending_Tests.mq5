@@ -12,20 +12,21 @@ string FixtureRoot(){return "";}
 #define GuardianAccountRoot FixtureRoot
 #include "../Experts/ChuSniper/GuardianAudit.mqh"
 bool converting=false,deleted=false;
+int editSide=1;
 double fixtureBefore=0,afterDelete=0;
 bool Active(const ulong ticket){return ticket==42 && converting && !deleted;}
 long OrderValue(const ENUM_ORDER_PROPERTY_INTEGER key)
 {
-   if(key==ORDER_TYPE)return ORDER_TYPE_BUY_STOP;
+   if(key==ORDER_TYPE)return editSide>0?ORDER_TYPE_BUY_STOP:ORDER_TYPE_SELL_STOP;
    if(key==ORDER_MAGIC)return (long)Magic;
    return 0;
 }
 string OrderText(const ENUM_ORDER_PROPERTY_STRING key){return key==ORDER_SYMBOL?_Symbol:"";}
 double OrderAmount(const ENUM_ORDER_PROPERTY_DOUBLE key)
 {
-   if(key==ORDER_PRICE_OPEN)return 101;
+   if(key==ORDER_PRICE_OPEN)return 100+editSide;
    if(key==ORDER_SL)return 100;
-   if(key==ORDER_TP)return 103;
+   if(key==ORDER_TP)return 100+3*editSide;
    return fixtureBefore;
 }
 bool HistoryAvailable(const ulong ticket){return ticket==42 && deleted && afterDelete>=0;}
@@ -127,16 +128,43 @@ void CheckConfirmation(const int side,const bool initialStop,const bool crossed)
    Check(ok && checks==1 && attempts==1 && "Confirmar "+OrderTypeCaption(recorded.type)==after,
          before+" to "+after);
 }
+void CheckActivation(const bool pending,const int side,const ChuLicenseStatus previous)
+{
+   bid=100;tradeSide=side;riskMode=2;pendingOrderMode=pending;orderPrepared=true;
+   csmPlannedEntry=pending?100+side:(side>0?100.02:100);
+   plannedStopLoss=csmPlannedEntry-side;plannedTakeProfit=csmPlannedEntry+2*side;
+   savedRiskText="0.02";stopDistancePoints=100;
+   chuLicenseStatus=previous;
+   RenderPanel();
+   bool ok=PanelInputText("send")==ChuLicenseCaption(previous);
+   checks=0;attempts=0;
+   SubmitOrder();
+   ok=ok && checks==0 && attempts==0 && StringFind(csmPanelStatus,"confirma de nuevo")>=0;
+   RenderPanel();
+   ok=ok && StringFind(PanelInputText("send"),"Confirmar ")==0;
+   SubmitOrder();
+   Check(ok && checks==1 && attempts==1,ChuLicenseCaption(previous)+(side>0?" BUY":" SELL")+(pending?" pending":" market"));
+}
 void CheckConversion(const double remaining,const double cancelled,const bool replace)
 {
    converting=true;deleted=false;checks=0;attempts=0;bid=100;
    fixtureBefore=remaining;afterDelete=cancelled;
    AdjustBrokerPendingOrder("Pending_42",99,101,100,103);
    bool ok=checks==1 && deleted && (replace?
-      (attempts==1 && recorded.type==ORDER_TYPE_BUY_LIMIT && recorded.volume==remaining):
+      (attempts==1 && recorded.type==ORDER_TYPE_BUY_LIMIT && recorded.volume==remaining &&
+       recorded.type_filling==ORDER_FILLING_RETURN):
       (attempts==0 && StringFind(csmPanelStatus,"NO creada")>=0));
    Check(ok,StringFormat("classic conversion %.8f cancelled %.8f",remaining,cancelled));
    converting=false;
+}
+void CheckSameTypeEdit(const int side)
+{
+   converting=true;deleted=false;checks=0;attempts=0;bid=100;editSide=side;fixtureBefore=0.02;
+   AdjustBrokerPendingOrder("Pending_42",100+2*side,100+side,100,100+3*side);
+   Check(checks==1 && attempts==1 && !deleted && recorded.action==TRADE_ACTION_MODIFY &&
+         recorded.order==42 && recorded.type_filling==ORDER_FILLING_RETURN,
+         side>0?"BUY edit return filling":"SELL edit return filling");
+   converting=false;editSide=1;
 }
 void CheckFixed(const string raw,const bool noStop,const bool valid)
 {
@@ -179,6 +207,19 @@ void OnStart()
    CheckConversion(0.03,0.02,false);
    CheckConversion(0.03,-1,false);
    CheckConversion(0.03,0.02999999,false);
+   CheckSameTypeEdit(1);CheckSameTypeEdit(-1);
+   ChuLicenseStatus captions[]={CHU_LICENSE_MISSING,CHU_LICENSE_UNCONFIGURED,CHU_LICENSE_ACCOUNT,
+      CHU_LICENSE_EXPIRED,CHU_LICENSE_NOT_YET,CHU_LICENSE_INVALID};
+   for(int k=0;k<ArraySize(captions);k++)
+      for(int side=-1;side<=1;side+=2)
+      {
+         CheckActivation(true,side,captions[k]);
+         CheckActivation(false,side,captions[k]);
+      }
+   panelMinimized=true;RenderPanel();checks=0;attempts=0;
+   SubmitQuickMarket(1);
+   Check(checks==1 && attempts==1,"licensed compact quick action stays immediate");
+   panelMinimized=false;
    for(int i=0;i<2;i++)
    {
       CheckFixed("0.01",i==1,true);

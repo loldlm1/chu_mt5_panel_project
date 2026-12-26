@@ -123,7 +123,8 @@ class GuardianSourceTests(unittest.TestCase):
         source=(MOD / 'GuardianOrders.mqh').read_text()
         recovery=source.split('bool GuardianRecoverReservation(',1)[1].split('void GuardianRelease(',1)[0]
         self.assertIn('r.state=="uncertain"',recovery)
-        self.assertIn('r.resultOrder==0 && r.resultDeal==0',recovery)
+        self.assertIn('(r.resultOrder==0 || r.state=="uncertain") && r.resultDeal==0',recovery)
+        self.assertIn('savedOrder!=r.resultOrder',recovery)
         reduction=source.split('bool GuardianPendingReduces(',1)[1].split('void GuardianFinish(',1)[0]
         self.assertIn('if(oldSL==0)return true;',reduction)
 

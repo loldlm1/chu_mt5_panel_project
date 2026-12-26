@@ -2,9 +2,12 @@
 
 Drag the header to move the panel or the corner to resize it. Minimize to show quick market buttons. `PanelTheme` changes the panel palette. The chart always uses Pandora.
 
+Manager requests a 250 ms timer. If only a one-second timer is available, an alert, the trailing control and the title tooltip indicate slower updates. If both registrations fail, the panel and its automatic protection cannot start. Use the native MT5 controls to check positions and manage exposure.
+
 ## Prepare an order
 
 - Click **Comprar** or **Vender** to prepare a draft. The selected side shows `*` and an active draft shows `X`. Click the same active button to discard the draft. Broker orders stay in place.
+- Check the **Confirmar** label before submitting. If the license activates before the panel refreshes, the first click updates the confirmation. Review the draft and click again to submit.
 - **Quick BUY/SELL** uses the configured stop distance, R:B and risk. It leaves the draft untouched. Check the side, size and protection before clicking.
 - New panels default to 1% of balance per entry. Grupo adds no group risk or position cap. Broker volume and margin limits apply.
 
@@ -52,15 +55,17 @@ Overlapping captions move apart or into temporary footer rows. Apply reflects cu
 
 ### Check canceled previews
 
-Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart with a valid quote and minimum lot on a connected, flat hedging demo with Journal off. The script checks canceled projections, numeric edits, interrupted saves, restoration, narrow titles, license transitions and synthetic broker response messages. It uses temporary chart objects, prints the name of its isolated `SJ007_T02_Panel_*.txt` fixture and sends no orders. Expect 62 passes and zero failures. Confirm actual drags, cancellations with positions and broker outcomes separately.
+Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart with a valid quote and minimum lot on a connected, flat hedging demo with Journal off. The script checks canceled projections, numeric edits, interrupted saves, restoration, narrow titles, timer registration, license transitions and synthetic broker response messages. It uses temporary chart objects, prints the name of its isolated `SJ007_T02_Panel_*.txt` fixture and sends no orders. Expect 66 passes and zero failures. Confirm actual drags, cancellations with positions and broker outcomes separately.
 
-Run [Chu_Pending_Tests](../Scripts/Chu_Pending_Tests.mq5) under the same conditions with a point and tick size of 0.01. Its synthetic quotes and simulated order responses check reconfirmation, canceled volume and fixed lot sizing. Expect 25 passes and zero failures. The script sends no orders.
+Run [Chu_Pending_Tests](../Scripts/Chu_Pending_Tests.mq5) under the same conditions with a point and tick size of 0.01. Its synthetic quotes and simulated order responses check reconfirmation, canceled volume and fixed lot sizing. Expect 52 passes and zero failures. The script sends no orders.
 
 ### Profit targets and closes
 
 **Realizar ganancia** counts all verified exit fills for the closing order, including fees and the share of entry costs. It pauses before the next position if a close is partial or cannot be verified. **Cerrar todo** still attempts the other eligible positions. If you see **neto sin confirmar**, inspect open volume and broker history before taking another action.
 
-Run [Chu_Exit_Tests](../Scripts/Chu_Exit_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off, minimum lot 0.01 and step 0.01. Expect 16 passes and zero failures. The script records simulated close requests only. Verify broker fills and costs separately.
+Before starting, Manager checks whether the planned lot sizes and known costs allow a positive net. If the target cannot be reached exactly, lot rounding may leave a positive result below the target. Check the actual net when you see **objetivo pendiente**. Prices and position eligibility may change during execution.
+
+Run [Chu_Exit_Tests](../Scripts/Chu_Exit_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off, minimum lot 0.01 and step, tick and point 0.01. Expect 26 passes and zero failures. The script records simulated closes and protection changes, using isolated `SJ007_T02_Stop_*` folders for the cancellation audit. Verify broker fills, costs and concurrent changes separately.
 
 ### Trailing at 1R
 

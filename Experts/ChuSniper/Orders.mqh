@@ -257,9 +257,9 @@ void SubmitOrder()
    {csmPanelStatus="Sin cotizacion o reglas del broker";return;}
    if(!AdaptManualPlanAtQuote(false,q,b,type,adjusted)) return;
    if(adjusted){csmPanelStatus+=" | confirma de nuevo";return;}
-   // A quote can cross a locked entry before the next full panel repaint.
-   if(pendingOrderMode && PanelInputText("send")!="Confirmar "+OrderTypeCaption(type))
-   {csmPanelStatus="Tipo de pendiente cambio | confirma de nuevo";return;}
+   // The quote or the license may have changed since the last full repaint.
+   if(PanelInputText("send")!="Confirmar "+OrderTypeCaption(type))
+   {csmPanelStatus="Revisa la orden | confirma de nuevo";return;}
    double lot=0,loss=0;
    if(!CalculateOrderSize(tradeSide,pendingOrderMode,q,csmPlannedEntry,plannedStopLoss,plannedTakeProfit,lot,loss,stopDistancePoints==0))
    {csmPanelStatus="Orden invalida: revisa niveles, riesgo y lote";return;}
@@ -393,6 +393,7 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
       MqlTradeRequest modify={};MqlTradeCheckResult check={};MqlTradeResult result={};
       modify.action=TRADE_ACTION_MODIFY;modify.order=ticket;modify.symbol=_Symbol;
       modify.magic=Magic;modify.price=price;modify.sl=stop;modify.tp=target;
+      modify.type_filling=ORDER_FILLING_RETURN;
       modify.type_time=timeType;modify.expiration=expiration;
       if(!TradePermissionsAllowed() || !OrderCheck(modify,check) || check.retcode!=0)
       {csmPanelStatus="Pendiente conservada: "+check.comment;return;}

@@ -4,6 +4,10 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Check that the selected lot steps can produce a profit before a target starts closing positions. Report unmet targets without changing the order of the positions.
+- Require a visible matching confirmation when a license activates. Use the pending return filling policy on same-type edits.
+- Recheck counterpart levels after slow preparation and revalidate ambiguous order references saved by older versions.
+- Warn on the one-second timer fallback. If neither timer can start, stop before touching charts or preferences and direct the operator to native MT5 controls.
 - Count all verified fills and costs for a grouped profit target. Pause on incomplete evidence while keeping explicit close-all actions available. Sum small fills with compensation so cumulative rounding does not block recovery.
 - Remove extra separators on small charts to keep the license caption readable. The title tooltip repeats the full text.
 - Keep unconfirmed stop retreats unresolved until the requested stop or closure is proven. Recheck full reservation references for entries without broker IDs and require consistent fill evidence before reconciliation.

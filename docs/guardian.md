@@ -12,13 +12,15 @@ After an uncertain manual stop retreat, a stronger stop can still be the origina
 
 Even a positive acknowledgment can lack both ticket IDs. Guardian then checks the full reference again before mapping an entry and after any incomplete attempt. A partial response needs actual fill evidence. Missing history, ambiguous references or conflicting IDs leave the reservation open.
 
+Older versions could save an inferred order ID before confirming the fills. For an uncertain record with only an order ID, Guardian requires a unique full reference matching that exact order. An ambiguous legacy record stays unresolved. During a protected stop change, a concurrent change to either level cancels the unsent request if detected at final verification.
+
 ## Identity and inventory
 
 As of 0.20.1, the fingerprint represents a successfully read empty account as well as a non-empty one. Unreadable inventory still blocks new exposure. Journal canonicalizes the server name and compares broker names without regard to case at pairing. Manager accepts ASCII case differences in these two labels only. Non-ASCII characters must match exactly. Login, currency, device and instance must match exactly. The first accepted lease binds the Journal account ID to the paired device locally. Later leases must match that stored binding.
 
 ## Verification
 
-Run [Chu_Guardian_Recovery_Tests.mq5](../Scripts/Chu_Guardian_Recovery_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. Expect 32 passes and zero failures. This no-order script simulates history and positions, using a unique `SJ007_T02_Recovery_*` folder under MQL5 Files for reservation and audit records. Check actual broker recovery separately.
+Run [Chu_Guardian_Recovery_Tests.mq5](../Scripts/Chu_Guardian_Recovery_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. Expect 37 passes and zero failures. This no-order script simulates history and positions, using a unique `SJ007_T02_Recovery_*` folder under MQL5 Files for reservation and audit records. Check actual broker recovery separately.
 
 For the consumption regression, start with an empty audit queue and a freshly refreshed protected lease in a demo sandbox. Call `GuardianPublishConsumption` during the UTC second of issue, then again at least one second later under the same valid lease. The first call should defer the sample. Flush the next event and check that Journal shows the new consumption with its actual observation time. After 120 seconds without new samples the view should return to unknown.
 

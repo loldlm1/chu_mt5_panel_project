@@ -48,6 +48,13 @@ class ConnectorSourceTests(unittest.TestCase):
             value = text.encode('utf-8')
             return hashlib.sha1(f'blob {len(value)}\0'.encode() + value).hexdigest()
         ea = EA.read_text()
+        start = '   if(!StartPanelTimer())return INIT_FAILED;\n'
+        stop = '   if(!panelTimerActive)return;\n   EventKillTimer();panelTimerActive=false;'
+        self.assertEqual(ea.count(start), 1)
+        self.assertEqual(ea.count(stop), 1)
+        self.assertLess(ea.index(start), ea.index('ApplyPandoraChartStyle('))
+        ea = ea.replace(start, '').replace(stop, '   EventKillTimer();')
+        ea = ea.replace('   GuardianClientInit();\n', '   GuardianClientInit();\n   EventSetMillisecondTimer(250);\n')
         for hook in ('#include "ChuSniper/GuardianOrders.mqh"\n', '   GuardianClientInit();\n', '   GuardianKnownConnectorFailure();\n   GuardianRecoverOnTimer(now);\n   GuardianFlushDeferredAudit();\n   GuardianObserveExternal(now);\n   GuardianPublishConsumption(now);\n   if(GuardianRefresh(now)) return;\n   if(GuardianFlushAudit(now)) return;\n', '   JournalTimer();\n   GuardianKnownConnectorFailure();\n'):
             self.assertIn(hook,ea)
             ea=ea.replace(hook,'   JournalTimer();\n' if hook.startswith('   JournalTimer') else '',1)
@@ -70,11 +77,12 @@ class ConnectorSourceTests(unittest.TestCase):
         # Normalize only the reviewed 0.20.2 edits. Keep the original trade
         # path digest so this still catches new sends or reordered checks.
         panel_hooks = [
+            ('      modify.type_filling=ORDER_FILLING_RETURN;\n', ''),
             ('SameBrokerVolume(lot,desired)', 'MathAbs(lot-desired)<1e-8'),
             ('SameBrokerVolume(lot,budget)', 'MathAbs(lot-budget)<1e-8'),
-            ('   // A quote can cross a locked entry before the next full panel repaint.\n'
-             '   if(pendingOrderMode && PanelInputText("send")!="Confirmar "+OrderTypeCaption(type))\n'
-             '   {csmPanelStatus="Tipo de pendiente cambio | confirma de nuevo";return;}\n', ''),
+            ('   // The quote or the license may have changed since the last full repaint.\n'
+             '   if(PanelInputText("send")!="Confirmar "+OrderTypeCaption(type))\n'
+             '   {csmPanelStatus="Revisa la orden | confirma de nuevo";return;}\n', ''),
             ('ParseNonnegativePanelDecimal(PanelInputRaw("riskval"),desired)',
              'ReadPanelDecimal("riskval",desired)'),
             ('BrokerFailureStatus(caption,result)',

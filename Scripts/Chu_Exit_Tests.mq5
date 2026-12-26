@@ -7,17 +7,25 @@
 #include "../Experts/ChuSniper/Positions.mqh"
 #include "../Experts/ChuSniper/BrokerConstraints.mqh"
 #include "../Experts/ChuSniper/JournalConnector.mqh"
+#include "../Experts/ChuSniper/GuardianLease.mqh"
+string exitFolder;
+string FixtureRoot(){return exitFolder;}
+#define GuardianAccountRoot FixtureRoot
 #include "../Experts/ChuSniper/GuardianOrders.mqh"
+#undef GuardianAccountRoot
 #include "../Experts/ChuSniper/Orders.mqh"
 
 // A two-position basket and a recording adapter. The management module
-// has no broker transport in this script. Only close commands are exercised.
+// has no broker transport in this script.
 int requests=0,exitFailures=0;
 ulong currentPosition=0;
 double secondVolume=0;
 string scenario="";
+double currentStop=101,currentTarget=110;
+const string deviceId="00000000-0000-0000-0000-000000000001";
 bool First(){return currentPosition==1;}
-bool Split(){return First() && scenario!="single";}
+bool Mixed(){return StringFind(scenario,"basket")==0;}
+bool Split(){return First() && scenario!="single" && !Mixed();}
 class RecordingTrade
 {
 public:
@@ -27,13 +35,13 @@ public:
       if(ticket==2)secondVolume=amount;
       return true;
    }
-   bool PositionClose(const ulong ticket){return PositionClosePartial(ticket,ticket==1?0.10:1);}
+   bool PositionClose(const ulong ticket){return PositionClosePartial(ticket,Mixed()?0.01:ticket==1?0.10:1);}
    uint ResultRetcode(){return First() && scenario=="partial"?TRADE_RETCODE_DONE_PARTIAL:TRADE_RETCODE_DONE;}
    ulong ResultDeal(){return First()?(scenario=="wrong deal"?13:scenario=="order only"?0:11):21;}
    ulong ResultOrder(){return First() && scenario=="deal only"?0:currentPosition*100;}
-   bool PositionModify(const ulong ticket,const double stop,const double target){return false;}
+   bool PositionModify(const ulong ticket,const double stop,const double target){requests++;return false;}
    string ResultRetcodeDescription(){return "";}
-   void Result(MqlTradeResult &result){ZeroMemory(result);}
+   void Result(MqlTradeResult &result){ZeroMemory(result);result.retcode=TRADE_RETCODE_REJECT;}
 };
 RecordingTrade recorder;
 bool SimulatedPermissions(){return true;}
@@ -46,6 +54,11 @@ int Basket(PositionRow &rows[],bool cached=false)
    {
       rows[i].id=i+1;rows[i].vol=i==0?0.1:1;
       rows[i].floatPL=i==0?30:100;rows[i].costKnown=scenario!="unknown cost";rows[i].cost=scenario=="fees"?-2:0;
+      if(Mixed())
+      {
+         rows[i].vol=i==1 && scenario=="basket rounded"?0.02:0.01;
+         rows[i].floatPL=i==0?-5:15;rows[i].costKnown=i==0 || scenario!="basket unknown";
+      }
    }
    return 2;
 }
@@ -57,6 +70,11 @@ long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 }
 double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
 {
+   if(Mixed() && key==POSITION_VOLUME)return !First() && scenario=="basket rounded"?0.02:0.01;
+   if(Mixed() && key==POSITION_PROFIT)return First()?-5:15;
+   if(key==POSITION_SL)return currentStop;
+   if(key==POSITION_TP)return currentTarget;
+   if(key==POSITION_PRICE_OPEN)return 100;
    if(key==POSITION_VOLUME)return First()?0.10:1;
    if(key==POSITION_PROFIT)return (First()?30:100)+(scenario=="fees"?2:0);
    return 0;
@@ -76,6 +94,8 @@ long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
 string DealText(const ulong ticket,const ENUM_DEAL_PROPERTY_STRING key){return _Symbol;}
 double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
 {
+   if(Mixed() && key==DEAL_VOLUME)return 0.01;
+   if(Mixed() && key==DEAL_PROFIT)return First()?-5:scenario=="basket rounded"?7.5:15;
    if(key==DEAL_VOLUME)return First()?(Split()?(ticket==11?0.02:0.08):0.10):secondVolume;
    if(scenario=="fees")
    {
@@ -97,10 +117,45 @@ long OrderValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key)
 }
 bool OrderValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key,long &value)
 {value=OrderValue(ticket,key);return true;}
+bool Quote(const string symbol,MqlTick &q)
+{
+   q.bid=105;q.ask=105.02;q.time_msc=1;
+   if(scenario=="moving SL")currentStop+=0.01;
+   return symbol==_Symbol;
+}
+int PositionsForSide(PositionRow &rows[],const int direction,const bool cached=false)
+{
+   ArrayResize(rows,1);
+   rows[0].id=1;rows[0].open=100;rows[0].vol=0.1;rows[0].stop=currentStop;rows[0].target=currentTarget;
+   rows[0].cost=0;rows[0].swap=0;rows[0].costKnown=true;
+   return 1;
+}
+bool Begin(const MqlTradeRequest &request,GuardianAttempt &a)
+{
+   ZeroMemory(a);a.protectedMode=true;a.lock=INVALID_HANDLE;
+   a.lease.device=deviceId;a.lease.policy=1;a.lease.ttl=600;
+   a.lease.issuedTick=GetTickCount64();a.lease.issuedWall=(ulong)TimeGMT();
+   a.reservation.id="synthetic";a.reservation.idea="idea-42";a.reservation.device=deviceId;
+   a.reservation.action=TRADE_ACTION_SLTP;a.reservation.symbol=_Symbol;a.reservation.policy=1;
+   a.reservation.positionIdentifier=501;a.reservation.volume=request.volume;
+   a.reservation.stop=request.sl;a.reservation.tp=request.tp;
+   return true;
+}
+bool Prepare(const MqlTradeRequest &request,GuardianAttempt &a)
+{
+   if(!GuardianMarkSending(a))return false;
+   if(scenario=="changed TP")currentTarget=112;
+   if(scenario=="changed SL")currentStop=102;
+   return true;
+}
+#define SymbolInfoTick Quote
+#define GuardianBegin Begin
+#define GuardianReadyToSend Prepare
 #define trade recorder
 #define TradePermissionsAllowed SimulatedPermissions
 #define TradeResultCompleted SimulatedCompletion
 #define CollectManagedPositions Basket
+#define CollectManagedPositionsForSide PositionsForSide
 #define PositionSelectByTicket SelectTicket
 #define PositionGetInteger PositionValue
 #define PositionGetDouble PositionAmount
@@ -114,10 +169,14 @@ bool OrderValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key,long &v
 #define HistoryDealGetDouble DealAmount
 #define HistoryDealGetString DealText
 #include "../Experts/ChuSniper/TradeManagement.mqh"
+#undef GuardianBegin
+#undef GuardianReadyToSend
+#undef SymbolInfoTick
 #undef trade
 #undef TradePermissionsAllowed
 #undef TradeResultCompleted
 #undef CollectManagedPositions
+#undef CollectManagedPositionsForSide
 #undef PositionSelectByTicket
 #undef PositionGetInteger
 #undef PositionGetDouble
@@ -141,8 +200,45 @@ void CheckExit(const string name,const bool complete,const bool all=false)
    CloseManagedPositions(all);
    bool ok=complete?(requests==2 && MathAbs(secondVolume-0.30)<1e-10 && StringFind(csmPanelStatus,"Neto 60.00")==0):
       (requests==(all?2:1) && StringFind(csmPanelStatus,"sin confirmar")>=0);
+   if(name=="unknown cost" && !all)ok=requests==0 && StringFind(csmPanelStatus,"costes")>=0;
    if(!ok)exitFailures++;
    Print(ok?"PASS ":"FAIL ",tradeSide>0?"BUY ":"SELL ",name,all?" close all":" target");
+}
+void CheckProtection(const string name,const bool changed)
+{
+   scenario=name;tradeSide=1;requests=0;currentStop=101;currentTarget=110;
+   exitFolder=StringFormat("SJ007_T02_Stop_%I64u_%I64u\\",GetTickCount64(),GetMicrosecondCount());
+   if(GuardianReservationPath()!=exitFolder+"reservation" || FileIsExist(GuardianReservationPath()))
+   {exitFailures++;Print("FAIL protection fixture root");return;}
+   Print("Exit fixture folder: ",exitFolder);
+   chuVerified=CHU_LICENSE_VALID;chuClaims.account=0;chuClaims.issued=1;chuClaims.expires=0;
+   ChuRefreshLicense();
+   ApplyResolvedStop(1,100,true,1,true);
+   string event;
+   bool ok=requests==(changed?0:1) && !FileIsExist(GuardianReservationPath()) &&
+      GuardianReadRecord(GuardianDeviceRoot(deviceId)+(changed?"event-00000000000000000002.json":
+                                                          "event-00000000000000000003.json"),event) &&
+      StringFind(event,changed?"\"reservation_state\":\"cancelled\"":"\"reservation_state\":\"rejected\"")>=0;
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",name," after durable preparation");
+}
+void CheckTarget(const bool changed)
+{
+   scenario=changed?"moving SL":"stable SL";currentStop=101;currentTarget=110;
+   requests=0;tradeSide=1;takeProfitSide=1;takeProfitPrice=112;takeProfitShown=true;
+   ApplyTakeProfitTargets();
+   bool ok=requests==(changed?0:1);
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",scenario," during TP update");
+   takeProfitShown=false;
+}
+void CheckMixed(const string label,const string amount,const bool all,const int expected,const string message)
+{
+   scenario=label;requests=0;currentPosition=0;tradeSide=1;savedAmountText=amount;
+   CloseManagedPositions(all);
+   bool ok=requests==expected && StringFind(csmPanelStatus,message)>=0;
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",label," ",amount,all?" close all":" target"," requests=",requests," ",csmPanelStatus);
 }
 void OnStart()
 {
@@ -153,6 +249,10 @@ void OnStart()
       SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN)!=0.01 || SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP)!=0.01)
    {Print("SKIP exit fixture: free chart, flat hedging demo and 0.01 minimum lot and step required");return;}
    CheckExit("single",true);
+   CheckProtection("stable",false);
+   CheckProtection("changed TP",true);
+   CheckProtection("changed SL",true);
+   CheckTarget(false);CheckTarget(true);
    CheckExit("split",true);
    CheckExit("short",false);
    CheckExit("cancelled",false);
@@ -169,5 +269,10 @@ void OnStart()
    CheckExit("deal only",true);
    tradeSide=-1;
    CheckExit("split",true);
+   CheckMixed("basket","5",false,0,"revisa");
+   CheckMixed("basket unknown","10",false,0,"revisa");
+   CheckMixed("basket","10",false,2,"Neto 10.00");
+   CheckMixed("basket rounded","5",false,2,"objetivo pendiente");
+   CheckMixed("basket","5",true,2,"Neto 10.00");
    Print("Exit fixture failures: ",exitFailures);
 }

@@ -225,9 +225,12 @@ bool GuardianRecoverReservation(const string device)
    if(!(r.state=="uncertain" || r.state=="accepted" || r.state=="partial"))return false;
    // Even a positive acknowledgment can lack both identifiers. Never
    // substitute a tagged candidate for an actual response identifier.
+   // Older versions also saved inferred order IDs in uncertain records.
+   // Without a deal, require fresh unique proof of that same ticket.
    bool inferred=(r.action==TRADE_ACTION_DEAL || r.action==TRADE_ACTION_PENDING) &&
-      r.resultOrder==0 && r.resultDeal==0;
-   if(inferred && !GuardianFindTaggedOrder(r))return false;
+      (r.resultOrder==0 || r.state=="uncertain") && r.resultDeal==0;
+   ulong savedOrder=r.resultOrder;
+   if(inferred && (!GuardianFindTaggedOrder(r) || (savedOrder && savedOrder!=r.resultOrder)))return false;
    bool observed=false;
    if(r.action==TRADE_ACTION_MODIFY)
    {

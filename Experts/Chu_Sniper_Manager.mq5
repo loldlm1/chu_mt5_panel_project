@@ -17,6 +17,7 @@
 
 int OnInit()
 {
+   if(!StartPanelTimer())return INIT_FAILED;
    trade.SetExpertMagicNumber(Magic);
    trade.SetTypeFillingBySymbol(_Symbol);
    ApplyPandoraChartStyle(ChartID());
@@ -35,13 +36,13 @@ int OnInit()
    InitializeChartInteraction();
    JournalInit();
    GuardianClientInit();
-   EventSetMillisecondTimer(250);
    RenderPanel();
    return INIT_SUCCEEDED;
 }
 void OnDeinit(const int reason)
 {
-   EventKillTimer();
+   if(!panelTimerActive)return;
+   EventKillTimer();panelTimerActive=false;
    JournalShutdown();
    if(chartLineDragging) CancelChartDrag();
    FinishPanelGesture();

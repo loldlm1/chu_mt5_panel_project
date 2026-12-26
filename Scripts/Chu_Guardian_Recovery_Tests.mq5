@@ -161,6 +161,16 @@ void CheckTag(const string state,const string scenario,const bool resolve)
    if(scenario=="wrong ticket")r.resultOrder=43;
    if(scenario=="wrong deal")r.resultDeal=102;
    if(scenario=="authoritative"){r.resultOrder=42;brokerTag="";}
+   if(StringFind(scenario,"legacy ")==0)
+   {
+      // Older versions persisted a tagged candidate as an order-only
+      // uncertain record before checking all the fills. Reopen that record.
+      r.resultOrder=42;
+      if(scenario=="legacy duplicate")historicalOrders=2;
+      if(scenario=="legacy changed")r.resultOrder=43;
+      if(scenario=="legacy missing")brokerTag="";
+   }
+   if(scenario=="explicit deal"){r.resultDeal=101;brokerTag="";}
    if(scenario=="weak stop")visibleSL=99;
    if(scenario=="missing fill" || scenario=="late duplicate")availableFills=0;
    if(scenario=="pending" || scenario=="empty pending")
@@ -226,5 +236,10 @@ void OnStart()
    CheckTag("accepted","100 fills",true);
    CheckTag("accepted","1000 fills",true);
    CheckTag("accepted","1000 fills short",false);
+   CheckTag("uncertain","legacy duplicate",false);
+   CheckTag("uncertain","legacy changed",false);
+   CheckTag("uncertain","legacy unique",true);
+   CheckTag("uncertain","legacy missing",false);
+   CheckTag("uncertain","explicit deal",true);
    Print("Recovery fixture failures: ",failures);
 }

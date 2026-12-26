@@ -1,7 +1,22 @@
 #property strict
 
-// Exercise only the actual panel's preview/scope clicks and rendered captions.
-// Do not install the EA's event handlers on the script's chart.
+// Simulate timer registration and keep chart settings unchanged. The script
+// never installs the EA's event handlers or submits a broker action.
+int timerCase=0,fastCalls=0,slowCalls=0,kills=0,settingCalls=0;
+string timerAlert="";
+bool FixtureFast(const int ms){fastCalls++;return ms==250 && timerCase==0;}
+bool FixtureSlow(const int seconds){slowCalls++;return seconds==1 && timerCase==1;}
+void FixtureKill(){kills++;}
+void FixtureAlert(const string message){timerAlert=message;}
+bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const long value)
+{settingCalls++;return true;}
+bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const int window,const long value)
+{settingCalls++;return true;}
+#define EventSetMillisecondTimer FixtureFast
+#define EventSetTimer FixtureSlow
+#define EventKillTimer FixtureKill
+#define Alert FixtureAlert
+#define ChartSetInteger FixtureSetting
 #define OnInit PanelFixtureInit
 #define OnDeinit PanelFixtureDeinit
 #define OnTick PanelFixtureTick
@@ -9,6 +24,11 @@
 #define OnChartEvent PanelFixtureEvent
 #define OnTradeTransaction PanelFixtureTransaction
 #include "../Experts/Chu_Sniper_Manager.mq5"
+#undef EventSetMillisecondTimer
+#undef EventSetTimer
+#undef EventKillTimer
+#undef Alert
+#undef ChartSetInteger
 #undef OnInit
 #undef OnDeinit
 #undef OnTick
@@ -238,6 +258,37 @@ void CheckNarrowTitle(const ChuLicenseStatus status,const string expected)
          StringFind(ObjectGetString(0,PanelObjectName("title"),OBJPROP_TOOLTIP),expected)>=0,
          "narrow title keeps identity and "+expected);
 }
+void CheckStartup(const int mode)
+{
+   timerCase=mode;timerAlert="";fastCalls=0;slowCalls=0;kills=0;settingCalls=0;
+   activePanelScope=CurrentPanelScope();
+   string marker=PanelObjectName("held");
+   if(mode==2)ObjectCreate(0,marker,OBJ_LABEL,0,0,0);
+   savedRiskText="0.37";
+   int startup=PanelFixtureInit();
+   if(mode==2)
+   {
+      PanelFixtureDeinit(REASON_INITFAILED);
+      Check(startup==INIT_FAILED && fastCalls==1 && slowCalls==1 && kills==0 && settingCalls==0 &&
+            StringFind(timerAlert,"MT5")>=0 && ObjectFind(0,marker)>=0 && savedRiskText=="0.37",
+            "both timers failed leaves chart and settings untouched");
+      ObjectDelete(0,marker);
+      return;
+   }
+   bool ok=startup==INIT_SUCCEEDED && fastCalls==1 && slowCalls==mode && settingCalls>0 &&
+      (mode==1?StringFind(timerAlert,"1 s")>=0:timerAlert=="") &&
+      (StringFind(PanelInputText("trail"),"1 s")>=0)==(mode==1);
+   if(mode==1)
+   {
+      ok=ok && StringFind(PanelInputText("title"),"License Required")>=0;
+      csmPanelStatus="ALERTA: revisa broker";panelMinimized=true;RenderPanel();
+      ok=ok && PanelInputText("status")=="ALERTA: revisa broker" &&
+         StringFind(ObjectGetString(0,PanelObjectName("title"),OBJPROP_TOOLTIP),"1 s")>=0;
+      panelMinimized=false;
+   }
+   PanelFixtureDeinit(REASON_CHARTCHANGE);
+   Check(ok && kills==1,mode==1?"visible one second fallback":"normal timer only");
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -280,6 +331,8 @@ void OnStart()
    CheckLicenseTransition(true);
    CheckNarrowTitle(CHU_LICENSE_ACCOUNT,"Account Mismatch");
    CheckNarrowTitle(CHU_LICENSE_MISSING,"License Required");
+   ResetPanelOperationalState();
+   CheckStartup(0);CheckStartup(1);CheckStartup(2);CheckStartup(0);
    ObjectsDeleteAll(0,panelObjectPrefix);
    Print("Panel status fixture failures: ",statusFailures);
 }

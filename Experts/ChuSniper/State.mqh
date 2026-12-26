@@ -44,6 +44,7 @@ double chartDragStartSL=0, chartDragStartTP=0;
 bool chartDragOriginalFixedStop=false, chartDragOriginalRiskReward=false;
 ulong chartDragLastEvent=0, chartHoverAt=0,lastPanelRefresh=0;
 bool panelDirty=true;
+bool panelTimerActive=false,panelTimerSlow=false;
 
 int panelX=12,panelY=20;
 double panelScale=1.0,panelDrawScale=1.0;

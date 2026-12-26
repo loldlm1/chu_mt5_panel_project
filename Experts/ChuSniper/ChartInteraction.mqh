@@ -1,3 +1,19 @@
+// Register before chart setup so a failed init has no state to unwind.
+bool StartPanelTimer()
+{
+   panelTimerSlow=false;
+   panelTimerActive=EventSetMillisecondTimer(250);
+   if(panelTimerActive)return true;
+   int fastError=GetLastError();
+   panelTimerActive=EventSetTimer(1);
+   panelTimerSlow=panelTimerActive;
+   string message=panelTimerActive?
+      "Chu Sniper: timer de 1 s. Trailing y actualizaciones mas lentos.":
+      "Chu Sniper: sin timer. Panel y trailing inactivos. Gestiona la proteccion con los controles de MT5.";
+   PrintFormat("%s (250 ms: %d, 1 s: %d)",message,fastError,panelTimerActive?0:GetLastError());
+   Alert(message);
+   return panelTimerActive;
+}
 // Mouse events own the entire custom gesture; native OBJECT_DRAG never commits.
 void InitializeChartInteraction()
 {
