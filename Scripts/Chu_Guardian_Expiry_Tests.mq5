@@ -140,6 +140,7 @@ bool publishDuringRead=false,foreignAccount=false;
 bool publishModeDuringRead=false;
 int fixturePolicy=1;
 int auditCalls=0;
+string interruptAfterCopy="";
 string fixtureDevice=testDevice,fixtureInstance="";
 datetime FixtureNow()
 {
@@ -160,6 +161,11 @@ bool FixtureRead(const string path,string &value,const int limit=128*1024)
 bool FixtureWrite(const string path,const string value)
 {
    if(fakeIdentity==""){unscopedWrites++;return false;}
+   if(interruptAfterCopy!="" && path==interruptAfterCopy)
+   {
+      if(GuardianWriteRecord(path,value))interruptAfterCopy="";
+      return false;
+   }
    if(failDenialWrite && path==FixtureRoot()+"denied")return false;
    if(failModeWrite && path==FixtureRoot()+"mode")return false;
    if(failLeaseWrite && path==FixtureRoot()+"lease")return false;
@@ -211,7 +217,7 @@ int FixtureHttp(const string origin,const string endpoint,const string token,con
    {
       auditCalls++;
       reply="{\"protocol\":1,\"ack\":[\"guardian-1\"]}";
-      if(fixtureCase=="audit-capacity")
+      if(StringFind(fixtureCase,"audit-capacity")==0)
          reply="{\"protocol\":1,\"ack\":[\"guardian-"+IntegerToString(auditCalls)+"\"]}";
    }
    if(badReply)reply="{}";
@@ -747,6 +753,39 @@ void CheckAuditCapacity()
          GuardianReadRecord(root+"seen-"+JournalHash("order-42-missing-stop"),value) && value=="order-42-missing-stop",
          "matching ACKs recover capacity without dropping a vanished order or its stop violation");
    }
+   EndSender();
+}
+void CheckInterruptedObservation(const bool full,const bool missingHead)
+{
+   StartSender(!full?"audit-direct":(missingHead?"audit-capacity-damaged":"audit-capacity-intact"));
+   GuardianLease lease={};
+   string body=FixtureLease(1,true),root=GuardianDeviceRoot(testDevice),value;
+   bool setup=journalLock!=INVALID_HANDLE && root!="" &&
+      GuardianParseLease(body,testAccount,testDevice,guardianInstance,1,GetTickCount64(),(ulong)FixtureNow(),lease) &&
+      SeedLease(lease,body) && GuardianLoad(lease)==1;
+   if(full)
+      for(int i=0;i<GUARDIAN_OUTBOX_LIMIT;i++)setup=setup && GuardianAppend(testDevice,1,"blocked","stop");
+   string key="order-73-external",seen=root+"seen-"+JournalHash(key);
+   string head=root+"event-00000000000000000002.json";
+   int budget=GUARDIAN_OBSERVE_BUDGET;
+   ulong now=GetTickCount64();
+   // Stop after writing the immutable event, before sequence and seen.
+   interruptAfterCopy=root+(full?"event-00000000000000000017.json":"event-00000000000000000001.json");
+   bool recorded=setup && GuardianObserveOnce(lease,key,"external","external",73,budget);
+   bool stopped=setup && (full?(recorded && GuardianFlushAudit(now) && !GuardianFlushAudit(now+5000)):!recorded) &&
+      interruptAfterCopy=="" && GuardianAuditWaiting(root) && !FileIsExist(seen) && !FileIsExist(root+"audit-error");
+   interruptAfterCopy="";
+   if(missingHead)stopped=stopped && FileDelete(head);
+   bool sent=stopped && GuardianFlushAudit(now+10000);
+   if(missingHead)
+      Check(stopped && !sent && auditCalls==1 && GuardianAuditWaiting(root) && !FileIsExist(seen) &&
+         GuardianReadRecord(root+"audit-error",value) && value=="external-waiting" && GuardianLoad(lease)<0,
+         "missing unacknowledged head after copy stops delivery and keeps evidence");
+   else
+      Check(sent && auditCalls==(full?2:1) && !GuardianAuditWaiting(root) && GuardianLoad(lease)==1 &&
+         GuardianReadRecord(seen,value) && value==key && GuardianObserveOnce(lease,key,"external","external",73,budget) &&
+         GuardianReadRecord(root+"event-sequence",value) && value==(full?"17":"1") && !FileIsExist(head),
+         full?"intact queue resumes at the next unacknowledged head":"interrupted external observation keeps one event ID");
    EndSender();
 }
 void CheckLegacyChain(const string fault)
@@ -1343,6 +1382,9 @@ void OnStart()
    CheckLostGrant("lease-wrong-account",true,true);
    CheckPublication();
    CheckAuditCapacity();
+   CheckInterruptedObservation(false,false);
+   CheckInterruptedObservation(true,false);
+   CheckInterruptedObservation(true,true);
    CheckLegacyChain("complete");
    CheckLegacyChain("paged");
    CheckLegacyChain("missing-head");

@@ -40,15 +40,23 @@ bool GuardianAuditEventMatches(const string name,const string id,const string bo
       JournalField(items[0],"event_id")==id && JournalField(items[0],"sequence")==JournalUInt(sequence);
 }
 // A manual position or pending order can disappear before the next timer.
-// Keep at most the current observation pass past capacity, with original
-// evidence and seen keys. Only the normal outbox can send or acknowledge it.
-bool GuardianReadWaiting(const string root,string &record,string &fields[],ulong &first)
+// Stage the evidence and its seen key together before creating the event.
+// Field 2 is the prior depth for a single immediate append. At capacity
+// it tracks the head ACK for a bounded batch from one observation pass.
+bool GuardianReadWaiting(const string root,string &record,string &fields[],ulong &first,int &depth)
 {
    if(!GuardianReadRecord(root+"external-waiting",record))return false;
    int n=StringSplit(record,10,fields);
    if(n<6 || n>3+3*GUARDIAN_OBSERVE_BUDGET || n%3!=0 || StringLen(fields[0])!=64 ||
-      fields[0]!=JournalHash(root) || !JournalParseUInt(fields[1],first) || first<=GUARDIAN_OUTBOX_LIMIT ||
-      first>(ulong)LONG_MAX-(ulong)(n/3-2) || (fields[2]!="waiting" && fields[2]!="acked"))return false;
+      fields[0]!=JournalHash(root) || !JournalParseUInt(fields[1],first) || first>(ulong)LONG_MAX-(ulong)(n/3-2))return false;
+   depth=GUARDIAN_OUTBOX_LIMIT;
+   if(fields[2]!="waiting" && fields[2]!="acked")
+   {
+      ulong prior=0;
+      if(n!=6 || !JournalParseUInt(fields[2],prior) || prior>=GUARDIAN_OUTBOX_LIMIT || fields[2]!=JournalUInt(prior))return false;
+      depth=(int)prior;
+   }
+   if(first<=(ulong)depth)return false;
    for(int i=3;i<n;i+=3)
    {
       string name=StringFormat("event-%020I64u.json",first+(ulong)((i-3)/3));
@@ -56,6 +64,7 @@ bool GuardianReadWaiting(const string root,string &record,string &fields[],ulong
    }
    return true;
 }
+int GuardianResumeExternal(const string root,const string &names[]);
 bool GuardianAppend(const string device,const ulong policy,const string kind,const string reason,
                     const string reservation="",const string state="",const string idea="",const ulong ticket=0,const double risk=-1,
                     const double limit=-1,const double observed=-1,const ulong leaseSequence=0,const string metrics="",const string occurred="",
@@ -76,8 +85,8 @@ bool GuardianAppend(const string device,const ulong policy,const string kind,con
       if(sequence>=(ulong)LONG_MAX)return false;
       if(GuardianAuditWaiting(root))
       {
-         string waiting[];ulong first=0;
-         if(!GuardianReadWaiting(root,pending,waiting,first) || first!=sequence+1 || waiting[2]!="waiting")return false;
+         string waiting[];ulong first=0;int depth=0;
+         if(!GuardianReadWaiting(root,pending,waiting,first,depth) || first!=sequence+1 || waiting[2]!="waiting")return false;
          int count=ArraySize(waiting)/3-1;
          if(count>=GUARDIAN_OBSERVE_BUDGET)return false;
          sequence+=(ulong)count;
@@ -111,11 +120,18 @@ bool GuardianAppend(const string device,const ulong policy,const string kind,con
    event+="}";
    string body="{\"protocol\":1,\"events\":["+event+"]}";
    string record=JournalQuote(eventId)+"\n"+body;
-   if(full)
+   if(observationKey!="")
    {
+      if(!full)
+      {
+         pending=JournalHash(root);
+         if(StringLen(pending)!=64)return false;
+         pending+="\n"+JournalUInt(sequence)+"\n"+IntegerToString(ArraySize(names));
+      }
       pending+="\n"+observationKey+"\n"+record;
       // All external fields are ASCII. Include the checksum and newline.
-      return StringLen(pending)+65<=128*1024 && GuardianWriteRecord(root+"external-waiting",pending);
+      if(StringLen(pending)+65>128*1024 || !GuardianWriteRecord(root+"external-waiting",pending))return false;
+      return full || GuardianResumeExternal(root,names)==1;
    }
    string destination=root+StringFormat("event-%020I64u.json",sequence);
    return !FileIsExist(destination) && !FileIsExist(destination+".tmp") &&
@@ -189,8 +205,14 @@ bool GuardianObserveOnce(const GuardianLease &lease,const string key,const strin
       return true;
    }
    if(budget<=0)return true;
-   if(!GuardianAppend(lease.device,lease.policy,kind,reason,"","","",ticket,-1,limit,observed,0,"","",key) ||
-      (!GuardianAuditWaiting(root) && !GuardianWriteRecord(marker,key)))return GuardianObservationStorageFailure(lease);
+   if(!GuardianAppend(lease.device,lease.policy,kind,reason,"","","",ticket,-1,limit,observed,0,"","",key))
+   {
+      // Stop this pass. A durable single append can retry under the timer lock.
+      string pending,fields[];ulong first=0;int depth=0;
+      if(GuardianAuditWaiting(root) && GuardianReadWaiting(root,pending,fields,first,depth) &&
+         depth<GUARDIAN_OUTBOX_LIMIT && fields[3]==key)return false;
+      return GuardianObservationStorageFailure(lease);
+   }
    budget--;return true;
 }
 // Attribute only directly evidenced entry violations during the exact grant
@@ -333,8 +355,8 @@ bool GuardianRememberExternalAck(const string root,const string id)
 {
    if(!GuardianAuditWaiting(root))return true;
    string pending,fields[],value;
-   ulong first=0;
-   if(!GuardianReadWaiting(root,pending,fields,first) ||
+   ulong first=0;int depth=0;
+   if(!GuardianReadWaiting(root,pending,fields,first,depth) || depth!=GUARDIAN_OUTBOX_LIMIT ||
       id!=JournalQuote("guardian-"+JournalUInt(first-GUARDIAN_OUTBOX_LIMIT)))return false;
    if(fields[2]=="acked")return true;
    value=fields[0]+"\n"+fields[1]+"\nacked";
@@ -347,10 +369,12 @@ bool GuardianRememberExternalAck(const string root,const string id)
 int GuardianResumeExternal(const string root,const string &names[])
 {
    string pending,fields[],value;
-   ulong first=0,last=0;
-   if(!GuardianReadWaiting(root,pending,fields,first) ||
-      !GuardianReadRecord(root+"event-sequence",value) || !JournalParseUInt(value,last) ||
-      (last!=first-1 && last!=first))return -1;
+   ulong first=0,last=0;int depth=0;
+   if(!GuardianReadWaiting(root,pending,fields,first,depth))return -1;
+   string path=root+"event-sequence";
+   if(FileIsExist(path) || FileIsExist(path+".tmp"))
+      if(!GuardianReadRecord(path,value) || !JournalParseUInt(value,last))return -1;
+   if(last!=first-1 && last!=first)return -1;
    string destination=root+StringFormat("event-%020I64u.json",first);
    string record=fields[4]+"\n"+fields[5];
    bool copied=FileIsExist(destination);
@@ -358,7 +382,15 @@ int GuardianResumeExternal(const string root,const string &names[])
       (!copied && last==first))return -1;
    int n=ArraySize(names);
    ulong tail=copied?first:first-1;
-   if(n<GUARDIAN_OUTBOX_LIMIT-1 || tail<(ulong)n)return -1;
+   bool full=depth==GUARDIAN_OUTBOX_LIMIT;
+   // The ACK releases exactly one slot. After the copy every slot must
+   // be present again, including the next unacknowledged head.
+   if(full)
+   {
+      if(n<depth-1 || (copied && n!=depth))return -1;
+   }
+   else if(n!=depth+(copied?1:0))return -1;
+   if(tail<(ulong)n)return -1;
    for(int i=0;i<n;i++)
    {
       ulong seq=0;
@@ -367,10 +399,10 @@ int GuardianResumeExternal(const string root,const string &names[])
    string digest=JournalHash(fields[3]),seen=root+"seen-"+digest;
    if(StringLen(digest)!=64 || FileIsExist(seen+".tmp") ||
       (FileIsExist(seen) && (!copied || !GuardianReadRecord(seen,value) || value!=fields[3])))return -1;
-   if(!copied && n==GUARDIAN_OUTBOX_LIMIT)return 1;
-   if(fields[2]!="acked")return -1;
+   if(full && !copied && n==depth)return 1;
+   if(full && fields[2]!="acked")return -1;
    if(!copied && !GuardianWriteRecord(destination,record))return 0;
-   if(last!=first && !GuardianWriteRecord(root+"event-sequence",JournalUInt(first)))return 0;
+   if(last!=first && !GuardianWriteRecord(path,JournalUInt(first)))return 0;
    if(!FileIsExist(seen) && !GuardianWriteRecord(seen,fields[3]))return 0;
    if(ArraySize(fields)==6)return FileDelete(root+"external-waiting")?1:0;
    string remaining=fields[0]+"\n"+JournalUInt(first+1)+"\nwaiting";

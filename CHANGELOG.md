@@ -4,6 +4,7 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Resume interrupted external observations under the original event ID. Stop recovery if an unacknowledged event is missing.
 - Check the exact grant start before attributing a rule violation to an external deal in the same second.
 - Keep delivering a full Guardian audit queue while preserving external observations and their original reasons. Block protected increases until the waiting batch can be recorded.
 - Keep the first Guardian refusal on the BE status row alongside the number of covered tickets. The tooltip shows how many changes Guardian blocked.
