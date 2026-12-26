@@ -48,6 +48,25 @@ class ConnectorSourceTests(unittest.TestCase):
             value = text.encode('utf-8')
             return hashlib.sha1(f'blob {len(value)}\0'.encode() + value).hexdigest()
         ea = EA.read_text()
+        # Only the panel layer bookkeeping is new at the event boundaries.
+        layer_changes = [
+            ('   historyArrowCount=0;\n', ''),
+            ('''   // A Manager drag owns the pointer. Lift the existing controls only,
+   // without rebuilding the draft or interrupting the drag.
+   if(historyArrowCount<0 && (chartLineDragging || panelGesture!=0))
+   {
+      RefreshPanelLayer();
+      ChartRedraw();
+   }
+''', ''),
+            ('if(id==CHARTEVENT_CHART_CHANGE){historyArrowCount=-1;panelDirty=true;return;}',
+             'if(id==CHARTEVENT_CHART_CHANGE){panelDirty=true;return;}'),
+            ('   {\n      InvalidatePositionFeeCache();\n      historyArrowCount=-1;\n   }\n',
+             '      InvalidatePositionFeeCache();\n'),
+        ]
+        for updated, previous in layer_changes:
+            self.assertEqual(ea.count(updated), 1)
+            ea = ea.replace(updated, previous)
         start = '   if(!StartPanelTimer())return INIT_FAILED;\n'
         stop = '   if(!panelTimerActive)return;\n   EventKillTimer();panelTimerActive=false;'
         self.assertEqual(ea.count(start), 1)

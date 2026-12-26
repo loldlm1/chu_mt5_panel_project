@@ -4,6 +4,7 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Keep the panel readable when trade history appears over it. Preserve chart preferences for trade history, open levels and object descriptions.
 - Check that the selected lot steps can produce a profit before a target starts closing positions. Report unmet targets without changing the order of the positions.
 - Require a visible matching confirmation when a license activates. Use the pending return filling policy on same-type edits.
 - Recheck counterpart levels after slow preparation and revalidate ambiguous order references saved by older versions.

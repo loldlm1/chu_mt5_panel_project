@@ -3,15 +3,20 @@
 // Simulate timer registration and keep chart settings unchanged. The script
 // never installs the EA's event handlers or submits a broker action.
 int timerCase=0,fastCalls=0,slowCalls=0,kills=0,settingCalls=0;
+bool layersChanged=false;
 string timerAlert="";
 bool FixtureFast(const int ms){fastCalls++;return ms==250 && timerCase==0;}
 bool FixtureSlow(const int seconds){slowCalls++;return seconds==1 && timerCase==1;}
 void FixtureKill(){kills++;}
 void FixtureAlert(const string message){timerAlert=message;}
 bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const long value)
-{settingCalls++;return true;}
+{
+   if(key==CHART_SHOW_OBJECT_DESCR || key==CHART_SHOW_TRADE_HISTORY || key==CHART_SHOW_TRADE_LEVELS)
+      layersChanged=true;
+   settingCalls++;return true;
+}
 bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const int window,const long value)
-{settingCalls++;return true;}
+{return FixtureSetting(chart,key,value);}
 #define EventSetMillisecondTimer FixtureFast
 #define EventSetTimer FixtureSlow
 #define EventKillTimer FixtureKill
@@ -333,6 +338,7 @@ void OnStart()
    CheckNarrowTitle(CHU_LICENSE_MISSING,"License Required");
    ResetPanelOperationalState();
    CheckStartup(0);CheckStartup(1);CheckStartup(2);CheckStartup(0);
+   Check(!layersChanged,"startup preserves history, description and trade level preferences");
    ObjectsDeleteAll(0,panelObjectPrefix);
    Print("Panel status fixture failures: ",statusFailures);
 }

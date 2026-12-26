@@ -434,6 +434,7 @@ void RenderPanel()
    }
    else {ForgetPriceLevel("ManagedTP");ForgetPanelObject("tpinfo");}
    RenderBrokerPendingLines();
+   RefreshPanelLayer();
    lastPanelRefresh=GetTickCount64();panelDirty=false;
    ChartRedraw();
 }

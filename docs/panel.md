@@ -2,6 +2,8 @@
 
 Drag the header to move the panel or the corner to resize it. Minimize to show quick market buttons. `PanelTheme` changes the panel palette. The chart always uses Pandora.
 
+Manager respects the chart's trade history, object descriptions and open trade levels. After a history refresh, Manager brings its controls back to the foreground without rebuilding a draft or interrupting a line drag.
+
 Manager requests a 250 ms timer. If only a one-second timer is available, an alert, the trailing control and the title tooltip indicate slower updates. If both registrations fail, the panel and its automatic protection cannot start. Use the native MT5 controls to check positions and manage exposure.
 
 ## Prepare an order
@@ -55,7 +57,7 @@ Overlapping captions move apart or into temporary footer rows. Apply reflects cu
 
 ### Check canceled previews
 
-Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart with a valid quote and minimum lot on a connected, flat hedging demo with Journal off. The script checks canceled projections, numeric edits, interrupted saves, restoration, narrow titles, timer registration, license transitions and synthetic broker response messages. It uses temporary chart objects, prints the name of its isolated `SJ007_T02_Panel_*.txt` fixture and sends no orders. Expect 66 passes and zero failures. Confirm actual drags, cancellations with positions and broker outcomes separately.
+Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart with a valid quote and minimum lot on a connected, flat hedging demo with Journal off. The script checks canceled projections, numeric edits, interrupted saves, restoration, narrow titles, timer registration, license transitions and synthetic broker response messages. It uses temporary chart objects, prints the name of its isolated `SJ007_T02_Panel_*.txt` fixture and sends no orders. Expect 67 passes and zero failures. Confirm actual drags, cancellations with positions and broker outcomes separately.
 
 Run [Chu_Pending_Tests](../Scripts/Chu_Pending_Tests.mq5) under the same conditions with a point and tick size of 0.01. Its synthetic quotes and simulated order responses check reconfirmation, canceled volume and fixed lot sizing. Expect 52 passes and zero failures. The script sends no orders.
 

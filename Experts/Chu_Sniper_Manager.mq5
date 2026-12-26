@@ -30,6 +30,7 @@ int OnInit()
    // OnInit may run again without a new EA instance; discard stale object caches.
    ArrayResize(panelObjects,0);ArrayResize(priceLevels,0);InvalidatePositionFeeCache();
    chartLeftPressed=false;suppressPanelClick=false;editingStopPoints=false;
+   historyArrowCount=0;
    closeConfirmationDeadline=0;panelGesture=0;chartLineDragging=false;chartDragKey="";
    panelDirty=true;lastPanelRefresh=0;lastQuickQuoteRefresh=0;lastBEProjectionRefresh=0;lastTPProjectionRefresh=0;
    LoadPanelState();
@@ -60,6 +61,13 @@ void OnTimer()
    if(panelGesture!=0 && now-panelGestureLastEvent>20000) FinishPanelGesture();
    // Keep server-side stop management active even during a chart gesture.
    UpdateTrailingStops();
+   // A Manager drag owns the pointer. Lift the existing controls only,
+   // without rebuilding the draft or interrupting the drag.
+   if(historyArrowCount<0 && (chartLineDragging || panelGesture!=0))
+   {
+      RefreshPanelLayer();
+      ChartRedraw();
+   }
    if(chartLineDragging)
    {
       // Quotes/positions may change even when the pointer is stationary.
@@ -86,7 +94,7 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
       HandleChartMouseMove((int)lp,(int)dp,sp);
       return;
    }
-   if(id==CHARTEVENT_CHART_CHANGE){panelDirty=true;return;}
+   if(id==CHARTEVENT_CHART_CHANGE){historyArrowCount=-1;panelDirty=true;return;}
    if(StringFind(sp,panelObjectPrefix)!=0) return;
    string k=StringSubstr(sp,StringLen(panelObjectPrefix));
    if(id==CHARTEVENT_OBJECT_DRAG) return; // Custom gestures own previews and pending edits.
@@ -279,7 +287,10 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &
    // SL-only modifications do not change the entry commissions.
    if(trans.type==TRADE_TRANSACTION_DEAL_ADD || trans.type==TRADE_TRANSACTION_DEAL_UPDATE ||
       trans.type==TRADE_TRANSACTION_DEAL_DELETE)
+   {
       InvalidatePositionFeeCache();
+      historyArrowCount=-1;
+   }
    // Broker history corrections can invalidate a previously verified origin.
    if(trans.type==TRADE_TRANSACTION_DEAL_UPDATE || trans.type==TRADE_TRANSACTION_DEAL_DELETE)
       ArrayResize(initialRiskCache,0);

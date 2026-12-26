@@ -10,6 +10,27 @@ struct PanelObjectState
 };
 PanelObjectState panelObjects[];
 
+// Native trade arrows are drawn in creation order, including their text.
+// Refresh only our visible controls, in panel order, without recreating
+// objects or changing chart history and trade level visibility.
+int historyArrowCount=0;
+void RefreshPanelLayer()
+{
+   if(chartLeftPressed && !chartLineDragging && panelGesture==0)return;
+   int buys=ObjectsTotal(0,0,OBJ_ARROW_BUY),sells=ObjectsTotal(0,0,OBJ_ARROW_SELL);
+   if(buys<0 || sells<0 || buys+sells==historyArrowCount)return;
+   historyArrowCount=buys+sells;
+   if(historyArrowCount==0)return;
+   for(int i=0;i<ArraySize(panelObjects);i++)
+   {
+      if(!panelObjects[i].visible)continue;
+      string name=PanelObjectName(panelObjects[i].key);
+      if(!ObjectSetInteger(0,name,OBJPROP_TIMEFRAMES,OBJ_NO_PERIODS))continue;
+      if(!ObjectSetInteger(0,name,OBJPROP_TIMEFRAMES,OBJ_ALL_PERIODS))
+         panelObjects[i].visible=false; // restore on the next full redraw
+   }
+}
+
 void ForgetPanelObject(const string key)
 {
    for(int i=ArraySize(panelObjects)-1;i>=0;i--)
