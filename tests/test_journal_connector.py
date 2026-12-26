@@ -70,6 +70,11 @@ class ConnectorSourceTests(unittest.TestCase):
         # Normalize only the reviewed 0.20.2 edits. Keep the original trade
         # path digest so this still catches new sends or reordered checks.
         panel_hooks = [
+            ('SameBrokerVolume(lot,desired)', 'MathAbs(lot-desired)<1e-8'),
+            ('SameBrokerVolume(lot,budget)', 'MathAbs(lot-budget)<1e-8'),
+            ('   // A quote can cross a locked entry before the next full panel repaint.\n'
+             '   if(pendingOrderMode && PanelInputText("send")!="Confirmar "+OrderTypeCaption(type))\n'
+             '   {csmPanelStatus="Tipo de pendiente cambio | confirma de nuevo";return;}\n', ''),
             ('ParseNonnegativePanelDecimal(PanelInputRaw("riskval"),desired)',
              'ReadPanelDecimal("riskval",desired)'),
             ('BrokerFailureStatus(caption,result)',
@@ -96,7 +101,7 @@ class ConnectorSourceTests(unittest.TestCase):
             ('      if(guardianNeeded) GuardianFinish(guard,changed,result);\n', ''),
             ('   GuardianAttempt replacementGuard;\n   if(!GuardianBegin(request,replacementGuard,ticket) || !GuardianReadyToSend(request,replacementGuard,ticket)) return;\n', ''),
             ('      GuardianCancelUnsent(replacementGuard);\n', ''),
-            ('''   if(replacementGuard.protectedMode && !GuardianReplacementCancelled(ticket,volume))
+            ('''   if(!GuardianReplacementCancelled(ticket,volume))
    {GuardianCancelUnsent(replacementGuard);csmPanelStatus="ALERTA: cancelacion no reconciliada; nueva NO creada";return;}
    GuardianTagRequest(request,replacementGuard);
    if(!GuardianReadyToSend(request,replacementGuard,ticket,true))

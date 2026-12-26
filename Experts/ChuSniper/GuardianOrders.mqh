@@ -423,10 +423,16 @@ void GuardianFinish(GuardianAttempt &a,const bool sent,const MqlTradeResult &res
    }
    GuardianRelease(a);
 }
+bool SameBrokerVolume(const double a,const double b)
+{
+   // Allow binary roundoff only, never an entire 8-decimal volume step.
+   return MathIsValidNumber(a) && MathIsValidNumber(b) &&
+      MathAbs(a-b)<=MathMin(1e-10,4*DBL_EPSILON*MathMax(MathAbs(a),MathAbs(b)));
+}
 bool GuardianReplacementCancelled(const ulong ticket,const double volume)
 {
    return !OrderSelect(ticket) && HistoryOrderSelect(ticket) && HistoryOrderGetInteger(ticket,ORDER_STATE)==ORDER_STATE_CANCELED &&
-      MathAbs(HistoryOrderGetDouble(ticket,ORDER_VOLUME_CURRENT)-volume)<=1e-8;
+      SameBrokerVolume(HistoryOrderGetDouble(ticket,ORDER_VOLUME_CURRENT),volume);
 }
 void GuardianCancelUnsent(GuardianAttempt &a)
 {

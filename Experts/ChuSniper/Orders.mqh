@@ -41,7 +41,7 @@ bool CalculateOrderSize(const int direction,const bool pending,const MqlTick &q,
       if(!MathIsValidNumber(desired) || desired<=0) return false;
       lot=NormalizeDouble(MathFloor(desired/b.stepVolume+1e-9)*b.stepVolume,8);
       loss=EMPTY_VALUE;
-      return lot>=b.minVolume-1e-9 && lot<=max+1e-9 && MathAbs(lot-desired)<1e-8;
+      return lot>=b.minVolume-1e-9 && lot<=max+1e-9 && SameBrokerVolume(lot,desired);
    }
    double one=0;
    if(!OrderCalcProfit(side,_Symbol,1,entry,stop,one) || !MathIsValidNumber(one) || one>=0) return false;
@@ -53,7 +53,7 @@ bool CalculateOrderSize(const int direction,const bool pending,const MqlTick &q,
    lot=NormalizeDouble(MathFloor(desired/b.stepVolume+1e-9)*b.stepVolume,8);
    loss=-one*lot;
    return lot>=b.minVolume-1e-9 && lot<=max+1e-9 && MathIsValidNumber(loss) &&
-          (riskMode==2?MathAbs(lot-budget)<1e-8:loss<=budget+1e-8);
+          (riskMode==2?SameBrokerVolume(lot,budget):loss<=budget+1e-8);
 }
 bool BuildOrderPlan(MqlTick &q, ENUM_ORDER_TYPE &type,double &lot,double &loss)
 {
@@ -257,6 +257,9 @@ void SubmitOrder()
    {csmPanelStatus="Sin cotizacion o reglas del broker";return;}
    if(!AdaptManualPlanAtQuote(false,q,b,type,adjusted)) return;
    if(adjusted){csmPanelStatus+=" | confirma de nuevo";return;}
+   // A quote can cross a locked entry before the next full panel repaint.
+   if(pendingOrderMode && PanelInputText("send")!="Confirmar "+OrderTypeCaption(type))
+   {csmPanelStatus="Tipo de pendiente cambio | confirma de nuevo";return;}
    double lot=0,loss=0;
    if(!CalculateOrderSize(tradeSide,pendingOrderMode,q,csmPlannedEntry,plannedStopLoss,plannedTakeProfit,lot,loss,stopDistancePoints==0))
    {csmPanelStatus="Orden invalida: revisa niveles, riesgo y lote";return;}
@@ -479,7 +482,7 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
       Print("Chu Sniper Manager: ",csmPanelStatus);
       return;
    }
-   if(replacementGuard.protectedMode && !GuardianReplacementCancelled(ticket,volume))
+   if(!GuardianReplacementCancelled(ticket,volume))
    {GuardianCancelUnsent(replacementGuard);csmPanelStatus="ALERTA: cancelacion no reconciliada; nueva NO creada";return;}
    GuardianTagRequest(request,replacementGuard);
    if(!GuardianReadyToSend(request,replacementGuard,ticket,true))

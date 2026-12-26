@@ -207,6 +207,28 @@ void CheckResponse(const string action,const uint code,const ulong order,const u
             StringFind(detail,"#42")>=0,"uncertainty visible alongside pending reservation details");
    }
 }
+void CheckLicenseTransition(const bool compact)
+{
+   // Post-verification claims and a local clock sample, no actual key.
+   panelMinimized=compact;
+   chuVerified=CHU_LICENSE_VALID;chuClaims.account=0;chuClaims.issued=100;chuClaims.expires=200;
+   ChuRefreshLicenseAt(99);
+   csmPanelStatus=ChuLicenseCaption(chuLicenseStatus);
+   RenderPanel();
+   string layout=compact?"compact":"expanded";
+   Check(PanelInputText("status")=="License Not Yet Valid" && PanelInputText("send")=="License Not Yet Valid",
+         layout+" before issue");
+   ChuRefreshLicenseAt(100);RenderPanel();
+   Check(StringFind(PanelInputText("title"),"Licensed")>=0 && StringFind(PanelInputText("send"),"Confirmar")==0 &&
+         PanelInputText("status")=="Licensed" && ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)=="Licensed",
+         layout+" issue without ticks");
+   ChuRefreshLicenseAt(200);RenderPanel();
+   Check(PanelInputText("status")=="License Expired" && PanelInputText("send")=="License Expired",
+         layout+" expiry without ticks");
+   csmPanelStatus="ALERTA: revisa broker";
+   ChuRefreshLicenseAt(100);RenderPanel();
+   Check(PanelInputText("status")=="ALERTA: revisa broker",layout+" activation preserves alert");
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -245,6 +267,8 @@ void OnStart()
    CheckResponse("cambio",TRADE_RETCODE_TIMEOUT,0,0,false);
    CheckResponse("BUY",TRADE_RETCODE_TIMEOUT,0,0,false);
    CheckResponse("BUY",TRADE_RETCODE_INVALID_STOPS,0,0,true);
+   CheckLicenseTransition(false);
+   CheckLicenseTransition(true);
    ObjectsDeleteAll(0,panelObjectPrefix);
    Print("Panel status fixture failures: ",statusFailures);
 }

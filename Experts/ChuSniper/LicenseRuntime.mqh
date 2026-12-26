@@ -9,7 +9,11 @@ ChuLicenseStatus chuVerified=CHU_LICENSE_MISSING,chuLicenseStatus=CHU_LICENSE_MI
 void ChuRefreshLicenseAt(const long now)
 {
    ChuLicenseStatus next=ChuLicenseAt(chuVerified,chuClaims,AccountInfoInteger(ACCOUNT_LOGIN),now);
-   if(next!=chuLicenseStatus){chuLicenseStatus=next;panelDirty=true;}
+   if(next!=chuLicenseStatus)
+   {
+      if(csmPanelStatus==ChuLicenseCaption(chuLicenseStatus))csmPanelStatus=ChuLicenseCaption(next);
+      chuLicenseStatus=next;panelDirty=true;
+   }
 }
 void ChuRefreshLicense(){ChuRefreshLicenseAt((long)TimeGMT());}
 void ChuInitializeLicense()

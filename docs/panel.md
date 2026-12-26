@@ -22,6 +22,8 @@ Pending edits, break-even and trailing respect freeze levels. Automatic adjustme
 
 If a request says **sin confirmar**, check orders, positions and broker history before acting again. During a Stop/Limit conversion the original order can be deleted while the replacement remains unconfirmed. Hover over the alert for details, including any pending Guardian reference.
 
+If price crosses the pending entry between the displayed confirmation and your click, check the new Stop or Limit label and confirm again. Converting an existing order requires broker history showing cancellation of the entire remaining volume. If that volume changed or cannot be verified, Manager stops after cancellation. Check fills and remaining exposure before preparing anything else.
+
 ### Orders without an initial stop
 
 **Stop (puntos) = 0** removes the initial stop loss (SL). A fixed lot must be valid. Money or percentage sizing uses the broker minimum where allowed. There is no bounded loss estimate. Minimum volume does not cap losses.
@@ -50,7 +52,9 @@ Overlapping captions move apart or into temporary footer rows. Apply reflects cu
 
 ### Check canceled previews
 
-Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart with a valid quote and minimum lot on a connected, flat hedging demo with Journal off. The script checks canceled projections, numeric edits, interrupted saves, restoration and synthetic broker response messages. It uses temporary chart objects, prints the name of its isolated `SJ007_T02_Panel_*.txt` fixture and sends no orders. Expect 52 passes and zero failures. Confirm actual drags, cancellations with positions and broker outcomes separately.
+Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart with a valid quote and minimum lot on a connected, flat hedging demo with Journal off. The script checks canceled projections, numeric edits, interrupted saves, restoration, license transitions and synthetic broker response messages. It uses temporary chart objects, prints the name of its isolated `SJ007_T02_Panel_*.txt` fixture and sends no orders. Expect 60 passes and zero failures. Confirm actual drags, cancellations with positions and broker outcomes separately.
+
+Run [Chu_Pending_Tests](../Scripts/Chu_Pending_Tests.mq5) under the same conditions with a point and tick size of 0.01. Its synthetic quotes and simulated order responses check reconfirmation, canceled volume and fixed lot sizing. Expect 25 passes and zero failures. The script sends no orders.
 
 ### Trailing at 1R
 
