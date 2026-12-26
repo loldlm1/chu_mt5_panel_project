@@ -286,6 +286,14 @@ void RefreshProjectionStatus()
    else if(!takeProfitShown && csmPanelStatus==PendingProjectionStatus(true))
       csmPanelStatus="Proyeccion TP cancelada";
 }
+void DrawPanelTitle(const int x,const int y)
+{
+   string title="Chu Sniper | v0.20.2 | "+AccountModeCaption()+" | "+ChuLicenseCaption(chuLicenseStatus)+(SupportedTradingAccount()?"":" (solo vista)");
+   // The six-point font floor stops shrinking before the chart does.
+   if(panelDrawScale<0.55)StringReplace(title," | "," ");
+   DrawPanelButton("title",x,y,407,title);
+   ObjectSetString(0,PanelObjectName("title"),OBJPROP_TOOLTIP,title);
+}
 void RenderPanel()
 {
    PositionRow rows[];
@@ -310,7 +318,7 @@ void RenderPanel()
    ClampPanelGeometry();
    int x=8,y=7;
    DrawPanelObject("bg",OBJ_RECTANGLE_LABEL,0,0,460,PanelBaseHeight(),"",PanelBackground(),PanelBorder());
-   DrawPanelButton("title",x,y,407,"Chu Sniper | v0.20.2 | "+AccountModeCaption()+" | "+ChuLicenseCaption(chuLicenseStatus)+(SupportedTradingAccount()?"":" (solo vista)"));
+   DrawPanelTitle(x,y);
    DrawPanelButton("minimize",x+412,y,32,panelMinimized?"+":"-");
    y+=29;
    MqlTick quickQuote;

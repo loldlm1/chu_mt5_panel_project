@@ -115,8 +115,8 @@ class GuardianSourceTests(unittest.TestCase):
         entry=source.split('bool GuardianEntryObserved(',1)[1].split('bool GuardianRecoverReservation',1)[0]
         self.assertIn('HistorySelect(',entry)
         self.assertIn('DEAL_ORDER',entry)
-        self.assertIn('expectedFilled',entry)
-        self.assertLess(entry.index('MathAbs(filled-expectedFilled)'),entry.index('JournalIdeaPut('))
+        self.assertIn('DEAL_TYPE',entry)
+        self.assertLess(entry.index('SameBrokerVolume(filled+remaining,initial)'),entry.index('JournalIdeaPut('))
         self.assertIn('GuardianPositionObserved(',entry)
 
     def test_uncertain_reference_recovery_and_pending_stop_reduction(self):

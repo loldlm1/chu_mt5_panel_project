@@ -1,0 +1,222 @@
+#property strict
+#include <Trade/Trade.mqh>
+#include "../Experts/ChuSniper/State.mqh"
+#include "../Experts/ChuSniper/LicenseRuntime.mqh"
+#include "../Experts/ChuSniper/JournalConnector.mqh"
+#include "../Experts/ChuSniper/GuardianLease.mqh"
+
+// Keep real account storage and broker inventory out of simulated recovery.
+// The reservation, audit, idea map and final inventory check use stock code.
+string base,folder;
+string FixtureRoot(){return folder;}
+#define GuardianAccountRoot FixtureRoot
+#include "../Experts/ChuSniper/GuardianAudit.mqh"
+
+const string deviceId="00000000-0000-0000-0000-000000000001";
+int failures=0,fixtureIndex=0;
+long side=POSITION_TYPE_BUY;
+double visibleSL=101;
+bool closed=false;
+int OpenPositions(){return closed?0:1;}
+ulong PositionTicket(const int index){return index==0?77:0;}
+bool SelectedPosition(const ulong ticket){return ticket==77 && !closed;}
+long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
+{
+   if(key==POSITION_MAGIC)return 11;
+   if(key==POSITION_IDENTIFIER)return 88;
+   if(key==POSITION_TYPE)return side;
+   return 0;
+}
+double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key){return key==POSITION_SL?visibleSL:0;}
+string PositionText(const ENUM_POSITION_PROPERTY_STRING key){return key==POSITION_SYMBOL?_Symbol:"";}
+bool SelectPositionHistory(const ulong identifier){return identifier==88;}
+int availableFills=1,historicalOrders=1;
+bool pendingHistory=false,lateDuplicate=false;
+double remainingVolume=0,originalVolume=0.02;
+bool wrongSide=false;
+double closedEntry=0.02;
+int historySearches=0;
+string brokerTag="";
+bool HistoryWindow(const datetime start,const datetime end)
+{if(start==10)historySearches++;return start>0 && end>=start;}
+bool RecordedOrder(const ulong ticket){return ticket==42;}
+bool RecordedDeal(const ulong ticket){return ticket==101;}
+bool NoActiveOrder(const ulong ticket){return false;}
+int CountOrders(){return lateDuplicate && historySearches>1?2:historicalOrders;}
+ulong OrderAt(const int index){return 42+index;}
+long OrderValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key)
+{
+   if(key==ORDER_MAGIC)return 11;
+   if(key==ORDER_TYPE)return pendingHistory?ORDER_TYPE_BUY_LIMIT:ORDER_TYPE_BUY;
+   if(key==ORDER_STATE)return pendingHistory?ORDER_STATE_CANCELED:ORDER_STATE_FILLED;
+   if(key==ORDER_TIME_SETUP)return 15;
+   return 0;
+}
+string OrderText(const ulong ticket,const ENUM_ORDER_PROPERTY_STRING key)
+{return key==ORDER_SYMBOL?_Symbol:brokerTag;}
+double OrderAmount(const ulong ticket,const ENUM_ORDER_PROPERTY_DOUBLE key)
+{return key==ORDER_VOLUME_INITIAL?originalVolume:remainingVolume;}
+int DealCount(){return closed?2:availableFills;}
+ulong DealAt(const int index){return 101+index;}
+long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
+{
+   if(key==DEAL_TYPE)return ticket==101 && !wrongSide?DEAL_TYPE_BUY:DEAL_TYPE_SELL;
+   if(key==DEAL_ENTRY)return ticket==101?DEAL_ENTRY_IN:DEAL_ENTRY_OUT;
+   if(key==DEAL_POSITION_ID)return 88;
+   if(key==DEAL_MAGIC)return 11;
+   if(key==DEAL_ORDER)return 42;
+   return 0;
+}
+double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
+{return key==DEAL_VOLUME?(closed && ticket==101?closedEntry:pendingHistory?0.01:0.02):0;}
+string DealText(const ulong ticket,const ENUM_DEAL_PROPERTY_STRING key){return key==DEAL_SYMBOL?_Symbol:"";}
+#define PositionsTotal OpenPositions
+#define PositionGetTicket PositionTicket
+#define PositionSelectByTicket SelectedPosition
+#define PositionGetInteger PositionValue
+#define PositionGetDouble PositionAmount
+#define PositionGetString PositionText
+#define HistorySelectByPosition SelectPositionHistory
+#define HistoryDealsTotal DealCount
+#define HistoryDealGetTicket DealAt
+#define HistoryDealGetInteger DealValue
+#define HistoryDealGetDouble DealAmount
+#define HistoryDealGetString DealText
+#define HistorySelect HistoryWindow
+#define HistoryOrderSelect RecordedOrder
+#define HistoryDealSelect RecordedDeal
+#define OrderSelect NoActiveOrder
+#define HistoryOrdersTotal CountOrders
+#define HistoryOrderGetTicket OrderAt
+#define HistoryOrderGetInteger OrderValue
+#define HistoryOrderGetString OrderText
+#define HistoryOrderGetDouble OrderAmount
+#include "../Experts/ChuSniper/GuardianOrders.mqh"
+#undef HistorySelect
+#undef HistoryOrderSelect
+#undef HistoryDealSelect
+#undef OrderSelect
+#undef HistoryOrdersTotal
+#undef HistoryOrderGetTicket
+#undef HistoryOrderGetInteger
+#undef HistoryOrderGetString
+#undef HistoryOrderGetDouble
+#undef PositionsTotal
+#undef PositionGetTicket
+#undef PositionSelectByTicket
+#undef PositionGetInteger
+#undef PositionGetDouble
+#undef PositionGetString
+#undef HistorySelectByPosition
+#undef HistoryDealsTotal
+#undef HistoryDealGetTicket
+#undef HistoryDealGetInteger
+#undef HistoryDealGetDouble
+#undef HistoryDealGetString
+#undef GuardianAccountRoot
+
+void Check(const bool ok,const string label)
+{
+   if(!ok)failures++;
+   Print(ok?"PASS ":"FAIL ",label);
+}
+bool StartCase(GuardianReservation &r)
+{
+   folder=base+IntegerToString(++fixtureIndex)+"\\";
+   journalIdeaRoot=folder+"ideas\\";
+   if(GuardianReservationPath()!=folder+"reservation" || FileIsExist(GuardianReservationPath()))return false;
+   r.id="g-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+   r.idea="idea-42";r.symbol=_Symbol;r.device=deviceId;r.policy=1;r.magic=11;r.state="uncertain";
+   r.action=TRADE_ACTION_SLTP;r.position=77;r.positionIdentifier=88;
+   r.volume=0.02;r.price=102;r.stop=100;r.risk=2;r.brokerStart=10;
+   closed=false;visibleSL=101;side=POSITION_TYPE_BUY;
+   availableFills=1;historicalOrders=1;brokerTag="CSG-0123456789abcdef0123456789";
+   pendingHistory=false;remainingVolume=0;lateDuplicate=false;historySearches=0;
+   wrongSide=false;originalVolume=0.02;
+   return true;
+}
+void CheckRetreat(const bool buy,const bool legacy)
+{
+   GuardianReservation r={};
+   if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
+   if(legacy)r.positionIdentifier=0;
+   r.type=buy?ORDER_TYPE_BUY:ORDER_TYPE_SELL;
+   side=buy?POSITION_TYPE_BUY:POSITION_TYPE_SELL;
+   visibleSL=buy?101:99;
+   string label=(buy?"BUY":"SELL")+(legacy?" by ticket":" by identifier");
+   bool held=GuardianSaveReservation(r) && !GuardianRecoverReservation(deviceId) &&
+      !GuardianRecoverReservation(deviceId) && FileIsExist(GuardianReservationPath());
+   Check(held,label+" unchanged stronger stop remains unresolved");
+   visibleSL=100;
+   Check(GuardianRecoverReservation(deviceId) && !FileIsExist(GuardianReservationPath()),label+" observed retreat resolves");
+}
+void CheckTag(const string state,const string scenario,const bool resolve)
+{
+   GuardianReservation r={};
+   if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
+   r.action=TRADE_ACTION_DEAL;r.type=ORDER_TYPE_BUY;r.position=0;r.positionIdentifier=0;r.state=state;
+   if(scenario=="missing")brokerTag="";
+   if(scenario=="truncated")brokerTag="CSG-012345";
+   if(scenario=="duplicate")historicalOrders=2;
+   if(scenario=="wrong ticket")r.resultOrder=43;
+   if(scenario=="wrong deal")r.resultDeal=102;
+   if(scenario=="authoritative"){r.resultOrder=42;brokerTag="";}
+   if(scenario=="weak stop")visibleSL=99;
+   if(scenario=="missing fill" || scenario=="late duplicate")availableFills=0;
+   if(scenario=="pending" || scenario=="empty pending")
+   {
+      pendingHistory=true;r.action=TRADE_ACTION_PENDING;r.type=ORDER_TYPE_BUY_LIMIT;
+      remainingVolume=scenario=="pending"?0.01:0.02;
+      if(scenario=="empty pending")availableFills=0;
+   }
+   if(scenario=="duplicate before mapping")lateDuplicate=true;
+   if(scenario=="wrong fill side")wrongSide=true;
+   if(scenario=="wrong volume")originalVolume=0.02000001;
+   if(scenario=="wrong fill volume")r.volume=originalVolume=0.02000001;
+   bool ok=GuardianSaveReservation(r) && GuardianRecoverReservation(deviceId)==resolve;
+   if(scenario=="late duplicate")
+   {
+      availableFills=1;historicalOrders=2;
+      ok=ok && !GuardianRecoverReservation(deviceId);
+   }
+   Check(ok && FileIsExist(GuardianReservationPath())!=resolve &&
+         JournalIdeaGet("o",42)==(resolve?"idea-42":""),state+" "+scenario);
+}
+void OnStart()
+{
+   if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
+      AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING ||
+      !TerminalInfoInteger(TERMINAL_CONNECTED) || PositionsTotal()!=0 || OrdersTotal()!=0 ||
+      StringLen(ChartGetString(0,CHART_EXPERT_NAME))>0 || JournalEnabled)
+   {Print("SKIP recovery fixture: use a free chart on a flat hedging demo");return;}
+   base=StringFormat("SJ007_T02_Recovery_%I64u_%I64u\\",GetTickCount64(),GetMicrosecondCount());
+   Print("Recovery fixture folder: ",base);
+   for(int i=0;i<2;i++){CheckRetreat(i==0,false);CheckRetreat(i==0,true);}
+   GuardianReservation r={};
+   if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
+   closed=true;
+   Check(GuardianSaveReservation(r) && GuardianRecoverReservation(deviceId),"verified closure resolves retreat");
+   if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
+   closed=true;closedEntry=0.02000001;
+   Check(GuardianSaveReservation(r) && !GuardianRecoverReservation(deviceId),"one open volume step is not closure");
+   CheckTag("uncertain","unique",true);
+   CheckTag("accepted","unique",true);
+   CheckTag("partial","unique",true);
+   CheckTag("accepted","missing",false);
+   CheckTag("accepted","truncated",false);
+   CheckTag("accepted","duplicate",false);
+   CheckTag("accepted","wrong ticket",false);
+   CheckTag("accepted","wrong deal",false);
+   CheckTag("accepted","authoritative",true);
+   CheckTag("accepted","weak stop",false);
+   CheckTag("partial","missing fill",false);
+   CheckTag("uncertain","late duplicate",false);
+   CheckTag("accepted","pending",true);
+   CheckTag("partial","pending",true);
+   CheckTag("partial","empty pending",false);
+   CheckTag("accepted","duplicate before mapping",false);
+   CheckTag("accepted","wrong fill side",false);
+   CheckTag("accepted","wrong volume",false);
+   CheckTag("accepted","wrong fill volume",false);
+   Print("Recovery fixture failures: ",failures);
+}

@@ -88,10 +88,13 @@ bool GuardianPositionObserved(const ulong identifier,const GuardianReservation &
       bool buy=JournalBuyOrder((ENUM_ORDER_TYPE)r.type);
       return PositionGetString(POSITION_SYMBOL)==r.symbol && (ulong)PositionGetInteger(POSITION_MAGIC)==r.magic &&
          (PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY)==buy &&
-         GuardianStopAtLeastAsProtective(r.symbol,buy,PositionGetDouble(POSITION_SL),r.stop);
+         // For a retreat the old, stronger SL is not evidence that the
+         // requested change ever took effect. Entries may tighten meanwhile.
+         (r.action==TRADE_ACTION_SLTP?GuardianSameLevel(r.symbol,PositionGetDouble(POSITION_SL),r.stop):
+          GuardianStopAtLeastAsProtective(r.symbol,buy,PositionGetDouble(POSITION_SL),r.stop));
    }
    if(!HistorySelectByPosition(identifier) || HistoryDealsTotal()>GUARDIAN_MAX_HISTORY)return false;
-   double balance=0,entered=0;
+   double exited=0,entered=0;
    for(int i=0;i<HistoryDealsTotal();i++)
    {
       ulong t=HistoryDealGetTicket(i);long entry=HistoryDealGetInteger(t,DEAL_ENTRY),type=HistoryDealGetInteger(t,DEAL_TYPE);
@@ -99,16 +102,16 @@ bool GuardianPositionObserved(const ulong identifier,const GuardianReservation &
       if(type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL)continue;
       double volume=HistoryDealGetDouble(t,DEAL_VOLUME);
       if(!MathIsValidNumber(volume) || volume<=0)return false;
-      if(entry==DEAL_ENTRY_IN){balance+=volume;entered+=volume;}
-      else if(entry==DEAL_ENTRY_OUT || entry==DEAL_ENTRY_OUT_BY)balance-=volume;
+      if(entry==DEAL_ENTRY_IN)entered+=volume;
+      else if(entry==DEAL_ENTRY_OUT || entry==DEAL_ENTRY_OUT_BY)exited+=volume;
       else return false;
-      if(balance<-1e-8)return false;
+      if(exited>entered && !SameBrokerVolume(entered,exited))return false;
    }
-   return entered>0 && MathAbs(balance)<=1e-8;
+   return entered>0 && SameBrokerVolume(entered,exited);
 }
 // Confirm every fill and remaining order volume before attributing the idea.
 // A PLACED response may already have filled by the next timer.
-bool GuardianEntryObserved(const GuardianReservation &r)
+bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=false)
 {
    ulong order=r.resultOrder;
    if(order==0 && r.resultDeal>0 && HistoryDealSelect(r.resultDeal))order=(ulong)HistoryDealGetInteger(r.resultDeal,DEAL_ORDER);
@@ -130,10 +133,10 @@ bool GuardianEntryObserved(const GuardianReservation &r)
       state=HistoryOrderGetInteger(order,ORDER_STATE);setup=HistoryOrderGetInteger(order,ORDER_TIME_SETUP);
       initial=HistoryOrderGetDouble(order,ORDER_VOLUME_INITIAL);remaining=HistoryOrderGetDouble(order,ORDER_VOLUME_CURRENT);
       if(state!=ORDER_STATE_FILLED && state!=ORDER_STATE_CANCELED && state!=ORDER_STATE_EXPIRED && state!=ORDER_STATE_REJECTED)return false;
-      if(state==ORDER_STATE_FILLED && MathAbs(remaining)>1e-8)return false;
+      if(state==ORDER_STATE_FILLED && remaining!=0)return false;
    }
-   if(setup<=0 || !MathIsValidNumber(initial) || !MathIsValidNumber(remaining) || MathAbs(initial-r.volume)>1e-8 || remaining<0 || remaining>initial)return false;
-   double expectedFilled=initial-remaining,filled=0;
+   if(setup<=0 || !SameBrokerVolume(initial,r.volume) || !MathIsValidNumber(remaining) || remaining<0 || remaining>initial)return false;
+   double filled=0;
    datetime end=TimeTradeServer();
    if(end<setup || !HistorySelect((datetime)setup,end) || HistoryDealsTotal()>GUARDIAN_MAX_HISTORY)return false;
    ulong deals[],positions[];bool responseSeen=r.resultDeal==0;
@@ -142,14 +145,22 @@ bool GuardianEntryObserved(const GuardianReservation &r)
       ulong t=HistoryDealGetTicket(i);if(t==0)return false;
       if((ulong)HistoryDealGetInteger(t,DEAL_ORDER)!=order)continue;
       if(HistoryDealGetInteger(t,DEAL_ENTRY)!=DEAL_ENTRY_IN || (ulong)HistoryDealGetInteger(t,DEAL_MAGIC)!=r.magic ||
+         HistoryDealGetInteger(t,DEAL_TYPE)!=(JournalBuyOrder((ENUM_ORDER_TYPE)r.type)?DEAL_TYPE_BUY:DEAL_TYPE_SELL) ||
          HistoryDealGetString(t,DEAL_SYMBOL)!=r.symbol)return false;
       double v=HistoryDealGetDouble(t,DEAL_VOLUME);ulong identifier=(ulong)HistoryDealGetInteger(t,DEAL_POSITION_ID);
       if(!MathIsValidNumber(v) || v<=0 || identifier==0)return false;
       int n=ArraySize(deals);if(ArrayResize(deals,n+1)!=n+1 || ArrayResize(positions,n+1)!=n+1)return false;
       deals[n]=t;positions[n]=identifier;filled+=v;if(t==r.resultDeal)responseSeen=true;
    }
-   if(!responseSeen || MathAbs(filled-expectedFilled)>1e-8 || (r.action==TRADE_ACTION_DEAL && filled<=0 && state!=ORDER_STATE_REJECTED && state!=ORDER_STATE_CANCELED && state!=ORDER_STATE_EXPIRED))return false;
+   if(!responseSeen || !SameBrokerVolume(filled+remaining,initial))return false;
+   if(r.action==TRADE_ACTION_DEAL && filled<=0 && state!=ORDER_STATE_REJECTED && state!=ORDER_STATE_CANCELED && state!=ORDER_STATE_EXPIRED)return false;
+   if(r.state=="partial" && filled<=0)return false;
    for(int i=0;i<ArraySize(positions);i++)if(!GuardianPositionObserved(positions[i],r))return false;
+   if(inferred)
+   {
+      GuardianReservation current=r;
+      if(!GuardianFindTaggedOrder(current) || current.resultOrder!=order)return false;
+   }
    if(!JournalIdeaPut("o",order,r.idea))return false;
    for(int i=0;i<ArraySize(deals);i++)
       if(!JournalIdeaPut("d",deals[i],r.idea) || !JournalIdeaPut("p",positions[i],r.idea))return false;
@@ -175,7 +186,7 @@ bool GuardianFindTaggedOrder(GuardianReservation &r)
       ulong t=OrderGetTicket(i);if(t==0)return false;
       if(OrderGetString(ORDER_COMMENT)!=tag)continue;
       if(OrderGetString(ORDER_SYMBOL)!=r.symbol || (ulong)OrderGetInteger(ORDER_MAGIC)!=r.magic ||
-         OrderGetInteger(ORDER_TYPE)!=r.type || MathAbs(OrderGetDouble(ORDER_VOLUME_INITIAL)-r.volume)>1e-8 ||
+         OrderGetInteger(ORDER_TYPE)!=r.type || !SameBrokerVolume(OrderGetDouble(ORDER_VOLUME_INITIAL),r.volume) ||
          (ulong)OrderGetInteger(ORDER_TIME_SETUP)<r.brokerStart || (candidate!=0 && candidate!=t))return false;
       candidate=t;
    }
@@ -185,12 +196,14 @@ bool GuardianFindTaggedOrder(GuardianReservation &r)
       ulong t=HistoryOrderGetTicket(i);if(t==0)return false;
       if(HistoryOrderGetString(t,ORDER_COMMENT)!=tag)continue;
       if(HistoryOrderGetString(t,ORDER_SYMBOL)!=r.symbol || (ulong)HistoryOrderGetInteger(t,ORDER_MAGIC)!=r.magic ||
-         HistoryOrderGetInteger(t,ORDER_TYPE)!=r.type || MathAbs(HistoryOrderGetDouble(t,ORDER_VOLUME_INITIAL)-r.volume)>1e-8 ||
+         HistoryOrderGetInteger(t,ORDER_TYPE)!=r.type || !SameBrokerVolume(HistoryOrderGetDouble(t,ORDER_VOLUME_INITIAL),r.volume) ||
          (ulong)HistoryOrderGetInteger(t,ORDER_TIME_SETUP)<r.brokerStart || (candidate!=0 && candidate!=t))return false;
       candidate=t;
    }
    if(candidate==0)return false;
-   r.resultOrder=candidate;return GuardianSaveReservation(r);
+   // This is an inferred candidate, never a response ID. If proof is
+   // incomplete the next pass must check tag uniqueness again.
+   r.resultOrder=candidate;return true;
 }
 bool GuardianRecoverReservation(const string device)
 {
@@ -200,14 +213,12 @@ bool GuardianRecoverReservation(const string device)
    if(r.device!=device)return false; // never relabel another device's reservation
    if(r.state=="rejected" || r.state=="cancelled" || r.state=="reconciled")return GuardianFinalizeReservation(r,r.state,r.state=="rejected"?"broker":"reconciliation");
    if(r.state=="prepared" && r.brokerStart>0)return GuardianFinalizeReservation(r,"cancelled","reconciliation");
-   if(r.state=="uncertain")
-   {
-      // Entry recovery requires the exact broker tag or a response identifier.
-      // Modifications retain their target ticket and can reconcile its current protection.
-      if((r.action==TRADE_ACTION_DEAL || r.action==TRADE_ACTION_PENDING) &&
-         r.resultOrder==0 && r.resultDeal==0 && !GuardianFindTaggedOrder(r))return false;
-   }
-   else if(r.state!="accepted" && r.state!="partial")return false;
+   if(!(r.state=="uncertain" || r.state=="accepted" || r.state=="partial"))return false;
+   // Even a positive acknowledgment can lack both identifiers. Never
+   // substitute a tagged candidate for an actual response identifier.
+   bool inferred=(r.action==TRADE_ACTION_DEAL || r.action==TRADE_ACTION_PENDING) &&
+      r.resultOrder==0 && r.resultDeal==0;
+   if(inferred && !GuardianFindTaggedOrder(r))return false;
    bool observed=false;
    if(r.action==TRADE_ACTION_MODIFY)
    {
@@ -228,8 +239,10 @@ bool GuardianRecoverReservation(const string device)
    else if(r.action==TRADE_ACTION_SLTP)
       observed=r.positionIdentifier>0?GuardianPositionObserved(r.positionIdentifier,r):
          PositionSelectByTicket(r.position) && PositionGetString(POSITION_SYMBOL)==r.symbol &&
-         (ulong)PositionGetInteger(POSITION_MAGIC)==r.magic && GuardianStopAtLeastAsProtective(r.symbol,PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY,PositionGetDouble(POSITION_SL),r.stop);
-   else observed=GuardianEntryObserved(r);
+         (ulong)PositionGetInteger(POSITION_MAGIC)==r.magic &&
+         (PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY)==JournalBuyOrder((ENUM_ORDER_TYPE)r.type) &&
+         GuardianSameLevel(r.symbol,PositionGetDouble(POSITION_SL),r.stop);
+   else observed=GuardianEntryObserved(r,inferred);
    if(!observed)return false;
    GuardianExposure rows[];string fingerprint;
    if(!GuardianInventory(rows,fingerprint))return false;

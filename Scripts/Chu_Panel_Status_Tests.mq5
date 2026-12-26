@@ -229,6 +229,15 @@ void CheckLicenseTransition(const bool compact)
    ChuRefreshLicenseAt(100);RenderPanel();
    Check(PanelInputText("status")=="ALERTA: revisa broker",layout+" activation preserves alert");
 }
+void CheckNarrowTitle(const ChuLicenseStatus status,const string expected)
+{
+   panelMinimized=false;panelDrawScale=0.40;chuLicenseStatus=status;
+   DrawPanelTitle(8,7);
+   string title=PanelInputText("title");
+   Check(StringFind(title,"Chu Sniper v")==0 && StringFind(title," DEMO "+expected)>=0 &&
+         StringFind(ObjectGetString(0,PanelObjectName("title"),OBJPROP_TOOLTIP),expected)>=0,
+         "narrow title keeps identity and "+expected);
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -269,6 +278,8 @@ void OnStart()
    CheckResponse("BUY",TRADE_RETCODE_INVALID_STOPS,0,0,true);
    CheckLicenseTransition(false);
    CheckLicenseTransition(true);
+   CheckNarrowTitle(CHU_LICENSE_ACCOUNT,"Account Mismatch");
+   CheckNarrowTitle(CHU_LICENSE_MISSING,"License Required");
    ObjectsDeleteAll(0,panelObjectPrefix);
    Print("Panel status fixture failures: ",statusFailures);
 }

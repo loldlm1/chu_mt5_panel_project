@@ -4,6 +4,8 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Remove extra separators on small charts to keep the license caption readable. The title tooltip repeats the full text.
+- Keep unconfirmed stop retreats unresolved until the requested stop or closure is proven. Recheck full reservation references for entries without broker IDs and require consistent fill evidence before reconciliation.
 - Require reconfirmation when the pending type changes and proof of unchanged canceled volume before replacing a pending order. Reject off-step fixed lots even near a valid step. Keep the license footer current across activation and expiry.
 - Distinguish broker rejection from an unconfirmed entry, pending edit, deletion or replacement. Keep the alert visible when Guardian has a pending reservation and report lease or storage failures at the final check.
 - Use only committed numeric edits for sizing, partial closes and recovery. Reject malformed saved amounts and positive stops that would reload as zero. Canceling one projection no longer labels the other as unapplied.
