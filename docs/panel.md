@@ -8,6 +8,12 @@ Manager respects the chart's trade history, object descriptions and open trade l
 
 Manager requests a 250 ms timer. If only a one-second timer is available, an alert, the trailing control and the title tooltip indicate slower updates. If both registrations fail, the panel and its automatic protection cannot start. Use the native MT5 controls to check positions and manage exposure.
 
+## Reading the status row
+
+If the status row is too narrow for the full message, Manager keeps the Guardian warning or the action alert visible. Hover over the row to see the combined message, including any pending reservation reference. **Nueva sin confirmar** means the replacement outcome is unknown. **Baja incierta** means cancellation could not be verified. **Nueva NO creada** means Manager did not create a replacement. Check the original order and broker history before acting again.
+
+Manager keeps a six-point text minimum. Enlarge a very small chart if a warning still does not fit. In MetaTrader 5 build 6410 under Wine, the tooltip returned only the first 159 characters of a 177-character test message. The reference, action, ticket and result code precede the broker comment, which can be cut short.
+
 ## Prepare an order
 
 - Click **Comprar** or **Vender** to prepare a draft. The selected side shows `*` and an active draft shows `X`. Click the same active button to discard the draft. Broker orders stay in place.
@@ -67,7 +73,7 @@ Overlapping captions move apart or into temporary footer rows. Apply reflects cu
 
 ### Check canceled previews
 
-Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart with a valid quote and minimum lot on a connected, flat hedging demo with Journal off. The script checks canceled projections, numeric edits, interrupted saves, restoration, tab, footer and resize behavior, narrow titles, timer registration, license transitions, [Journal sender guidance](journal-connector.md#identify-the-sender) and synthetic broker response messages. It checks full and minimized quick quotes, tick updates and unavailable account identity. It uses temporary chart objects, prints the name of its isolated `SJ007_T02_Panel_*.txt` fixture and uses a separate `SJ007_T02_PanelGuard_*` folder for the synthetic Guardian marker. It sends no orders. Expect 112 passes and zero failures. Confirm actual quote visibility, drags, cancellations with positions, sender recovery and broker outcomes separately.
+Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart with a valid quote and minimum lot on a connected, flat hedging demo with Journal off. The script checks canceled projections, numeric edits, interrupted saves, restoration, tab, footer and resize behavior, narrow titles, timer registration, license transitions, [Journal sender guidance](journal-connector.md#identify-the-sender) and synthetic broker response messages. It checks full and minimized quick quotes, tick updates and unavailable account identity. It uses temporary chart objects, prints the name of its isolated `SJ007_T02_Panel_*.txt` fixture and uses a separate `SJ007_T02_PanelGuard_*` folder for the synthetic Guardian marker. It sends no orders. Expect 136 passes and zero failures. The narrow-layout checks measure the rendered button font and verify Guardian and alert text, tooltip details and spacing above the Journal row. Confirm actual quote visibility, drags, cancellations with positions, sender recovery and broker outcomes separately.
 
 Run [Chu_Pending_Tests](../Scripts/Chu_Pending_Tests.mq5) under the same conditions with a point and tick size of 0.01. Its synthetic quotes and simulated order responses check reconfirmation, canceled volume and fixed lot sizing. An unavailable account must block a quick entry and preserve the original pending order. Expect 55 passes and zero failures. The script sends no orders.
 

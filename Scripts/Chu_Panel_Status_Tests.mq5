@@ -500,6 +500,13 @@ void CheckSecondary()
    Check(PanelControlVisible("journal") && StringFind(PanelInputText("journal"),"no envia")>=0 &&
       StringFind(PanelInputText("journal"),"emisor")>=0 && PanelInputText("status")=="License Required",
       "secondary identifies its role without replacing license state");
+   fixtureWidth=572;fixtureHeight=179;
+   string known=panelGuardianRoot;
+   panelGuardianRoot="";RenderPanel();
+   Check(StatusFits() && StatusFits("journal") && PanelInputText("journal")=="Journal: no envia | revisa emisor" &&
+         PanelInputText("status")=="Guardian: bloqueado | License Required",
+         "narrow standby and blocked license messages remain readable together");
+   panelGuardianRoot=known;fixtureWidth=fixtureHeight=0;
    string help=JournalHelp();
    Check(StringFind(help,"JournalEnabled")>=0 && StringFind(help,"F7")>=0 &&
       StringFind(help,"false")>=0 && StringFind(help,"true")>=0 && StringFind(help,"permisos")>=0,
@@ -605,6 +612,107 @@ void CheckQuickQuotes()
          "unavailable quick quotes keep the placeholder");
    simulatedQuote=false;fixtureDigits=_Digits;panelMinimized=false;
 }
+bool StatusFits(const string key="status")
+{
+   string name=PanelObjectName(key),font=ObjectGetString(0,name,OBJPROP_FONT);
+   int points=(int)ObjectGetInteger(0,name,OBJPROP_FONTSIZE);
+   int w=(int)ControlPosition(key,OBJPROP_XSIZE),h=(int)ControlPosition(key,OBJPROP_YSIZE);
+   uint width=0,height=0;
+   bool measured=TextSetFont(font,-10*points) && TextGetSize(PanelInputText(key),width,height);
+   PrintFormat("Status pixels %dx%d button %dx%d font %s %d",width,height,w,h,font,points);
+   return measured && points>=6 && width>0 && (int)width+4<=w && (int)height<=h;
+}
+void CheckNarrowAlert(const string message,const string outcome,const string context)
+{
+   string reservation="Guardian: reserva pendiente CSG-01234567890123456789012345";
+   csmPanelStatus=message;
+   DrawPanelStatus(8,409,reservation);
+   string visible=PanelInputText("status");
+   Check(StatusFits() && StringFind(visible,"ALERTA:")==0 && StringFind(visible,outcome)>=0 &&
+         StringFind(visible,context)>=0 &&
+         ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)==reservation+" | "+message,
+         "narrow alert preserves "+context+" / "+outcome);
+}
+void CheckStatusWidth()
+{
+   ResetPanelOperationalState();
+   string known=panelGuardianRoot;
+   panelGuardianRoot="";fixtureWidth=572;fixtureHeight=179;
+   chuLicenseStatus=CHU_LICENSE_VALID;csmPanelStatus="DEMO: selecciona Comprar o Vender";
+   RenderPanel();
+   string detail="Guardian: bloqueado | DEMO: selecciona Comprar o Vender";
+   Check(StatusFits() && ControlPosition("status",OBJPROP_XSIZE)==168 &&
+         StringFind(PanelInputText("status"),"Guardian: bloqueado")==0 &&
+         ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)==detail,
+         "expanded status shows the complete Guardian block and keeps the activation hint");
+   journalShowRole=true;RenderPanel();
+   Check(StatusFits() && ControlPosition("status",OBJPROP_XSIZE)==158 &&
+         PanelInputText("status")=="Guardian: bloqueado" &&
+         ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)==detail,
+         "Journal row preserves the entire blocked warning");
+   csmPanelStatus="License Required";RenderPanel();
+   Check(StatusFits() && PanelInputText("status")=="Guardian: bloqueado | License Required",
+         "narrow panel keeps the license when both warnings fit");
+   string reservation="Guardian: reserva pendiente CSG-01234567890123456789012345";
+   DrawPanelStatus(8,409,reservation);
+   Check(StatusFits() && PanelInputText("status")=="Guardian: reserva pendiente" &&
+         ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)==reservation+" | License Required",
+         "narrow panel keeps the reservation warning and full reference in its tooltip");
+   MqlTradeResult response={};
+   response.retcode=TRADE_RETCODE_TIMEOUT;response.comment="Synthetic broker detail";
+   CheckNarrowAlert(BrokerFailureStatus("reemplazo",response,42),"sin confirmar","eliminada");
+   CheckNarrowAlert(BrokerFailureStatus("cancelacion",response),"sin confirmar","cancelacion");
+   CheckNarrowAlert(BrokerFailureStatus("compra a mercado",response),"sin confirmar","compra");
+   response.retcode=TRADE_RETCODE_REJECT;
+   CheckNarrowAlert(BrokerFailureStatus("reemplazo",response,42),"rechaz","eliminada");
+   CheckNarrowAlert("ALERTA: pendiente eliminada; Guardian bloqueo reemplazo","bloque","eliminada");
+   CheckNarrowAlert("ALERTA: #42 eliminada; licencia no valida; nueva NO creada","NO creada","eliminada");
+   CheckNarrowAlert("ALERTA: cancelacion no reconciliada; nueva NO creada","NO creada","incierta");
+   CheckNarrowAlert("ALERTA: reemplazo con SL/TP distintos o ausentes","SL/TP","reemplazo");
+   CheckNarrowAlert("ALERTA: neto sin confirmar; revisa historial","sin confirmar","neto");
+   CheckNarrowAlert("ALERTA: broker sin SL/TP; revisa posicion!","sin SL/TP","broker");
+   csmPanelStatus="Guardian: configuration";
+   DrawPanelStatus(8,409,"Guardian: v2147483647 vigente");
+   Check(StatusFits() && PanelInputText("status")=="Guardian: configuration" &&
+         ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)=="Guardian: v2147483647 vigente | Guardian: configuration",
+         "current version never hides an action refusal");
+   csmPanelStatus="DEMO: selecciona Comprar o Vender";
+   panelMinimized=true;RenderPanel();
+   Check(StatusFits() && PanelInputText("status")==detail,"compact status retains the complete hint when it fits");
+   string alert="ALERTA: BUY sin confirmar; revisa broker (0) Sin red";
+   csmPanelStatus=alert;
+   DrawPanelStatus(8,409,reservation);
+   Check(StatusFits() && PanelInputText("status")==alert &&
+         ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)==reservation+" | "+alert,
+         "compact alert retains broker detail and the full pending tooltip");
+   csmPanelStatus="DEMO: selecciona Comprar o Vender";
+   panelMinimized=false;journalShowRole=false;fixtureHeight=560;RenderPanel();
+   Check(StatusFits() && PanelInputText("status")==detail,"ordinary status retains the complete hint when it fits");
+   DrawPanelStatus(8,409,reservation);
+   Check(StatusFits() && PanelInputText("status")==reservation,
+         "ordinary panel retains a complete reference when it fits");
+   fixtureWidth=150;panelMinimized=true;journalShowRole=true;RenderPanel();
+   response.retcode=TRADE_RETCODE_TIMEOUT;response.comment="rechazo de reemplazo (mensaje sin verificar)";
+   csmPanelStatus=BrokerFailureStatus("reemplazo",response,42);
+   DrawPanelStatus(8,409,reservation);
+   string narrow=PanelInputText("status");
+   string actual=ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP);
+   string prefix=reservation+" | ALERTA: eliminada; reemplazo sin confirmar; revisa broker (#42) (10012)";
+   Check(StringFind(actual,prefix)==0 &&
+         ControlPosition("status",OBJPROP_YDISTANCE)+ControlPosition("status",OBJPROP_YSIZE)
+         <=ControlPosition("journal",OBJPROP_YDISTANCE),"critical details precede long comments without row overlap");
+   response.comment="rechazo de reemplazo";
+   csmPanelStatus=BrokerFailureStatus("reemplazo",response,42);
+   DrawPanelStatus(8,409,reservation);
+   Check(StatusFits() && StringFind(narrow,"eliminada")>=0 && StringFind(narrow,"sin confirmar")>=0 &&
+         StringFind(narrow,"rechazo")<0 && PanelInputText("status")==narrow &&
+         ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)==reservation+" | "+csmPanelStatus,
+         "broker comments cannot turn an uncertain replacement into a rejection");
+   CheckNarrowAlert(BrokerFailureStatus("compra a mercado",response),"sin confirmar","compra");
+   CheckNarrowAlert("ALERTA: cancelacion no reconciliada; nueva NO creada","NO creada","incierta");
+   panelMinimized=false;journalShowRole=false;
+   panelGuardianRoot=known;fixtureWidth=fixtureHeight=0;
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -615,6 +723,8 @@ void OnStart()
    panelObjectPrefix=StringFormat("CSM_QA_%I64u_",GetMicrosecondCount());
    fixtureDigits=_Digits;
    panelGuardianRoot=StringFormat("SJ007_T02_PanelGuard_%I64u_%I64u\\",GetTickCount64(),GetMicrosecondCount());
+   // Keep the full-caption controls independent of the host chart's size.
+   fixtureWidth=572;fixtureHeight=560;
    ResetPanelOperationalState();
    RenderPanel();
    for(int i=0;i<2;i++)
@@ -649,6 +759,7 @@ void OnStart()
    CheckLicenseTransition(true);
    CheckNarrowTitle(CHU_LICENSE_ACCOUNT,"Account Mismatch");
    CheckNarrowTitle(CHU_LICENSE_MISSING,"License Required");
+   fixtureWidth=fixtureHeight=0;
    ResetPanelOperationalState();
    CheckStartup(0);CheckStartup(1);CheckStartup(2);CheckStartup(0);
    Check(!layersChanged,"startup preserves history, description and trade level preferences");
@@ -657,6 +768,7 @@ void OnStart()
    CheckSecondary();
    CheckIsolatedGuardian();
    CheckQuickQuotes();
+   CheckStatusWidth();
    ObjectsDeleteAll(0,panelObjectPrefix);
    Print("Panel status fixture failures: ",statusFailures);
 }

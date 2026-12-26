@@ -116,14 +116,23 @@ bool CompactPanelControl(const string key)
    return key=="bg" || key=="title" || key=="minimize" || key=="quickBuy" ||
           key=="quickSell" || key=="quickInfo" || key=="status" || key=="journal";
 }
+int PanelButtonFont(const bool quick=false)
+{
+   return (int)MathMax(6,MathMin(quick?34:22,MathRound((quick?16:10)*panelDrawScale)));
+}
 void DrawPanelObject(string key,ENUM_OBJECT type,int x,int y,int w,int h,string label,color bg,color fg)
 {
    bool visible=!panelMinimized || CompactPanelControl(key);
    if(key=="status" && panelMinimized) y=94+CSM_QUICK_EXTRA;
    bool quick=(key=="quickBuy" || key=="quickSell");
-   int font=(int)MathMax(6,MathMin(quick?34:22,MathRound((quick?16:10)*panelDrawScale)));
+   int font=PanelButtonFont(quick);
+   int height=(int)MathMax(1,MathRound(h*panelDrawScale));
+   // At the six-point floor the status text needs nine pixels. Use only
+   // spare space in its existing 29-unit row, without moving any control.
+   if(key=="status" && height<9)
+      height=(int)MathMax(height,MathMin(9,MathFloor(29*panelDrawScale)));
    DrawPanelObjectRaw(key,type,panelX+(int)MathRound(x*panelDrawScale),panelY+(int)MathRound(y*panelDrawScale),
-      (int)MathMax(1,MathRound(w*panelDrawScale)),(int)MathMax(1,MathRound(h*panelDrawScale)),
+      (int)MathMax(1,MathRound(w*panelDrawScale)),height,
       label,key=="bg"?PanelBackground():PanelAccent(bg),PanelInk(bg,fg),font,visible);
 }
 void DrawPanelButton(string k,int x,int y,int w,string s,color c=CSM_PANEL_NAVY){DrawPanelObject(k,OBJ_BUTTON,x,y,w,25,s,c,c==highlightColor?clrBlack:textColor);}

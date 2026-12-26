@@ -265,12 +265,49 @@ void RefreshManagementProjectionDuringDrag(const bool force=false)
 }
 // A missing response cannot prove that the broker rejected a request.
 // Keep the same evidence threshold as the durable Guardian reservation.
+string BrokerFailureHeadline(const string action,const bool rejected,const bool replaced)
+{
+   string prefix=replaced?"ALERTA: eliminada; ":"ALERTA: ";
+   return prefix+(rejected?"rechazo de "+action:action+" sin confirmar; revisa broker");
+}
 string BrokerFailureStatus(const string action,const MqlTradeResult &result,const ulong replaced=0)
 {
-   string prefix=replaced>0?"ALERTA: eliminada; ":"ALERTA: ";
-   string status=GuardianDefiniteReject(result)?"rechazo de "+action:action+" sin confirmar; revisa broker";
+   string status=BrokerFailureHeadline(action,GuardianDefiniteReject(result),replaced>0);
    if(replaced>0)status+=StringFormat(" (#%I64u)",replaced);
-   return prefix+status+StringFormat(" (%u)",result.retcode)+(StringLen(result.comment)>0?" "+result.comment:"");
+   return status+StringFormat(" (%u)",result.retcode)+(StringLen(result.comment)>0?" "+result.comment:"");
+}
+bool PanelStatusFits(const string text,const int width)
+{
+   uint pixels=0,height=0;
+   string font=PanelTheme==PANEL_PANDORA?"Trebuchet MS":"Arial";
+   return TextSetFont(font,-10*PanelButtonFont()) && TextGetSize(text,pixels,height) &&
+          (int)pixels+6<=(int)MathRound(width*panelDrawScale);
+}
+string PanelAlertCaption(const string alert,const int width)
+{
+   if(PanelStatusFits(alert,width))return alert;
+   // BrokerFailureStatus puts the ticket, code and broker comment last.
+   // Keep the entire outcome when only those details need the tooltip.
+   int suffix=StringFind(alert," (");
+   string core=suffix<0?alert:StringSubstr(alert,0,suffix);
+   if(suffix>=0 && PanelStatusFits(core,width))return core;
+   if(core==BrokerFailureHeadline("reemplazo",false,true))
+      return "ALERTA: eliminada; nueva sin confirmar";
+   if(core==BrokerFailureHeadline("reemplazo",true,true))
+      return "ALERTA: eliminada; nueva rechazada";
+   // Match only the Manager's outcome, never the broker's comment.
+   if(StringFind(core,"ALERTA: pendiente eliminada; Guardian bloqueo")==0)
+      return "ALERTA: eliminada; nueva bloqueada";
+   if(StringFind(core,"ALERTA: #")==0 && StringFind(core,"eliminada; licencia no valida")>0)
+      return "ALERTA: eliminada; nueva NO creada";
+   if(StringFind(core,"ALERTA: cancelacion no reconciliada")==0)
+      return "ALERTA: baja incierta; nueva NO creada";
+   if(StringFind(core,"ALERTA: reemplazo con SL/TP")==0)
+      return "ALERTA: fallo SL/TP en reemplazo";
+   int advice=StringFind(core,"; revisa ");
+   string summary=advice<0?core:StringSubstr(core,0,advice);
+   if(!PanelStatusFits(summary,width))StringReplace(summary," a mercado "," ");
+   return summary;
 }
 void DrawPanelStatus(const int x,const int y,const string guardianCaption)
 {
@@ -279,7 +316,17 @@ void DrawPanelStatus(const int x,const int y,const string guardianCaption)
    string detail=csmPanelStatus;
    if(guardianCaption!="" && guardianCaption!=csmPanelStatus)detail=guardianCaption+" | "+csmPanelStatus;
    bool alert=StringFind(csmPanelStatus,"ALERTA:")==0;
-   DrawPanelButton("status",x,y,panelMinimized?444:415,alert?csmPanelStatus:detail);
+   int width=panelMinimized?444:415;
+   string visible=alert?PanelAlertCaption(csmPanelStatus,width):detail;
+   if(!alert && guardianCaption!="" && !PanelStatusFits(detail,width))
+   {
+      bool version=StringFind(guardianCaption,"Guardian: v")==0;
+      visible=version && StringFind(csmPanelStatus,"Guardian:")==0?csmPanelStatus:guardianCaption;
+      int reference=StringFind(guardianCaption," CSG-");
+      if(reference>0 && !PanelStatusFits(guardianCaption,width))
+         visible=StringSubstr(guardianCaption,0,reference);
+   }
+   DrawPanelButton("status",x,y,width,visible);
    ObjectSetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP,detail);
 }
 string PendingProjectionStatus(const bool tp)
