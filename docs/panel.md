@@ -65,7 +65,7 @@ Overlapping captions move apart or into temporary footer rows. Apply reflects cu
 
 ### Check canceled previews
 
-Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart with a valid quote and minimum lot on a connected, flat hedging demo with Journal off. The script checks canceled projections, numeric edits, interrupted saves, restoration, tab, footer and resize behavior, narrow titles, timer registration, license transitions and synthetic broker response messages. It uses temporary chart objects, prints the name of its isolated `SJ007_T02_Panel_*.txt` fixture and sends no orders. Expect 86 passes and zero failures. Confirm actual drags, cancellations with positions and broker outcomes separately.
+Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart with a valid quote and minimum lot on a connected, flat hedging demo with Journal off. The script checks canceled projections, numeric edits, interrupted saves, restoration, tab, footer and resize behavior, narrow titles, timer registration, license transitions, [Journal sender guidance](journal-connector.md#identify-the-sender) and synthetic broker response messages. It uses temporary chart objects, prints the name of its isolated `SJ007_T02_Panel_*.txt` fixture and sends no orders. Expect 102 passes and zero failures. Confirm actual drags, cancellations with positions, sender recovery and broker outcomes separately.
 
 Run [Chu_Pending_Tests](../Scripts/Chu_Pending_Tests.mq5) under the same conditions with a point and tick size of 0.01. Its synthetic quotes and simulated order responses check reconfirmation, canceled volume and fixed lot sizing. Expect 52 passes and zero failures. The script sends no orders.
 

@@ -114,7 +114,7 @@ bool PointOnPanel(const int x,const int y)
 bool CompactPanelControl(const string key)
 {
    return key=="bg" || key=="title" || key=="minimize" || key=="quickBuy" ||
-          key=="quickSell" || key=="quickInfo" || key=="status";
+          key=="quickSell" || key=="quickInfo" || key=="status" || key=="journal";
 }
 void DrawPanelObject(string key,ENUM_OBJECT type,int x,int y,int w,int h,string label,color bg,color fg)
 {

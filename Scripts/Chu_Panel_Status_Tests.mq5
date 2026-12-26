@@ -1,5 +1,35 @@
 #property strict
 #include <Trade/Trade.mqh>
+// Only the connector sees synthetic opt-in and terminal responses. No real
+// pairing, device files, sender lock, account changes or HTTP in this test.
+#include "../Experts/ChuSniper/JournalFacts.mqh"
+bool reporting=false,lockAvailable=false,stateReadable=true,testerMode=false;
+string fixtureOrigin="https://example.invalid";
+int lockOpens=0,lockCloses=0,deviceReads=0,httpCalls=0;
+int FixtureOpen(string path,int flags){lockOpens++;return lockAvailable?71:INVALID_HANDLE;}
+void FixtureClose(int handle){if(handle==71)lockCloses++;}
+bool FixtureState(){deviceReads++;return stateReadable;}
+bool FixtureExists(string path){return false;}
+int FixtureInfo(ENUM_MQL_INFO_INTEGER key){return key==MQL_TESTER && testerMode?1:0;}
+int FixtureHttp(string origin,string endpoint,string token,string body,string &response)
+{httpCalls++;return endpoint=="sync/heartbeat"?401:-1;}
+#define JournalEnabled reporting
+#define JournalOrigin fixtureOrigin
+#define FileOpen FixtureOpen
+#define FileClose FixtureClose
+#define JournalLoadState FixtureState
+#define FileIsExist FixtureExists
+#define JournalHttp FixtureHttp
+#define MQLInfoInteger FixtureInfo
+#include "../Experts/ChuSniper/JournalConnector.mqh"
+#undef MQLInfoInteger
+#undef JournalEnabled
+#undef JournalOrigin
+#undef FileOpen
+#undef FileClose
+#undef JournalLoadState
+#undef FileIsExist
+#undef JournalHttp
 
 // Simulate timer registration and keep chart settings unchanged. The script
 // never installs the EA's event handlers or submits a broker action.
@@ -431,6 +461,74 @@ void CheckProjectionDrag()
          "invalid legacy record leaves defaults intact");
    fixtureWidth=0;fixtureHeight=0;
 }
+string JournalHelp(){return ObjectGetString(0,PanelObjectName("journal"),OBJPROP_TOOLTIP);}
+void CheckSecondary()
+{
+   reporting=true;testerMode=true;JournalInit();RenderPanel();
+   Check(!PanelControlVisible("journal") && lockOpens==0,"tester never claims an account sender");
+   testerMode=false;
+   fixtureOrigin="http://example.invalid";JournalInit();RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"origen")>=0 && lockOpens==0 && deviceReads==0,
+         "invalid origin never implies a live sender");
+   fixtureOrigin="https://example.invalid";
+   JournalInit();JournalTimer();
+   chuLicenseStatus=CHU_LICENSE_MISSING;csmPanelStatus="License Required";RenderPanel();
+   Check(lockOpens==1 && deviceReads==0 && httpCalls==0,"secondary never loads credentials or sends");
+   Check(PanelControlVisible("journal") && StringFind(PanelInputText("journal"),"no envia")>=0 &&
+      StringFind(PanelInputText("journal"),"emisor")>=0 && PanelInputText("status")=="License Required",
+      "secondary identifies its role without replacing license state");
+   string help=JournalHelp();
+   Check(StringFind(help,"JournalEnabled")>=0 && StringFind(help,"F7")>=0 &&
+      StringFind(help,"false")>=0 && StringFind(help,"true")>=0 && StringFind(help,"permisos")>=0,
+      "secondary explains recovery without assuming the lock is held");
+   lockAvailable=true;JournalTimer();
+   Check(lockOpens==1 && deviceReads==0 && httpCalls==0,"released lock never starts a standby sender");
+   fixtureWidth=460;fixtureHeight=560;fixtureHolding=true;
+   breakEvenShown=true;breakEvenSide=1;breakEvenPrice=100;RenderPanel();
+   Check(PanelControlVisible("beinfo") && ControlPosition("beinfo",OBJPROP_YDISTANCE)>=
+         ControlPosition("journal",OBJPROP_YDISTANCE)+ControlPosition("journal",OBJPROP_YSIZE),
+         "projection footer leaves sender role unobstructed");
+   fixtureHolding=false;breakEvenShown=false;
+   for(int mode=0;mode<2;mode++)
+   {
+      panelMinimized=mode==1;fixtureWidth=260;fixtureHeight=220;panelTimerSlow=true;
+      csmPanelStatus="ALERTA: revisa broker";RenderPanel();
+      DrawPanelStatus(8,409,"Guardian: reserva pendiente");
+      long top=ControlPosition("journal",OBJPROP_YDISTANCE);
+      long bottom=top+ControlPosition("journal",OBJPROP_YSIZE);
+      Check(PanelControlVisible("journal") && StringFind(PanelInputText("journal"),"no envia")>=0 &&
+            top>=ControlPosition("status",OBJPROP_YDISTANCE)+ControlPosition("status",OBJPROP_YSIZE) &&
+            bottom<=fixtureHeight && bottom<=ControlPosition("bg",OBJPROP_YDISTANCE)+ControlPosition("bg",OBJPROP_YSIZE) &&
+            PanelInputText("status")=="ALERTA: revisa broker" &&
+            StringFind(ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP),"reserva pendiente")>=0 &&
+            StringFind(ObjectGetString(0,PanelObjectName("title"),OBJPROP_TOOLTIP),"Timer 1 s")>=0,
+            mode?"compact role preserves alerts":"small role preserves alerts");
+   }
+   panelMinimized=false;fixtureWidth=fixtureHeight=0;panelTimerSlow=false;
+   JournalShutdown();reporting=false;JournalInit();RenderPanel();
+   Check(!PanelControlVisible("journal") && lockCloses==0 && lockOpens==1,"disabled connector leaves no secondary notice");
+   reporting=true;JournalInit();RenderPanel();
+   Check(lockOpens==2 && deviceReads==1 && httpCalls==0 &&
+         StringFind(PanelInputText("journal"),"emisor local")>=0 && JournalHelp()!=help &&
+         StringFind(PanelInputText("journal"),"conectado")==-1,
+         "explicit restart acquires sender and clears the previous notice");
+   JournalHeartbeat(0);RenderPanel();
+   Check(httpCalls==1 && journalRevoked && StringFind(PanelInputText("journal"),"acceso rechazado")>=0 &&
+         StringFind(JournalHelp(),"revocacion")>=0 && StringFind(JournalHelp(),"concilia")>=0 &&
+         StringFind(JournalHelp(),"F7")>=0,"token rejection explains reconciliation before re-pairing");
+   JournalShutdown();JournalInit();RenderPanel();
+   Check(!journalRevoked && StringFind(PanelInputText("journal"),"emisor local")>=0 &&
+         StringFind(JournalHelp(),"revocacion")==-1,"new initialization clears rejected access guidance");
+   JournalShutdown();stateReadable=false;JournalInit();RenderPanel();
+   Check(journalStorageFailed && StringFind(PanelInputText("journal"),"archivos")>=0 &&
+         StringFind(JournalHelp(),"Conserva")>=0,"storage failure preserves files and clears token notice");
+   JournalShutdown();stateReadable=true;JournalInit();journalRejected=true;RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"cola")>=0 && StringFind(JournalHelp(),"Conserva")>=0,
+         "permanent packet rejection calls for queue recovery");
+   JournalShutdown();reporting=false;JournalInit();RenderPanel();
+   Check(lockCloses==4 && !PanelControlVisible("journal") && !journalRejected && !journalRevoked,
+         "only acquired locks closed and opt-out resets errors");
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -478,6 +576,7 @@ void OnStart()
    Check(!layersChanged,"startup preserves history, description and trade level preferences");
    CheckLayout();
    CheckProjectionDrag();
+   CheckSecondary();
    ObjectsDeleteAll(0,panelObjectPrefix);
    Print("Panel status fixture failures: ",statusFailures);
 }

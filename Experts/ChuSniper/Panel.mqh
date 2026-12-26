@@ -1,10 +1,13 @@
-// Footer grows only for captions actually placed inside the panel.
+// Reserve the same row for every connector state, so a change of status
+// cannot move a trade control under the pointer.
+int JournalRowHeight(){return journalShowRole?29:0;}
+int JournalRowY(){return (panelMinimized?123:413)+CSM_QUICK_EXTRA;}
 struct ProjectionRect {int x,y,w,h;};
 ProjectionRect beProjectionRect,tpProjectionRect;
 int projectionFallbackMask=0;
 int PanelHeightForFallback(const int mask)
 {
-   return (panelMinimized?126:417)+CSM_QUICK_EXTRA+
+   return (panelMinimized?126:417)+CSM_QUICK_EXTRA+JournalRowHeight()+
           ((mask&1)!=0?29:0)+((mask&2)!=0?29:0);
 }
 int PanelBaseHeight(){return PanelHeightForFallback(projectionFallbackMask);}
@@ -33,7 +36,7 @@ bool ProjectionRectsOverlap(const ProjectionRect &a,const ProjectionRect &b)
 }
 void ProjectionFallback(const int row,const ProjectionRect &panel,const double scale,ProjectionRect &r)
 {
-   int y=(panelMinimized?123:413)+CSM_QUICK_EXTRA+row*29;
+   int y=JournalRowY()+JournalRowHeight()+row*29;
    r.x=panel.x+(int)MathRound(8*scale);
    r.y=panel.y+(int)MathRound(y*scale);
    r.w=(int)MathMax(1,MathRound(444*scale));
@@ -411,6 +414,13 @@ void RenderPanel()
    RefreshProjectionStatus();
    DrawPanelStatus(x,y,GuardianStatusCaption());
    DrawPanelButton("resize",428,y,24,"//");
+   if(journalShowRole)
+   {
+      string hint,role=JournalRoleCaption(hint);
+      DrawPanelButton("journal",x,JournalRowY(),444,role);
+      ObjectSetString(0,PanelObjectName("journal"),OBJPROP_TOOLTIP,hint);
+   }
+   else ForgetPanelObject("journal");
    if(breakEvenShown)
    {
       double beFloating=0;

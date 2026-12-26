@@ -23,6 +23,35 @@ licensing behavior are unchanged. No order execution is exposed by Journal.
    new pairing code; the old device's packets are preserved, not re-labelled.
    If pairing succeeded but its response was lost, revoke and pair again.
 
+## Identify the sender
+
+Only the chart holding the account lock sends. **Journal: emisor local**
+identifies that chart. Check the latest heartbeat and history in Journal to
+confirm delivery. **Journal: no envia | revisa emisor** means this chart
+does not send. Another chart may own the lock, or file access may have
+failed. Hover over the row for recovery steps. The role is independent of
+the Manager license and Guardian authorization.
+
+If the sender closed, the remaining charts do not take over automatically.
+When it is safe to reinitialize the EA, check that no other sender is active,
+then verify the exact broker account, Journal origin and confirmed offset
+settings. Leave the consumed pairing code blank. In the chosen chart's F7
+inputs, apply `JournalEnabled=false`, reopen F7 and apply `true`. Accepting
+unchanged inputs may leave the old role in place. Do not interrupt active
+protection or discard unresolved reservations to change senders.
+
+Confirm the same device, a fresh heartbeat, pending work and acknowledged
+history in Journal. Reconcile activity during the gap. If the chart still
+cannot send, check file access and the Experts log. Preserve the private
+files and never copy credentials between charts or origins.
+
+**Journal: acceso rechazado** means the device credential was refused.
+Verify revocation in Journal and reconcile earlier facts before using a new
+single-use pairing code in F7. Clear the consumed code. For **revisa
+archivos** or **revisa cola rechazada**, preserve the private state and
+queue. Check file access and the Experts log before attempting recovery.
+Changing senders does not resolve a rejected packet.
+
 ## Delivery and recovery
 
 The trading callback records bounded references only. The existing timer runs

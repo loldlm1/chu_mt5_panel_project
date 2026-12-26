@@ -9,6 +9,7 @@ struct JournalHint { ENUM_TRADE_TRANSACTION_TYPE type; ulong deal,order; };
 JournalHint journalHints[JOURNAL_HINTS];
 int journalHintHead=0,journalHintCount=0;
 bool journalGap=false,journalLostHint=false,journalHintsDirty=false,journalRevoked=false,journalRejected=false;
+bool journalShowRole=false;
 string journalIdentity="",journalError="";
 ulong journalNextHttp=0,journalHeartbeatAt=0,journalSnapshotAt=0,journalLiveAt=0,journalAuditAt=0;
 int journalBackoff=5,journalEpoch=0;
@@ -27,6 +28,7 @@ string JournalIdentity()
 }
 void JournalInit()
 {
+   journalShowRole=false;
    journalIdentity="";journalIdeaRoot="";journalRoot="";journalDevice="";journalToken="";journalCodeHash="";
    journalVersion=0;journalHistoryStart=0;journalCursor=0;journalAuditCursor=0;journalStorageFailed=false;
    journalHintHead=0;journalHintCount=0;journalGap=false;journalLostHint=false;journalHintsDirty=false;journalRevoked=false;journalRejected=false;journalError="";
@@ -34,6 +36,7 @@ void JournalInit()
    journalWindowStart=0;journalWindowEnd=0;journalHistoryIndex=0;journalHistoryPhase=0;journalAudit=false;
    journalLivePhase=0;journalEpoch=0;ArrayResize(journalQueueFiles,0);journalQueueBytes=0;
    if(!JournalEnabled || MQLInfoInteger(MQL_TESTER) || AccountInfoInteger(ACCOUNT_LOGIN)<=0) return;
+   journalShowRole=true;
    journalIdentity=JournalIdentity();if(journalIdentity=="") return;
    string root="CSJ\\acct-"+journalIdentity+"\\";
    journalIdeaRoot=root+"ideas\\";
@@ -41,9 +44,48 @@ void JournalInit()
    string originHash=JournalHash(journalIdentity+"|"+JournalOrigin);if(originHash=="") return;
    journalRoot="CSJ\\sync-"+originHash+"\\";
    journalLock=FileOpen(root+"sender.lock",FILE_READ|FILE_WRITE|FILE_BIN); // no share flags
-   if(journalLock==INVALID_HANDLE){Print("Journal: another chart owns account synchronization");return;}
+   if(journalLock==INVALID_HANDLE)
+   {
+      // Failed opens can also mean inaccessible storage. Never claim a
+      // different chart is sending, or take ownership on a later timer.
+      Print("Journal: this chart cannot send. Check the sender and file access. If the sender closed, verify settings and reinitialize Journal.");
+      return;
+   }
    if(!JournalLoadState() || !JournalLoadQueue() || !JournalLoadHints())
    {journalStorageFailed=true;Print("Journal: storage integrity failure; preserve files for recovery");}
+}
+// A local sender lock says nothing about network reachability.
+string JournalRoleCaption(string &hint)
+{
+   if(journalRoot=="")
+   {
+      hint="Verifica la cuenta y el origen HTTPS de Journal en F7.";
+      return "Journal: revisa cuenta y origen";
+   }
+   if(journalLock==INVALID_HANDLE)
+   {
+      hint="Si se cerro el emisor, verifica cuenta, origen y desfase.\n"
+           "F7: aplica JournalEnabled=false y luego true. Revisa permisos.";
+      return "Journal: no envia | revisa emisor";
+   }
+   if(journalStorageFailed)
+   {
+      hint="Conserva los archivos privados. Revisa el almacenamiento y el registro Experts antes de reintentar.";
+      return "Journal: revisa archivos";
+   }
+   if(journalRevoked)
+   {
+      hint="Verifica la revocacion en Journal y concilia los datos anteriores.\n"
+           "Solo entonces usa un codigo nuevo en F7.";
+      return "Journal: acceso rechazado | ver ayuda";
+   }
+   if(journalRejected)
+   {
+      hint="Conserva la cola. Revisa el registro Experts y el historial de Journal antes de reintentar.";
+      return "Journal: revisa cola rechazada";
+   }
+   hint="Este grafico tiene el turno de envio. Verifica la conexion y el historial en Journal.";
+   return "Journal: emisor local";
 }
 // Save bounded callback references before network work and on orderly shutdown.
 // A hard crash before the next timer can still require broker-history recovery.
