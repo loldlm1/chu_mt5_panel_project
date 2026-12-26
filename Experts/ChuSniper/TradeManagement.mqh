@@ -297,14 +297,13 @@ void ApplyTakeProfitTargets()
 }
 // ResultDeal identifies only one fill. A profit target needs the complete
 // order before the next ticket can be sized against the realized net.
-bool VerifiedCloseNet(const PositionRow &row,const ulong identifier,const double requested,double &net)
+bool VerifiedCloseNet(const PositionRow &row,const ulong identifier,const double requested,ProfitTotal &total)
 {
    ulong order=trade.ResultOrder(),result=trade.ResultDeal();
    if(!identifier || !row.costKnown || row.vol<=0 || trade.ResultRetcode()!=TRADE_RETCODE_DONE)return false;
    if(!order && result && HistoryDealSelect(result))order=(ulong)HistoryDealGetInteger(result,DEAL_ORDER);
    if(!order || !HistorySelectByPosition(identifier) || HistoryOrderGetInteger(order,ORDER_STATE)!=ORDER_STATE_FILLED)return false;
    double filled=0,correction=0;
-   ProfitTotal total={};
    bool found=result==0;
    for(int i=0;i<HistoryDealsTotal();i++)
    {
@@ -324,26 +323,28 @@ bool VerifiedCloseNet(const PositionRow &row,const ulong identifier,const double
    }
    if(!found || !SameBrokerVolume(filled,requested))return false;
    total.Add(row.cost*(filled/row.vol));
-   net=total.Net();
-   return MathIsValidNumber(net);
+   return MathIsValidNumber(total.Net()) && MathIsValidNumber(total.magnitude);
 }
-// Use the same inclusive 0.005 boundary for a full lot and for stopping.
-// Comparing rounded remainders can reject 0.05 against a target of 0.045.
-bool ExceedsCloseAllowance(const double amount,const double target)
+// Compare the compensated difference once. A small net can come from much
+// larger opposing components, so use their scale before cancellation.
+int CompareCloseTarget(const ProfitTotal &profit,const double target)
 {
-   // Only the two rounded operands and the allowance meet here. Do not
-   // reuse the wider accumulated-profit tolerance for a single comparison.
    const double allowance=0.005;
-   double roundoff=0.5*DBL_EPSILON*(MathAbs(amount)+MathAbs(target)+allowance);
-   return amount-target-allowance>roundoff;
+   CompensatedSum difference=profit.balance;
+   difference.Add(-target);
+   double delta=difference.Value();
+   double roundoff=0.5*DBL_EPSILON*(profit.magnitude+MathAbs(target)+allowance);
+   if(MathAbs(delta)-allowance<=roundoff)return 0;
+   return delta<0?-1:1;
 }
-double TargetCloseVolume(const double volume,const double estimate,const double target,
-                         const double realized,const double minimum)
+double TargetCloseVolume(const PositionRow &row,const double target,const ProfitTotal &realized,const double minimum)
 {
-   if(!ExceedsCloseAllowance(realized+estimate,target))return volume;
-   double remaining=target-realized;
-   double amount=RoundVolumeDown(volume*remaining/estimate);
-   if(volume-amount<minimum-1e-9)amount=RoundVolumeDown(volume-minimum);
+   ProfitTotal projected=realized;
+   projected.AddFloating(row);
+   if(CompareCloseTarget(projected,target)<=0)return row.vol;
+   double remaining=target-realized.Net();
+   double amount=RoundVolumeDown(row.vol*remaining/row.floatPL);
+   if(row.vol-amount<minimum-1e-9)amount=RoundVolumeDown(row.vol-minimum);
    return amount>=minimum-1e-9?amount:0;
 }
 // Grupo preserves the selected worst-first order. Check the same lot steps
@@ -351,12 +352,12 @@ double TargetCloseVolume(const double volume,const double estimate,const double 
 bool CanRealizeProfit(const PositionRow &rows[],const double target,const double minimum)
 {
    ProfitTotal projected={};
-   for(int i=0;i<ArraySize(rows) && ExceedsCloseAllowance(target,projected.Net());i++)
+   for(int i=0;i<ArraySize(rows) && CompareCloseTarget(projected,target)<0;i++)
    {
       if(!rows[i].costKnown || !MathIsValidNumber(rows[i].floatPL) || rows[i].vol<=0)return false;
-      double amount=TargetCloseVolume(rows[i].vol,rows[i].floatPL,target,projected.Net(),minimum);
+      double amount=TargetCloseVolume(rows[i],target,projected,minimum);
       if(amount<=0)break;
-      projected.Add(rows[i],rows[i].floatPL,amount/rows[i].vol);
+      projected.AddFloating(rows[i],amount/rows[i].vol);
    }
    return MathIsValidNumber(projected.Net()) && projected.Net()>0;
 }
@@ -366,7 +367,7 @@ void CloseManagedPositions(bool all)
    PositionRow rows[];
    int n=CollectManagedPositions(rows);
    ProfitTotal available={};
-   for(int i=0;i<n;i++) available.Add(rows[i],rows[i].floatPL);
+   for(int i=0;i<n;i++) available.AddFloating(rows[i]);
    double floating=available.Net();
    double target=percentTargetMode?floating*PanelInputNumber("amount")/100:PanelInputNumber("amount");
    if(n==0 || (!all && (target<=0 || target>floating+0.000001 || (percentTargetMode && PanelInputNumber("amount")>100))))
@@ -379,32 +380,37 @@ void CloseManagedPositions(bool all)
    bool incomplete=false;
    for(int i=0;i<n;i++)
    {
-      if(!all && !ExceedsCloseAllowance(target,executed.Net())) break;
+      if(!all && CompareCloseTarget(executed,target)>=0) break;
       if(!TradePermissionsAllowed() || !SelectManagedTicket(rows[i].id) ||
          PositionGetInteger(POSITION_TYPE)!=(tradeSide>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL))
       {failures++;continue;}
       double vol=PositionGetDouble(POSITION_VOLUME);
       ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
-      double estimated=PositionGetDouble(POSITION_PROFIT)+PositionGetDouble(POSITION_SWAP)+rows[i].cost;
-      double amount=all?vol:TargetCloseVolume(vol,estimated,target,executed.Net(),min);
+      PositionRow fresh=rows[i];
+      fresh.vol=vol;
+      fresh.swap=PositionGetDouble(POSITION_SWAP);
+      if(rows[i].vol>0)fresh.cost*=vol/rows[i].vol;
+      fresh.gross=PositionGetDouble(POSITION_PROFIT);
+      fresh.floatPL=PositionNet(fresh.gross,fresh.swap,fresh.cost);
+      double amount=all?vol:TargetCloseVolume(fresh,target,executed,min);
       if(amount<=0)break;
       bool full=amount>=vol-1e-9;
       if(!full && AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
       {csmPanelStatus="El cierre parcial de esta version requiere cuenta hedging";return;}
       bool sent=full?trade.PositionClose(rows[i].id):trade.PositionClosePartial(rows[i].id,amount);
-      double net=0;
+      ProfitTotal net={};
       if(!sent || !VerifiedCloseNet(rows[i],identifier,amount,net))
       {
          incomplete=true;
          if(!all) break;
          continue;
       }
-      executed.Add(rows[i],net);
+      executed.Merge(net);
       changes++;
    }
    if(incomplete){csmPanelStatus="ALERTA: neto sin confirmar; revisa historial";return;}
    int remaining=CollectManagedPositions(rows);
-   if(!all && ExceedsCloseAllowance(target,executed.Net()))
+   if(!all && CompareCloseTarget(executed,target)<0)
    {csmPanelStatus=StringFormat("Neto %.2f | objetivo pendiente | revisa monto y lote",executed.Net());return;}
    csmPanelStatus=StringFormat("Neto %.2f | cierres %d | abiertas %d | incidencias %d",executed.Net(),changes,remaining,failures);
 }

@@ -13,7 +13,7 @@ bool EstimateOrderProfit(double open,double end,double lots,double &result)
 {
    return OrderCalcProfit(SelectedOrderDirection(),_Symbol,lots,open,end,result);
 }
-struct PositionRow {ulong id; double open,vol,stop,target,swap,cost,floatPL; bool costKnown;};
+struct PositionRow {ulong id; double open,vol,stop,target,swap,cost,gross,floatPL; bool costKnown;};
 // Keep low bits through split fills, including credits offsetting charges.
 struct CompensatedSum
 {
@@ -26,6 +26,14 @@ struct CompensatedSum
    }
    double Value() const {return sum+correction;}
 };
+// Fold gross, swap and the allocated opening cost the same way for cached
+// rows, freshly selected positions and projections.
+double PositionNet(const double gross,const double swap,const double cost)
+{
+   CompensatedSum pnl={};
+   pnl.Add(gross);pnl.Add(swap);pnl.Add(cost);
+   return pnl.Value();
+}
 // Only preview/accounting displays reuse fee history; trade actions read it fresh.
 struct PositionFeeCache
 {
@@ -68,7 +76,7 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
       rows[n].target=PositionGetDouble(POSITION_TP);
       rows[n].swap=PositionGetDouble(POSITION_SWAP);
       rows[n].cost=0;rows[n].costKnown=false;
-      rows[n].floatPL=PositionGetDouble(POSITION_PROFIT)+rows[n].swap;
+      rows[n].gross=PositionGetDouble(POSITION_PROFIT);
    }
    for(int i=1;i<ArraySize(rows);i++)
       for(int j=i;j>0 && (groupMode?direction*(rows[j].open-rows[j-1].open)>0:rows[j].id>rows[j-1].id);j--)
@@ -91,7 +99,6 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
             GetTickCount64()-uiFeeCache[cached].refreshed<5000)
          {
             rows[i].cost=uiFeeCache[cached].cost;rows[i].costKnown=true;
-            rows[i].floatPL+=rows[i].cost;
             continue;
          }
       }
@@ -115,7 +122,6 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
       if(inVolume>0) rows[i].cost=fees.Value()*(rows[i].vol/inVolume);
       rows[i].costKnown=feeKnown && inVolume>0 && inVolume+1e-8>=rows[i].vol &&
          MathIsValidNumber(inVolume) && MathIsValidNumber(rows[i].cost);
-      rows[i].floatPL+=rows[i].cost;
       if(useUiCache && rows[i].costKnown)
       {
          if(cached<0){cached=ArraySize(uiFeeCache);ArrayResize(uiFeeCache,cached+1);}
@@ -124,6 +130,8 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
          uiFeeCache[cached].refreshed=GetTickCount64();
       }
    }
+   for(int i=0;i<ArraySize(rows);i++)
+      rows[i].floatPL=PositionNet(rows[i].gross,rows[i].swap,rows[i].cost);
    return ArraySize(rows);
 }
 int CollectManagedPositions(PositionRow &rows[],bool useUiCache=false)
@@ -147,11 +155,21 @@ struct ProfitTotal
       magnitude+=MathAbs(amount);
       balance.Add(amount);
    }
-   void Add(const PositionRow &row,const double net,const double fraction=1)
+   void Add(const PositionRow &row,const double net)
    {
-      // Include costs in the error scale even when they nearly cancel a gain.
-      magnitude+=(MathAbs(row.swap)+MathAbs(row.cost))*fraction;
-      Add(net*fraction);
+      magnitude+=MathAbs(row.swap)+MathAbs(row.cost);
+      Add(net);
+   }
+   void AddFloating(const PositionRow &row,const double fraction=1)
+   {
+      // Do not round a ticket to one double before combining opposing lots.
+      Add(row.gross*fraction);Add(row.swap*fraction);Add(row.cost*fraction);
+   }
+   void Merge(const ProfitTotal &other)
+   {
+      magnitude+=other.magnitude;
+      balance.Add(other.balance.sum);
+      balance.Add(other.balance.correction);
    }
    double Net() const {return NetAfterRoundoff(balance.Value(),magnitude);}
 };
@@ -161,7 +179,7 @@ double PositionProfitAtLevel(const PositionRow &row,const double level,const int
    if((requireKnownCost && !row.costKnown) ||
       !OrderCalcProfit(direction>0?ORDER_TYPE_BUY:ORDER_TYPE_SELL,_Symbol,row.vol,row.open,level,value) ||
       !MathIsValidNumber(value+row.swap+row.cost)) return EMPTY_VALUE;
-   return NetAfterRoundoff(value+row.swap+row.cost,MathAbs(value)+MathAbs(row.swap)+MathAbs(row.cost));
+   return NetAfterRoundoff(PositionNet(value,row.swap,row.cost),MathAbs(value)+MathAbs(row.swap)+MathAbs(row.cost));
 }
 double ProfitAtPriceLevel(PositionRow &rows[],double level,const int direction,const bool requireKnownCost=false)
 {

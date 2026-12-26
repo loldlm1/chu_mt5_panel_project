@@ -15,8 +15,9 @@ bool ProjectedProfit(ENUM_ORDER_TYPE side,string symbol,double volume,double ent
 // A synthetic open position exercises the real collector and fee allocation.
 int openingFills=0;
 double openingFee=0;
-int OpenCount(){return openingFills?1:0;}
-ulong OpenTicket(const int i){return i==0 && SelectTicket(1)?1:0;}
+bool collectingPair=false;
+int OpenCount(){return collectingPair?2:openingFills?1:0;}
+ulong OpenTicket(const int i){return i<OpenCount() && SelectTicket(i+1)?i+1:0;}
 #define PositionsTotal OpenCount
 #define PositionGetTicket OpenTicket
 #define PositionSelectByTicket SelectTicket
@@ -66,6 +67,10 @@ int targetCount=0;
 const string deviceId="00000000-0000-0000-0000-000000000001";
 bool First(){return currentPosition==1;}
 bool Mixed(){return StringFind(scenario,"basket")==0;}
+bool OffsetPair(){return StringFind(scenario,"basket offset")==0;}
+bool SplitPair(){return scenario=="basket offset split" || scenario=="basket offset inverse";}
+bool WinnerCosts(){return scenario=="basket offset winner";}
+bool UnequalCosts(){return scenario=="basket offset unequal";}
 bool SplitExits(){return scenario=="basket split exits";}
 bool StepBasket(){return scenario=="basket zero steps" || SplitExits();}
 bool Split(){return First() && scenario!="single" && !Mixed();}
@@ -79,7 +84,7 @@ public:
       return true;
    }
    bool PositionClose(const ulong ticket)
-   {return PositionClosePartial(ticket,SplitExits() && First()?10:Mixed()?0.01:ticket==1?0.10:1);}
+   {return PositionClosePartial(ticket,PositionAmount(POSITION_VOLUME));}
    uint ResultRetcode()
    {
       if(unitContract)return TRADE_RETCODE_REJECT;
@@ -102,6 +107,13 @@ bool SelectTicket(const ulong ticket)
 }
 int Basket(PositionRow &rows[],bool cached=false)
 {
+   if(OffsetPair())
+   {
+      collectingPair=true;
+      int n=CollectManagedPositionsForSide(rows,tradeSide,cached);
+      collectingPair=false;
+      return n;
+   }
    if(StepBasket())
    {
       // The final minimum lot cannot be split to meet the 1.00 target.
@@ -109,7 +121,7 @@ int Basket(PositionRow &rows[],bool cached=false)
       for(int i=0;i<4;i++)
       {
          ZeroMemory(rows[i]);rows[i].id=i+1;rows[i].vol=SplitExits() && i==0?10:0.01;
-         rows[i].floatPL=stepProfits[i];rows[i].costKnown=true;
+         rows[i].gross=rows[i].floatPL=stepProfits[i];rows[i].costKnown=true;
       }
       return 4;
    }
@@ -124,6 +136,7 @@ int Basket(PositionRow &rows[],bool cached=false)
          rows[i].vol=i==1 && scenario=="basket rounded"?0.02:0.01;
          rows[i].floatPL=i==0?-5:15;rows[i].costKnown=i==0 || scenario!="basket unknown";
       }
+      rows[i].gross=rows[i].floatPL-rows[i].cost;
    }
    return 2;
 }
@@ -135,6 +148,15 @@ long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 }
 double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
 {
+   if(OffsetPair())
+   {
+      if(key==POSITION_VOLUME)return SplitPair() && First()?0.02:0.01;
+      if(key==POSITION_PRICE_OPEN)return First()?100+tradeSide:100;
+      if(UnequalCosts() && key==POSITION_PROFIT)return First()?-0.01:1.10;
+      if(UnequalCosts() && key==POSITION_SWAP)return First()?-0.57:0;
+      if(key==POSITION_PROFIT)return First()?(scenario=="basket offset inverse"?-0.30:-0.10):WinnerCosts()?0.80:0.65;
+      if(key==POSITION_SWAP)return First()?(scenario=="basket offset inverse"?0:-0.20):WinnerCosts()?-0.10:0;
+   }
    if(openingFills && key==POSITION_PRICE_OPEN)return takeProfitPrice-0.04*tradeSide;
    if(openingFills && key==POSITION_VOLUME)return 250;
    if(key==POSITION_SWAP)return currentSwap;
@@ -156,6 +178,7 @@ bool SelectPositionHistory(const ulong key){return key==currentPosition+500;}
 bool SelectDeal(const ulong ticket){return ticket==recorder.ResultDeal();}
 int DealCount()
 {
+   if(OffsetPair())return !collectingPair && First() && SplitPair()?2:1;
    if(openingFills)return openingFills;
    if(SplitExits() && First())return 1000;
    return !Split() || scenario=="short"?1:2;
@@ -163,7 +186,7 @@ int DealCount()
 ulong DealAt(const int i){return (First()?11:currentPosition*1000+1)+i;}
 long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
 {
-   if(openingFills && key==DEAL_ENTRY)return DEAL_ENTRY_IN;
+   if((openingFills || collectingPair) && key==DEAL_ENTRY)return DEAL_ENTRY_IN;
    if(key==DEAL_ORDER)return ticket==12 && scenario=="unrelated order"?77:(long)currentPosition*100;
    if(key==DEAL_POSITION_ID)return ticket==12 && scenario=="wrong position"?22:(long)currentPosition+500;
    if(key==DEAL_TYPE)return tradeSide>0?DEAL_TYPE_SELL:DEAL_TYPE_BUY;
@@ -174,6 +197,28 @@ bool DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key,long &val
 string DealText(const ulong ticket,const ENUM_DEAL_PROPERTY_STRING key){return _Symbol;}
 double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
 {
+   if(OffsetPair())
+   {
+      if(key==DEAL_VOLUME)return collectingPair?PositionAmount(POSITION_VOLUME):0.01;
+      if(UnequalCosts())
+      {
+         if(collectingPair)return First() && key==DEAL_COMMISSION?-0.47:0;
+         if(key==DEAL_PROFIT)return First()?-0.01:1.10;
+         if(key==DEAL_SWAP && First())return -0.57;
+         return 0;
+      }
+      if(collectingPair)return key==DEAL_COMMISSION?(First()?-0.30:WinnerCosts()?-0.05:0):0;
+      if(!First())
+      {
+         if(key==DEAL_PROFIT)return scenario=="basket offset shortfall"?0.63:WinnerCosts()?0.80:0.65;
+         if(key==DEAL_SWAP && WinnerCosts())return -0.10;
+         return 0;
+      }
+      if(!SplitPair())return key==DEAL_PROFIT?-0.10:key==DEAL_SWAP?-0.20:0;
+      if(key==DEAL_PROFIT)return scenario=="basket offset inverse"?-0.05:-0.15;
+      if(key==DEAL_SWAP && scenario=="basket offset inverse")return -0.10;
+      return 0;
+   }
    if(openingFills)
    {
       if(key==DEAL_VOLUME)return 250.0/openingFills;
@@ -422,11 +467,24 @@ void OnStart()
    CheckMixed("basket zero steps","3000000.245",false,4,"Neto 3000000.25");
    CheckMixed("basket zero steps","3000000.24499999",false,0,"revisa");
    stepProfits[0]=0.01;stepProfits[1]=0.01;stepProfits[2]=0.01;stepProfits[3]=0.01;
-   CheckMixed("basket zero steps","0.035",false,3,"Neto 0.03",-1);
+   CheckMixed("basket zero steps","0.035",false,3,"Neto 0.03 | cierres 3",-1);
    CheckMixed("basket zero steps","0.03500001",false,4,"Neto 0.04",-1);
    stepProfits[0]=-10;stepProfits[1]=5;stepProfits[2]=5;stepProfits[3]=0.25;
    CheckMixed("basket split exits","0.245",false,4,"Neto 0.25");
    CheckMixed("basket split exits","0.245",false,4,"Neto 0.25",-1);
+   // Each pair nets +0.05, including -0.10 gross, -0.20 swap and -0.30
+   // entry cost offset by +0.65. Vary how actual fills report that total.
+   string pairs[]={"basket offset identical","basket offset split","basket offset inverse","basket offset winner","basket offset unequal"};
+   for(int i=0;i<ArraySize(pairs);i++)
+      for(int side=-1;side<=1;side+=2)
+      {
+         CheckMixed(pairs[i],"0.045",false,2,"Neto 0.05 | cierres 2",side);
+         CheckMixed(pairs[i],"0.04499999",false,0,"revisa",side);
+         CheckMixed(pairs[i],"0.04500001",false,2,"Neto 0.05",side);
+         CheckMixed(pairs[i],"0.05",false,2,"Neto 0.05",side);
+      }
+   CheckMixed("basket offset shortfall","0.045",false,2,"Neto 0.03 | objetivo pendiente");
+   CheckMixed("basket offset shortfall","0.045",false,2,"Neto 0.03 | objetivo pendiente",-1);
    CheckMixed("basket","5",true,2,"Neto 10.00");
    Print("Exit fixture failures: ",exitFailures);
 }
