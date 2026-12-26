@@ -26,10 +26,21 @@ If Manager cannot identify the account, **Guardian: bloqueado** appears
 even with Journal off. New exposure must wait until Manager can check the
 account's own records. The company, server, currency and login must all
 be available. After an account change, let the chart reinitialize before
-acting. Neither the sender nor a second chart can transfer a request to
-another account. An interruption after a send intent can leave the
-reservation unresolved. Verify the original account and broker history
-before retrying. Keep the reservation for reconciliation.
+increasing exposure. Guarded increases on both sender and secondary
+charts stay bound to the original account. Protective reductions and
+explicit closes do not depend on Guardian availability. An interruption
+after a send intent can leave the reservation unresolved. Verify the
+original account and broker history before retrying. Keep the reservation
+for reconciliation.
+
+Each chart with Journal enabled must identify the account's shared
+folder for linking orders to ideas, even when another chart sends the
+reports.
+If account details were missing when Journal started, wait for the
+correct account to synchronize. Verify the account and origin, then
+reinitialize Manager on the affected chart in F7. Keep the pairing
+code empty for an existing device. Check the Journal and Guardian
+messages again before increasing exposure.
 
 If the sender acquires its Journal lock but Guardian cannot identify the
 account during startup, the timer retries setup for that account. A

@@ -75,6 +75,9 @@ bool GuardianParseLease(const string json,const string account,const string devi
 string guardianChartIdentity="";
 string GuardianIdentity()
 {
+   // An enabled peer may use a shared grant only after its own Journal
+   // startup established where to record the account's order mappings.
+   if(JournalEnabled && (journalIdentity=="" || journalIdeaRoot==""))return "";
    string identity=JournalIdentity();
    if(identity=="" || (journalLock!=INVALID_HANDLE && identity!=journalIdentity))return "";
    if(guardianChartIdentity=="")guardianChartIdentity=identity;

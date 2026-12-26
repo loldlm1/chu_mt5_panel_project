@@ -1,6 +1,61 @@
 #property strict
 #include <Trade/Trade.mqh>
 #include "../Experts/ChuSniper/State.mqh"
+// Enforce isolation at the file boundary, including every included module.
+// The account root under test may deliberately be empty or unavailable.
+string runFolder="",fixtureCase="";
+int unsafePaths=0;
+bool StartFixtureFolder()
+{
+   // Only this freshly generated name is eligible. Refuse an existing
+   // directory and require successful creation before enabling file access.
+   string candidate=StringFormat("SJ007_T02_Expiry_%I64u_%I64u",GetTickCount64(),GetMicrosecondCount());
+   if(StringFind(candidate,"SJ007_T02_Expiry_")!=0 || StringLen(candidate)<20)return false;
+   string name;
+   long existing=FileFindFirst(candidate,name);
+   if(existing!=INVALID_HANDLE){FileFindClose(existing);return false;}
+   if(!FolderCreate(candidate))return false;
+   runFolder=candidate+"\\";
+   return true;
+}
+bool OwnFixturePath(const string path)
+{
+   return StringFind(runFolder,"SJ007_T02_Expiry_")==0 &&
+      StringLen(path)>StringLen(runFolder) && StringFind(path,runFolder)==0 &&
+      StringFind(path,"..")<0 && StringFind(path,"/")<0 && StringFind(path,":")<0 &&
+      StringFind(path,"\\\\")<0;
+}
+int ScopedOpen(const string path,const int flags)
+{
+   if(!OwnFixturePath(path) || (flags&FILE_COMMON)!=0){unsafePaths++;return INVALID_HANDLE;}
+   return FileOpen(path,flags);
+}
+bool ScopedExists(const string path)
+{
+   if(!OwnFixturePath(path)){unsafePaths++;return false;}
+   return FileIsExist(path);
+}
+bool ScopedMove(const string from,const int common,const string to,const int flags)
+{
+   if(!OwnFixturePath(from) || !OwnFixturePath(to) || common!=0 || flags!=FILE_REWRITE)
+   {unsafePaths++;return false;}
+   return FileMove(from,0,to,FILE_REWRITE);
+}
+bool ScopedDelete(const string path)
+{
+   if(!OwnFixturePath(path)){unsafePaths++;return false;}
+   return FileDelete(path);
+}
+long ScopedFind(const string path,string &name)
+{
+   if(!OwnFixturePath(path)){unsafePaths++;return INVALID_HANDLE;}
+   return FileFindFirst(path,name);
+}
+#define FileOpen ScopedOpen
+#define FileIsExist ScopedExists
+#define FileMove ScopedMove
+#define FileDelete ScopedDelete
+#define FileFindFirst ScopedFind
 #include "../Experts/ChuSniper/JournalFacts.mqh"
 // The outer demo guard remains real. A stored test lease uses only the
 // synthetic broker identity seen by its matching parser.
@@ -18,6 +73,9 @@ string FixtureLabel(const ENUM_ACCOUNT_INFO_STRING key)
 long FixtureLogin(const ENUM_ACCOUNT_INFO_INTEGER key){return key==ACCOUNT_LOGIN?fixtureLoginNumber:0;}
 string syntheticCode="",pairDevice="";
 int pairStatus=201;
+bool fixtureEnabled=true;
+string fixtureOrigin="https://example.invalid";
+int PeerSenderLock(const string path,const int flags){return INVALID_HANDLE;}
 bool PairState(){return true;}
 int PairHttp(string origin,string endpoint,string token,string body,string &reply)
 {
@@ -29,11 +87,17 @@ int PairHttp(string origin,string endpoint,string token,string body,string &repl
 }
 #define AccountInfoString FixtureLabel
 #define AccountInfoInteger FixtureLogin
+#define JournalEnabled fixtureEnabled
+#define JournalOrigin fixtureOrigin
+#undef FileOpen
+#define FileOpen PeerSenderLock
 #define JournalHttp PairHttp
 #define JournalPairingCode syntheticCode
 #define JournalSaveState PairState
 #define JournalLoadQueue PairState
 #include "../Experts/ChuSniper/JournalConnector.mqh"
+#undef FileOpen
+#define FileOpen ScopedOpen
 #undef JournalLoadQueue
 #undef JournalSaveState
 #undef JournalPairingCode
@@ -49,10 +113,10 @@ string FixtureIdentity(){return fakeIdentity;}
 // the expiry second only after the send-intent audit is on disk.
 const string testDevice="00000000-0000-0000-0000-000000000001";
 const ulong expirySecond=1799192000;
-string runFolder,fixtureCase;
+string CaseFolder(){return runFolder+fixtureCase+"\\";}
 // Preserve the production unavailable-identity result. Redirect only known
 // accounts to this run's sandbox.
-string FixtureRoot(){return GuardianAccountRoot()==""?"":runFolder+fixtureCase+"\\";}
+string FixtureRoot(){return GuardianAccountRoot()==""?"":CaseFolder();}
 bool AuditExists(){return FileIsExist(FixtureRoot()+testDevice+"\\event-00000000000000000001.json");}
 int boundaryReads=0;
 const string testAccount="00000000-0000-0000-0000-000000000002";
@@ -150,8 +214,6 @@ int FixtureHttp(const string origin,const string endpoint,const string token,con
    if(badReply)reply="{}";
    return replyCode;
 }
-bool fixtureEnabled=true;
-string fixtureOrigin="https://example.invalid";
 int missingOriginReads=0;
 string FixtureDigest(const string value)
 {
@@ -162,11 +224,10 @@ string FixtureTerminal(const ENUM_TERMINAL_INFO_STRING key){return "fixture-term
 #define JournalHash FixtureDigest
 #define TerminalInfoString FixtureTerminal
 #define JournalHttp FixtureHttp
+#undef FileIsExist
 #define FileIsExist FixtureExists
 #define GuardianWriteRecord FixtureWrite
 #define JournalReadText FixtureRead
-#define JournalEnabled fixtureEnabled
-#define JournalOrigin fixtureOrigin
 #define GuardianAccountRoot FixtureRoot
 #define PositionsTotal FixturePositions
 #define TimeGMT FixtureNow
@@ -180,6 +241,7 @@ string FixtureTerminal(const ENUM_TERMINAL_INFO_STRING key){return "fixture-term
 #undef JournalReadText
 #undef JournalHttp
 #undef FileIsExist
+#define FileIsExist ScopedExists
 #undef GuardianWriteRecord
 #undef JournalIdentity
 #undef JournalHash
@@ -195,7 +257,7 @@ void CheckGate(const string label,const bool protect,const ulong expiry,
                const ulong replaced,const bool deleted,const bool expected)
 {
    fixtureCase=label;
-   if(!GuardianWriteRecord(FixtureRoot()+"mode",protect?"protected":"classic"))
+   if(FixtureRoot()!=CaseFolder() || !GuardianWriteRecord(CaseFolder()+"mode",protect?"protected":"classic"))
    {Check(false,"isolated mode fixture");return;}
    if(GuardianReservationPath()!=FixtureRoot()+"reservation" || GuardianDeviceRoot(testDevice)!=FixtureRoot()+testDevice+"\\" ||
       FileIsExist(GuardianReservationPath()) || AuditExists())
@@ -303,13 +365,14 @@ void StartSender(const string label)
 {
    guardianChartIdentity="";
    fixtureCase=label;
-   guardianRoot=FixtureRoot();journalIdentity=FixtureIdentity();journalDevice=fixtureDevice=testDevice;
+   journalIdentity=FixtureIdentity();journalIdeaRoot=CaseFolder()+"ideas\\";
+   guardianRoot=CaseFolder();journalDevice=fixtureDevice=testDevice;
    journalToken="synthetic";journalRevoked=false;journalRejected=false;journalStorageFailed=false;
-   guardianInstance=fixtureInstance=JournalHash("fixture-terminal|fixture-account");
+   guardianInstance=fixtureInstance=JournalHash("fixture-terminal|"+journalIdentity);
    guardianNextRequest=guardianNextAudit=0;
    guardianAuditRecovery="";guardianScanRoot="";guardianScanNext=1;guardianScanCount=0;
    journalAuditIncomplete=false;
-   journalLock=FileOpen(guardianRoot+"sender",FILE_READ|FILE_WRITE|FILE_BIN);
+   journalLock=FileOpen(CaseFolder()+"sender",FILE_READ|FILE_WRITE|FILE_BIN);
    holdMutex=badReply=rotateDuringHttp=false;replyCode=200;auditCalls=0;
    fixturePolicy=1;foreignAccount=false;
 }
@@ -759,6 +822,7 @@ void CheckReadOnlyUpgrade()
 }
 bool PeerClassic(const bool expected)
 {
+   bool enabled=fixtureEnabled;
    int saved=journalLock;journalLock=INVALID_HANDLE;fixtureEnabled=false;
    GuardianLease lease={};
    bool loaded=GuardianLoad(lease)==0;
@@ -767,7 +831,7 @@ bool PeerClassic(const bool expected)
    bool ready=GuardianReadyToSend(increase,stale);
    bool allowed=GuardianBegin(increase,attempt);
    if(allowed)GuardianRelease(attempt);
-   journalLock=saved;fixtureEnabled=true;
+   journalLock=saved;fixtureEnabled=enabled;
    return loaded==expected && ready==expected && allowed==expected &&
       caption==(expected?"":"Guardian: bloqueado");
 }
@@ -870,7 +934,7 @@ void CheckLegacyLink()
    string path="CSJ\\sync-"+JournalHash(fakeIdentity+"|"+fixtureOrigin)+"\\state";
    legacyState=path;
    int saved=journalLock;journalLock=INVALID_HANDLE;
-   journalIdentity="";
+   fixtureEnabled=false;journalIdentity="";
    GuardianClientInit();
    Check(PeerClassic(false) && stateReads==0,"disabled-first exact origin blocks without reading device contents");
    legacyState=path+".tmp";
@@ -884,9 +948,9 @@ void CheckLegacyLink()
    Check(PeerClassic(true) && stateReads==0,"another account does not inherit legacy link evidence");
    fakeIdentity="fixture-account";GuardianClientInit();
    Check(PeerClassic(false) && stateReads==0,"switching back restores the exact state hold");
-   Check(GuardianWriteRecord(guardianRoot+"mode","classic") && PeerClassic(true),
+   Check(guardianRoot==CaseFolder() && GuardianWriteRecord(CaseFolder()+"mode","classic") && PeerClassic(true),
          "confirmed classic remains independent of network availability");
-   journalLock=saved;legacyState="";EndSender();
+   journalLock=saved;legacyState="";fixtureEnabled=true;EndSender();
 }
 void CheckUnavailableIdentity()
 {
@@ -1075,6 +1139,32 @@ void CheckProtectedPeer(const int change)
    }
    journalLock=sender;EndSender();
 }
+void CheckIncompletePeer(const bool complete)
+{
+   fakeIdentity=JournalIdentity();
+   StartSender(complete?"lease-healthy-peer":"lease-incomplete-peer");
+   bool granted=GuardianRefresh(0);
+   int sender=journalLock;journalLock=INVALID_HANDLE;
+   missingLabel=complete?-1:ACCOUNT_COMPANY;
+   JournalInit();
+   missingLabel=-1;
+   // Keep even the healthy control's mappings in this private fixture.
+   bool mapped=journalIdeaRoot!="";
+   if(mapped)journalIdeaRoot=CaseFolder()+"ideas\\";
+   GuardianClientInit();
+   Check(granted && journalLock==INVALID_HANDLE && mapped==complete,
+         complete?"healthy peer initialized without sender lock":"interrupted peer has no idea mapping scope");
+   MqlTradeRequest increase={};GuardianAttempt attempt={};
+   increase.action=TRADE_ACTION_PENDING;increase.type=ORDER_TYPE_BUY_LIMIT;
+   increase.symbol=_Symbol;increase.volume=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+   increase.price=SymbolInfoDouble(_Symbol,SYMBOL_BID)-100*_Point;
+   increase.sl=increase.price-100*_Point;
+   bool allowed=GuardianBegin(increase,attempt);
+   if(allowed)GuardianCancelUnsent(attempt);
+   Check(complete?(allowed && attempt.protectedMode):(!allowed && GuardianStatusCaption()=="Guardian: bloqueado"),
+         complete?"healthy peer can prepare under a shared grant":"incomplete peer cannot borrow a grant without idea storage");
+   journalLock=sender;EndSender();fakeIdentity="fixture-account";
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -1082,8 +1172,15 @@ void OnStart()
       !TerminalInfoInteger(TERMINAL_CONNECTED) || PositionsTotal()!=0 || OrdersTotal()!=0 ||
       StringLen(ChartGetString(0,CHART_EXPERT_NAME))>0)
    {Print("SKIP Guardian expiry: use a free chart on a connected flat hedging demo");return;}
-   runFolder=StringFormat("SJ007_T02_Expiry_%I64u_%I64u\\",GetTickCount64(),GetMicrosecondCount());
+   if(!StartFixtureFolder()){Check(false,"fresh test folder unavailable");return;}
    Print("Guardian expiry fixtures: ",runFolder);
+   bool isolated=!OwnFixturePath("") && !OwnFixturePath("mode") && !OwnFixturePath("sender") &&
+         !OwnFixturePath("mode.tmp") && !OwnFixturePath(runFolder+"C:\\foreign") &&
+         !OwnFixturePath(runFolder+"..\\mode") && !OwnFixturePath(runFolder+"\\mode") &&
+         !OwnFixturePath(runFolder+"../mode") && OwnFixturePath(runFolder+"test\\mode");
+   Check(isolated,"only paths below this fixture are eligible");
+   if(!isolated)return;
+   journalIdentity=FixtureIdentity();journalIdeaRoot=runFolder+"ideas\\";
    CheckGate("classic-valid",false,expirySecond,0,false,true);
    CheckGate("classic-expired",false,expirySecond-1,0,false,false);
    CheckGate("before-delete",false,expirySecond-1,1,false,false);
@@ -1163,10 +1260,12 @@ void OnStart()
    CheckOriginRecovery();
    CheckOriginEscalation();
    for(int change=0;change<3;change++)CheckProtectedPeer(change);
+   CheckIncompletePeer(false);CheckIncompletePeer(true);
    for(int i=1;i<ArraySize(statuses);i++)
    {
       CheckLegacyEscalation(statuses[i],true);
       CheckLegacyEscalation(statuses[i],false);
    }
+   Check(unsafePaths==0,"all native file operations remained inside this fixture");
    Print("Guardian expiry fixture failures: ",failures);
 }

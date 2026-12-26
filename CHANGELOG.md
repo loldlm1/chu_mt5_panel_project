@@ -4,6 +4,7 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Require Journal-enabled charts to initialize idea storage before using a shared Guardian grant. Restrict the expiry script's file operations to a fresh test folder.
 - Block new exposure if Manager cannot identify the account, even with Journal off. Keep in-flight reservations and audit records tied to their original account across sender and peer charts. Retry interrupted Guardian setup and preserve access refusals during recovery.
 - Show Bid and Ask at the symbol's precision on both quick buttons. Show a repeated Guardian warning only once.
 - Keep received Guardian denials effective across charts during lock contention. Explain account restoration separately from device replacement and retain queued audit evidence for verified recovery.
