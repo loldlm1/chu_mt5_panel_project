@@ -56,6 +56,12 @@ Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused
 
 Run [Chu_Pending_Tests](../Scripts/Chu_Pending_Tests.mq5) under the same conditions with a point and tick size of 0.01. Its synthetic quotes and simulated order responses check reconfirmation, canceled volume and fixed lot sizing. Expect 25 passes and zero failures. The script sends no orders.
 
+### Profit targets and closes
+
+**Realizar ganancia** counts all verified exit fills for the closing order, including fees and the share of entry costs. It pauses before the next position if a close is partial or cannot be verified. **Cerrar todo** still attempts the other eligible positions. If you see **neto sin confirmar**, inspect open volume and broker history before taking another action.
+
+Run [Chu_Exit_Tests](../Scripts/Chu_Exit_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off, minimum lot 0.01 and step 0.01. Expect 16 passes and zero failures. The script records simulated close requests only. Verify broker fills and costs separately.
+
 ### Trailing at 1R
 
 Activation and distance both equal the original SL gap for each position. Manager verifies weighted opening fills, entry `DEAL_SL`, `POSITION_IDENTIFIER`, opening order and volumes. Missing or conflicting history disables trailing for that position. The current SL cannot replace opening history.

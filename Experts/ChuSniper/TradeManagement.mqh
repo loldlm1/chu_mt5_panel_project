@@ -276,6 +276,36 @@ void ApplyTakeProfitTargets()
    PrintFormat("CSM TP %s: exactos=%d adaptados=%d iguales=%d freeze=%d omitidos=%d desconocidos=%d rechazados=%d no verificados=%d detenidos=%d; no atomico",
                TPSideCaption(),exact,adapted,same,blocked,skipped,unknown,rejected,unverified,halted);
 }
+// ResultDeal identifies only one fill. A profit target needs the complete
+// order before the next ticket can be sized against the realized net.
+bool VerifiedCloseNet(const PositionRow &row,const ulong identifier,const double requested,double &net)
+{
+   ulong order=trade.ResultOrder(),result=trade.ResultDeal();
+   if(!identifier || !row.costKnown || row.vol<=0 || trade.ResultRetcode()!=TRADE_RETCODE_DONE)return false;
+   if(!order && result && HistoryDealSelect(result))order=(ulong)HistoryDealGetInteger(result,DEAL_ORDER);
+   if(!order || !HistorySelectByPosition(identifier) || HistoryOrderGetInteger(order,ORDER_STATE)!=ORDER_STATE_FILLED)return false;
+   double filled=0,correction=0,total=0;
+   bool found=result==0;
+   for(int i=0;i<HistoryDealsTotal();i++)
+   {
+      ulong deal=HistoryDealGetTicket(i);
+      if(!deal)return false;
+      if((ulong)HistoryDealGetInteger(deal,DEAL_ORDER)!=order)continue;
+      if((ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID)!=identifier ||
+         HistoryDealGetString(deal,DEAL_SYMBOL)!=_Symbol || HistoryDealGetInteger(deal,DEAL_ENTRY)!=DEAL_ENTRY_OUT ||
+         HistoryDealGetInteger(deal,DEAL_TYPE)!=(tradeSide>0?DEAL_TYPE_SELL:DEAL_TYPE_BUY))return false;
+      double volume=0,profit=0,swap=0,commission=0,fee=0;
+      if(!HistoryDealGetDouble(deal,DEAL_VOLUME,volume) || !MathIsValidNumber(volume) || volume<=0 ||
+         !HistoryDealGetDouble(deal,DEAL_PROFIT,profit) || !HistoryDealGetDouble(deal,DEAL_SWAP,swap) ||
+         !HistoryDealGetDouble(deal,DEAL_COMMISSION,commission) || !HistoryDealGetDouble(deal,DEAL_FEE,fee))return false;
+      AddBrokerVolume(volume,filled,correction);
+      total+=profit+swap+commission+fee;
+      if(deal==result)found=true;
+   }
+   if(!found || !SameBrokerVolume(filled,requested))return false;
+   net=total+row.cost*filled/row.vol;
+   return MathIsValidNumber(net);
+}
 void CloseManagedPositions(bool all)
 {
    if(!TradePermissionsAllowed()){csmPanelStatus="Cierre: trading no permitido";return;}
@@ -288,6 +318,7 @@ void CloseManagedPositions(bool all)
    {csmPanelStatus="Selecciona posiciones y un monto valido";return;}
    double executed=0, min=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
    int changes=0, failures=0;
+   bool incomplete=false;
    for(int i=0;i<n;i++)
    {
       if(!all && executed>=target-0.005) break;
@@ -295,6 +326,7 @@ void CloseManagedPositions(bool all)
          PositionGetInteger(POSITION_TYPE)!=(tradeSide>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL))
       {failures++;continue;}
       double vol=PositionGetDouble(POSITION_VOLUME);
+      ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
       double estimated=PositionGetDouble(POSITION_PROFIT)+PositionGetDouble(POSITION_SWAP)+rows[i].cost;
       double amount=vol;
       if(!all && estimated>target-executed+0.005)
@@ -307,25 +339,17 @@ void CloseManagedPositions(bool all)
       if(!full && AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
       {csmPanelStatus="El cierre parcial de esta version requiere cuenta hedging";return;}
       bool sent=full?trade.PositionClose(rows[i].id):trade.PositionClosePartial(rows[i].id,amount);
-      if(!sent || !TradeResultCompleted())
+      double net=0;
+      if(!sent || !VerifiedCloseNet(rows[i],identifier,amount,net))
       {
-         failures++;
+         incomplete=true;
          if(!all) break;
          continue;
       }
-      ulong deal=trade.ResultDeal();
-      if(!deal || !HistoryDealSelect(deal))
-      {
-         csmPanelStatus="Cierre enviado; revisa el historial antes de repetir";
-         return;
-      }
-      double filled=HistoryDealGetDouble(deal,DEAL_VOLUME);
-      executed+=HistoryDealGetDouble(deal,DEAL_PROFIT)+HistoryDealGetDouble(deal,DEAL_SWAP)
-                +HistoryDealGetDouble(deal,DEAL_COMMISSION)+HistoryDealGetDouble(deal,DEAL_FEE)
-                +rows[i].cost*filled/vol;
+      executed+=net;
       changes++;
-      if(filled<amount-1e-9) failures++;
    }
+   if(incomplete){csmPanelStatus="ALERTA: neto sin confirmar; revisa historial";return;}
    int remaining=CollectManagedPositions(rows);
    csmPanelStatus=StringFormat("Neto %.2f | cierres %d | abiertas %d | incidencias %d",executed,changes,remaining,failures);
 }

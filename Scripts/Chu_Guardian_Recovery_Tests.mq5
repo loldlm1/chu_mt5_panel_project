@@ -60,15 +60,15 @@ int DealCount(){return closed?2:availableFills;}
 ulong DealAt(const int index){return 101+index;}
 long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
 {
-   if(key==DEAL_TYPE)return ticket==101 && !wrongSide?DEAL_TYPE_BUY:DEAL_TYPE_SELL;
-   if(key==DEAL_ENTRY)return ticket==101?DEAL_ENTRY_IN:DEAL_ENTRY_OUT;
+   if(key==DEAL_TYPE)return (!closed || ticket==101) && !wrongSide?DEAL_TYPE_BUY:DEAL_TYPE_SELL;
+   if(key==DEAL_ENTRY)return !closed || ticket==101?DEAL_ENTRY_IN:DEAL_ENTRY_OUT;
    if(key==DEAL_POSITION_ID)return 88;
    if(key==DEAL_MAGIC)return 11;
    if(key==DEAL_ORDER)return 42;
    return 0;
 }
 double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
-{return key==DEAL_VOLUME?(closed && ticket==101?closedEntry:pendingHistory?0.01:0.02):0;}
+{return key==DEAL_VOLUME?(closed && ticket==101?closedEntry:pendingHistory || availableFills>1?0.01:0.02):0;}
 string DealText(const ulong ticket,const ENUM_DEAL_PROPERTY_STRING key){return key==DEAL_SYMBOL?_Symbol:"";}
 #define PositionsTotal OpenPositions
 #define PositionGetTicket PositionTicket
@@ -173,6 +173,11 @@ void CheckTag(const string state,const string scenario,const bool resolve)
    if(scenario=="wrong fill side")wrongSide=true;
    if(scenario=="wrong volume")originalVolume=0.02000001;
    if(scenario=="wrong fill volume")r.volume=originalVolume=0.02000001;
+   if(scenario=="100 fills"){availableFills=100;r.volume=originalVolume=1;}
+   if(scenario=="1000 fills"){availableFills=1000;r.volume=originalVolume=10;}
+   if(scenario=="1000 fills short"){availableFills=1000;r.volume=originalVolume=10.00000001;}
+   // Only the order-to-idea assertion needs storage in the small fixtures.
+   if(availableFills>=100)journalIdeaRoot="";
    bool ok=GuardianSaveReservation(r) && GuardianRecoverReservation(deviceId)==resolve;
    if(scenario=="late duplicate")
    {
@@ -180,7 +185,7 @@ void CheckTag(const string state,const string scenario,const bool resolve)
       ok=ok && !GuardianRecoverReservation(deviceId);
    }
    Check(ok && FileIsExist(GuardianReservationPath())!=resolve &&
-         JournalIdeaGet("o",42)==(resolve?"idea-42":""),state+" "+scenario);
+         (availableFills>=100 || JournalIdeaGet("o",42)==(resolve?"idea-42":"")),state+" "+scenario);
 }
 void OnStart()
 {
@@ -218,5 +223,8 @@ void OnStart()
    CheckTag("accepted","wrong fill side",false);
    CheckTag("accepted","wrong volume",false);
    CheckTag("accepted","wrong fill volume",false);
+   CheckTag("accepted","100 fills",true);
+   CheckTag("accepted","1000 fills",true);
+   CheckTag("accepted","1000 fills short",false);
    Print("Recovery fixture failures: ",failures);
 }

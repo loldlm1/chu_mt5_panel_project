@@ -18,7 +18,7 @@ As of 0.20.1, the fingerprint represents a successfully read empty account as we
 
 ## Verification
 
-Run [Chu_Guardian_Recovery_Tests.mq5](../Scripts/Chu_Guardian_Recovery_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. Expect 29 passes and zero failures. This no-order script simulates history and positions, using a unique `SJ007_T02_Recovery_*` folder under MQL5 Files for reservation and audit records. Check actual broker recovery separately.
+Run [Chu_Guardian_Recovery_Tests.mq5](../Scripts/Chu_Guardian_Recovery_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. Expect 32 passes and zero failures. This no-order script simulates history and positions, using a unique `SJ007_T02_Recovery_*` folder under MQL5 Files for reservation and audit records. Check actual broker recovery separately.
 
 For the consumption regression, start with an empty audit queue and a freshly refreshed protected lease in a demo sandbox. Call `GuardianPublishConsumption` during the UTC second of issue, then again at least one second later under the same valid lease. The first call should defer the sample. Flush the next event and check that Journal shows the new consumption with its actual observation time. After 120 seconds without new samples the view should return to unknown.
 

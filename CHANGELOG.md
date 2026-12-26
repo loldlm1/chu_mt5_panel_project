@@ -4,6 +4,7 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Count all verified fills and costs for a grouped profit target. Pause on incomplete evidence while keeping explicit close-all actions available. Sum small fills with compensation so cumulative rounding does not block recovery.
 - Remove extra separators on small charts to keep the license caption readable. The title tooltip repeats the full text.
 - Keep unconfirmed stop retreats unresolved until the requested stop or closure is proven. Recheck full reservation references for entries without broker IDs and require consistent fill evidence before reconciliation.
 - Require reconfirmation when the pending type changes and proof of unchanged canceled volume before replacing a pending order. Reject off-step fixed lots even near a valid step. Keep the license footer current across activation and expiry.

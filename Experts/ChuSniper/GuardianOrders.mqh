@@ -78,6 +78,15 @@ bool GuardianStopAtLeastAsProtective(const string symbol,const bool buy,const do
    if(!MathIsValidNumber(observed) || observed<=0 || expected<=0)return false;
    return GuardianSameLevel(symbol,observed,expected) || (buy?observed>expected:observed<expected);
 }
+// Compensate for lost low bits when summing many small broker fills. Do not
+// widen the final volume comparison to hide a missing step.
+void AddBrokerVolume(const double value,double &total,double &correction)
+{
+   double adjusted=value-correction;
+   double next=total+adjusted;
+   correction=(next-total)-adjusted;
+   total=next;
+}
 // A closed position is proven by its complete entry/exit history, not absence.
 bool GuardianPositionObserved(const ulong identifier,const GuardianReservation &r)
 {
@@ -94,7 +103,7 @@ bool GuardianPositionObserved(const ulong identifier,const GuardianReservation &
           GuardianStopAtLeastAsProtective(r.symbol,buy,PositionGetDouble(POSITION_SL),r.stop));
    }
    if(!HistorySelectByPosition(identifier) || HistoryDealsTotal()>GUARDIAN_MAX_HISTORY)return false;
-   double exited=0,entered=0;
+   double exited=0,entered=0,inCorrection=0,outCorrection=0;
    for(int i=0;i<HistoryDealsTotal();i++)
    {
       ulong t=HistoryDealGetTicket(i);long entry=HistoryDealGetInteger(t,DEAL_ENTRY),type=HistoryDealGetInteger(t,DEAL_TYPE);
@@ -102,8 +111,8 @@ bool GuardianPositionObserved(const ulong identifier,const GuardianReservation &
       if(type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL)continue;
       double volume=HistoryDealGetDouble(t,DEAL_VOLUME);
       if(!MathIsValidNumber(volume) || volume<=0)return false;
-      if(entry==DEAL_ENTRY_IN)entered+=volume;
-      else if(entry==DEAL_ENTRY_OUT || entry==DEAL_ENTRY_OUT_BY)exited+=volume;
+      if(entry==DEAL_ENTRY_IN)AddBrokerVolume(volume,entered,inCorrection);
+      else if(entry==DEAL_ENTRY_OUT || entry==DEAL_ENTRY_OUT_BY)AddBrokerVolume(volume,exited,outCorrection);
       else return false;
       if(exited>entered && !SameBrokerVolume(entered,exited))return false;
    }
@@ -136,7 +145,7 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
       if(state==ORDER_STATE_FILLED && remaining!=0)return false;
    }
    if(setup<=0 || !SameBrokerVolume(initial,r.volume) || !MathIsValidNumber(remaining) || remaining<0 || remaining>initial)return false;
-   double filled=0;
+   double filled=0,correction=0;
    datetime end=TimeTradeServer();
    if(end<setup || !HistorySelect((datetime)setup,end) || HistoryDealsTotal()>GUARDIAN_MAX_HISTORY)return false;
    ulong deals[],positions[];bool responseSeen=r.resultDeal==0;
@@ -150,7 +159,7 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
       double v=HistoryDealGetDouble(t,DEAL_VOLUME);ulong identifier=(ulong)HistoryDealGetInteger(t,DEAL_POSITION_ID);
       if(!MathIsValidNumber(v) || v<=0 || identifier==0)return false;
       int n=ArraySize(deals);if(ArrayResize(deals,n+1)!=n+1 || ArrayResize(positions,n+1)!=n+1)return false;
-      deals[n]=t;positions[n]=identifier;filled+=v;if(t==r.resultDeal)responseSeen=true;
+      deals[n]=t;positions[n]=identifier;AddBrokerVolume(v,filled,correction);if(t==r.resultDeal)responseSeen=true;
    }
    if(!responseSeen || !SameBrokerVolume(filled+remaining,initial))return false;
    if(r.action==TRADE_ACTION_DEAL && filled<=0 && state!=ORDER_STATE_REJECTED && state!=ORDER_STATE_CANCELED && state!=ORDER_STATE_EXPIRED)return false;
