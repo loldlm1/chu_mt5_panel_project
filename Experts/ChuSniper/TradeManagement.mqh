@@ -84,9 +84,19 @@ void ApplyBreakEvenStops()
    PositionRow rows[];
    int n=CollectManagedPositionsForSide(rows,breakEvenSide),exact=0,adapted=0,same=0,unchanged=0,frozen=0,failed=0,notCrossed=0;
    if(n==0){csmPanelStatus="BE: no hay posiciones elegibles";return;}
+   int blocked=0;
+   string firstBlock="";
    for(int i=0;i<n;i++)
    {
+      // Only a refusal from this ticket belongs to this Apply. An allowed
+      // tightening on a later ticket must not erase the first refusal.
+      csmPanelStatus="";
       int outcome=ApplyResolvedStop(rows[i].id,breakEvenPrice,true,breakEvenSide,true);
+      if(outcome<=0 && StringFind(csmPanelStatus,"Guardian: ")==0)
+      {
+         if(blocked==0)firstBlock=csmPanelStatus;
+         blocked++;
+      }
       if(outcome==1) exact++;
       else if(outcome==2) adapted++;
       else if(outcome==3) same++;
@@ -95,7 +105,10 @@ void ApplyBreakEvenStops()
       else if(outcome==0) unchanged++;
       else failed++;
    }
-   if(notCrossed==n) csmPanelStatus=StringFormat("BE %s no superado: %d sin cambios",BESideCaption(),n);
+   if(blocked>0)
+      csmPanelStatus=StringFormat("BE %s %d/%d | %s | bloqueos %d | %d ex / %d ad / %d ig / %d no sup / %d fr / %d otros",
+         BESideCaption(),exact+adapted+same,n,firstBlock,blocked,exact,adapted,same,notCrossed,frozen,unchanged+failed-blocked);
+   else if(notCrossed==n) csmPanelStatus=StringFormat("BE %s no superado: %d sin cambios",BESideCaption(),n);
    else csmPanelStatus=StringFormat("BE %s: %d ex / %d ad / %d ig / %d no sup / %d fr / %d otros",
                                   BESideCaption(),exact,adapted,same,notCrossed,frozen,unchanged+failed);
    PrintFormat("CSM BE %s: exactos=%d adaptados=%d iguales=%d no superado=%d sin mejora=%d freeze=%d rechazados/no verificados=%d",

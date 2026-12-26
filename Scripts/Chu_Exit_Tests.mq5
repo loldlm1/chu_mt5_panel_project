@@ -164,6 +164,7 @@ double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
    if(SplitExits() && First() && key==POSITION_VOLUME)return 10;
    if(Mixed() && key==POSITION_VOLUME)return !First() && scenario=="basket rounded"?0.02:0.01;
    if(Mixed() && key==POSITION_PROFIT)return First()?-5:15;
+   if(key==POSITION_SL && scenario=="BE denial" && !First())return breakEvenPrice;
    if(key==POSITION_SL)return currentStop;
    if(key==POSITION_TP)return currentTarget;
    if(targetCount>0 && key==POSITION_PRICE_OPEN)return targetEntries[currentPosition-1];
@@ -278,6 +279,7 @@ int PositionsForSide(PositionRow &rows[],const int direction,const bool cached=f
 }
 bool Begin(const MqlTradeRequest &request,GuardianAttempt &a)
 {
+   if(scenario=="BE denial"){csmPanelStatus="Guardian: account_risk";return false;}
    ZeroMemory(a);a.protectedMode=true;a.lock=INVALID_HANDLE;
    a.lease.device=deviceId;a.lease.policy=1;a.lease.ttl=600;
    a.lease.issuedTick=GetTickCount64();a.lease.issuedWall=(ulong)TimeGMT();
@@ -369,6 +371,25 @@ void CheckProtection(const string name,const bool changed)
    if(!ok)exitFailures++;
    Print(ok?"PASS ":"FAIL ",name," after durable preparation");
 }
+void CheckBEDenial(const int dir)
+{
+   // One retreat refused, one ticket already at the requested level.
+   scenario="BE denial";tradeSide=breakEvenSide=dir;requests=0;targetCount=2;
+   currentStop=dir>0?101:109;currentTarget=dir>0?110:95;
+   breakEvenShown=true;breakEvenPrice=dir>0?100:110;
+   ApplyBreakEvenStops();
+   string grant="Guardian: v7 vigente";
+   panelDrawScale=179.0/471;
+   string caption=PanelStatusCaption(grant,csmPanelStatus,grant+" | "+csmPanelStatus,415);
+   bool ok=requests==0 && StringFind(caption,"BE "+BESideCaption()+" 1/2")==0 &&
+      StringFind(caption,"Guardian: account_risk")>=0 && PanelStatusFits(caption,415);
+   currentStop=breakEvenPrice;
+   ApplyBreakEvenStops();
+   ok=ok && requests==0 && StringFind(csmPanelStatus,"Guardian:")<0 && StringFind(csmPanelStatus,"2 ig")>=0;
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",BESideCaption()," BE refusal and next action");
+   breakEvenShown=false;targetCount=0;panelDrawScale=1;tradeSide=1;
+}
 void CheckTarget(const bool changed)
 {
    scenario=changed?"moving SL":"stable SL";currentStop=101;currentTarget=110;
@@ -428,6 +449,7 @@ void OnStart()
    CheckProtection("stable",false);
    CheckProtection("changed TP",true);
    CheckProtection("changed SL",true);
+   CheckBEDenial(1);CheckBEDenial(-1);
    CheckTarget(false);CheckTarget(true);
    CheckNetTarget("zero after swap and fee",-0.10,false);
    CheckNetTarget("negative after swap and fee",-0.105,false);

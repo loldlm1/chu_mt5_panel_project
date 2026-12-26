@@ -366,6 +366,11 @@ string PanelActionSummary(const string action,const bool standalone)
    int split=StringFind(action," | ");
    if(split<0)return "";
    string first=StringSubstr(action,0,split);
+   if(StringFind(first,"BE ")==0 && StringFind(action," | Guardian: ")==split)
+   {
+      int counts=StringFind(action," | ",split+3);
+      return counts<0?action:StringSubstr(action,0,counts);
+   }
    if(StringFind(action," | revisar")>=0)return first+" | revisar";
    if(StringFind(action," | objetivo pendiente")>=0)return first+" | objetivo pendiente";
    int issues=StringFind(action," | incidencias ");

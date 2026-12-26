@@ -63,6 +63,8 @@ If only one side has eligible positions, BE selects it. Otherwise it uses the se
 
 On Apply, Bid must be strictly above the requested BE for BUY, or Ask strictly below it for SELL. Each ticket can receive the exact level or a broker-valid improvement. Frozen, rejected or unimproved stops stay unchanged. No change is queued for a later crossing.
 
+If Guardian refuses a stop change, the status shows the covered tickets and the first reason. For example, **BE BUY 1/2 | Guardian: account_risk** means one of two tickets is covered. Check the tooltip for the number of refusals and review the remaining broker levels before acting again.
+
 ### Take profit
 
 The TP preview starts at estimated BE for the selected positions, independently of existing targets. **Individual** requires a positive projected net result per ticket. **Grupo** includes losses and zeros in the total and requires both a positive total and a profitable executable subset.
@@ -93,7 +95,7 @@ Both **Aplicar TP** and **Realizar ganancia** require a positive estimated net r
 
 The profit target allows a difference of 0.005 in account currency. For example, a final gain of 0.25 fits a target of 0.245. A verified total of 0.03 already meets a target of 0.035. Manager applies the same rule before the first close and after each verified order.
 
-Run [Chu_Exit_Tests](../Scripts/Chu_Exit_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off, minimum lot 0.01 and step, tick and point 0.01. Expect 94 passes and zero failures. The script records simulated closes and protection changes, including a tighter stop and closes without account identity, split fills, fractional fees, zero-net plans, target boundaries and a rejected group contributor. It uses isolated `SJ007_T02_Stop_*` folders for the cancellation audit. Verify broker fills, costs and concurrent changes separately.
+Run [Chu_Exit_Tests](../Scripts/Chu_Exit_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off, minimum lot 0.01 and step, tick and point 0.01. Expect 96 passes and zero failures. The script records simulated closes and protection changes, including Guardian refusals on BUY and SELL, a tighter stop and closes without account identity, split fills, fractional fees, zero-net plans, target boundaries and a rejected group contributor. It uses isolated `SJ007_T02_Stop_*` folders for the cancellation audit. Verify broker fills, costs and concurrent changes separately.
 
 ### Trailing at 1R
 
