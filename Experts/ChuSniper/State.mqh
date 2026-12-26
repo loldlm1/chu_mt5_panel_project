@@ -51,6 +51,7 @@ int preferredPanelX=12,preferredPanelY=20;
 double panelScale=1.0,panelDrawScale=1.0;
 bool panelMinimized=false;
 int panelGesture=0,panelGestureX=0,panelGestureY=0,panelGestureStartX=0,panelGestureStartY=0;
+int panelGestureDeltaX=0,panelGestureDeltaY=0;
 double panelGestureStartScale=1.0;
 bool suppressPanelClick=false;
 ulong panelGestureLastEvent=0;

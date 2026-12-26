@@ -148,12 +148,12 @@ void FinishChartDrag()
 void FinishPanelGesture()
 {
    if(panelGesture==0) return;
-   // Only a deliberate move can change the stored offset. Preserve the
-   // preference on any axis pinned in place by the viewport.
+   // A changing footer or viewport can shift either axis without pointer
+   // movement. Save only axes where the pointer and panel both moved.
    if(panelGesture==1)
    {
-      if(panelX!=panelGestureStartX)preferredPanelX=panelX;
-      if(panelY!=panelGestureStartY)preferredPanelY=panelY;
+      if(panelGestureDeltaX!=0 && panelX!=panelGestureStartX)preferredPanelX=panelX;
+      if(panelGestureDeltaY!=0 && panelY!=panelGestureStartY)preferredPanelY=panelY;
    }
    panelGesture=0;
    ObjectSetInteger(0,PanelObjectName("title"),OBJPROP_STATE,false);
@@ -172,8 +172,9 @@ void HandleChartMouseMove(const int x,const int y,const string state)
       panelGestureLastEvent=chartHoverAt;
       if(panelGesture==1)
       {
-         panelX=panelGestureStartX+x-panelGestureX;
-         panelY=panelGestureStartY+y-panelGestureY;
+         panelGestureDeltaX=x-panelGestureX;panelGestureDeltaY=y-panelGestureY;
+         panelX=panelGestureStartX+panelGestureDeltaX;
+         panelY=panelGestureStartY+panelGestureDeltaY;
       }
       else
       {
@@ -213,6 +214,7 @@ void HandleChartMouseMove(const int x,const int y,const string state)
    {
       panelGesture=PanelHit("resize",x,y)?2:1;
       panelGestureX=x;panelGestureY=y;
+      panelGestureDeltaX=0;panelGestureDeltaY=0;
       panelGestureStartX=panelX;panelGestureStartY=panelY;
       panelGestureStartScale=panelDrawScale;
       panelGestureLastEvent=chartHoverAt;

@@ -1,10 +1,21 @@
 #property strict
+#include <Trade/Trade.mqh>
 
 // Simulate timer registration and keep chart settings unchanged. The script
 // never installs the EA's event handlers or submits a broker action.
 int timerCase=0,fastCalls=0,slowCalls=0,kills=0,settingCalls=0;
 bool layersChanged=false;
 int fixtureWidth=0,fixtureHeight=0;
+// One synthetic holding keeps the projection active during a header drag.
+// The real flat-account guard runs outside these aliases.
+bool fixtureHolding=false;
+int FixturePositions(){return fixtureHolding?1:0;}
+ulong FixtureTicket(const int index){return index==0?1:0;}
+string FixtureSymbol(const ENUM_POSITION_PROPERTY_STRING key){return key==POSITION_SYMBOL?_Symbol:"";}
+double FixtureAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
+{return key==POSITION_VOLUME?0.01:key==POSITION_PRICE_OPEN?100:0;}
+bool FixtureProjection(const long chart,const int window,const datetime time,const double price,int &x,int &y)
+{x=500;y=236;return true;}
 long FixtureChart(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const int window=0)
 {
    if(key==CHART_WIDTH_IN_PIXELS && fixtureWidth>0)return fixtureWidth;
@@ -30,6 +41,12 @@ bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const
 #define Alert FixtureAlert
 #define ChartSetInteger FixtureSetting
 #define ChartGetInteger FixtureChart
+#define ChartTimePriceToXY FixtureProjection
+#define PositionsTotal FixturePositions
+#define PositionGetTicket FixtureTicket
+#define PositionGetString FixtureSymbol
+#define PositionGetInteger FixturePositionValue
+#define PositionGetDouble FixtureAmount
 #define OnInit PanelFixtureInit
 #define OnDeinit PanelFixtureDeinit
 #define OnTick PanelFixtureTick
@@ -43,6 +60,12 @@ bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const
 #undef Alert
 #undef ChartSetInteger
 #undef ChartGetInteger
+#undef ChartTimePriceToXY
+#undef PositionsTotal
+#undef PositionGetTicket
+#undef PositionGetString
+#undef PositionGetInteger
+#undef PositionGetDouble
 #undef OnInit
 #undef OnDeinit
 #undef OnTick
@@ -50,6 +73,8 @@ bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const
 #undef OnChartEvent
 #undef OnTradeTransaction
 
+long FixturePositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
+{return key==POSITION_MAGIC?(long)Magic:POSITION_TYPE_BUY;}
 int statusFailures=0;
 void Check(const bool matched,const string label)
 {
@@ -359,6 +384,53 @@ void CheckLayout()
          "shrinking an expanded panel recovers both offsets");
    fixtureWidth=0;fixtureHeight=0;
 }
+void CheckProjectionDrag()
+{
+   ResetPanelOperationalState();fixtureWidth=1000;fixtureHeight=472;
+   RenderPanel();DragControl("title",62,4);
+   fixtureHolding=true;breakEvenShown=true;breakEvenPrice=100;
+   RenderPanel();
+   Check(ControlPosition("bg",OBJPROP_YDISTANCE)==24 && ControlPosition("bg",OBJPROP_YSIZE)==442 &&
+         ControlPosition("beinfo",OBJPROP_XDISTANCE)>534,"BE caption initially fits beside panel");
+   DragControl("title",126,0);
+   Check(ControlPosition("bg",OBJPROP_XDISTANCE)==200 && ControlPosition("bg",OBJPROP_YDISTANCE)==1 &&
+         ControlPosition("bg",OBJPROP_YSIZE)==471,"horizontal movement places BE in footer");
+   panelStateFile=StringFormat("SJ007_T02_Panel_%I64u_%I64u.txt",GetTickCount64(),GetMicrosecondCount());
+   if(FileIsExist(panelStateFile) || FileIsExist(panelStateFile+".tmp"))
+   {Check(false,"existing projection fixture");return;}
+   Print("Panel status fixture file: ",panelStateFile);
+   panelStateReady=true;SavePanelState();panelStateReady=false;
+   int f=FileOpen(panelStateFile,FILE_READ|FILE_TXT|FILE_ANSI);
+   string record=f==INVALID_HANDLE?"":FileReadString(f);
+   if(f!=INVALID_HANDLE)FileClose(f);
+   Check(StringFind(record,"CSM170|200|24|")==0,"footer leaves the untouched axis intact on disk");
+   fixtureHolding=false;RenderPanel();
+   Check(ControlPosition("bg",OBJPROP_XDISTANCE)==200 && ControlPosition("bg",OBJPROP_YDISTANCE)==24,
+         "dismissing BE recovers Y after horizontal drag");
+   int x=(int)ControlPosition("title",OBJPROP_XDISTANCE)+3,y=(int)ControlPosition("title",OBJPROP_YDISTANCE)+3;
+   HandleChartMouseMove(x,y,"1");fixtureWidth=520;
+   HandleChartMouseMove(x,y-4,"1");HandleChartMouseMove(x,y-4,"0");
+   Check(ControlPosition("bg",OBJPROP_XDISTANCE)==60 && ControlPosition("bg",OBJPROP_YDISTANCE)==20,
+         "narrowing during vertical movement keeps the panel visible");
+   fixtureWidth=1000;RenderPanel();
+   Check(ControlPosition("bg",OBJPROP_XDISTANCE)==200 && ControlPosition("bg",OBJPROP_YDISTANCE)==20,
+         "vertical drag preserves preferred X");
+   HandleChartMouseMove(x,y-4,"1");fixtureHeight=443;
+   HandleChartMouseMove(x+12,y-4,"1");
+   panelGestureLastEvent=GetTickCount64()-20001;PanelFixtureTimer();
+   HandleChartMouseMove(x+12,y-4,"0");fixtureHeight=472;RenderPanel();
+   Check(ControlPosition("bg",OBJPROP_XDISTANCE)==212 && ControlPosition("bg",OBJPROP_YDISTANCE)==20,
+         "interrupted drag retains only deliberate movement");
+   ResetPanelOperationalState();
+   RestorePanelRecord("CSM140|-5|999999|1|0|1|2|0|1|0|0|0|1|0|0|250|2|0|0|0|0|0.02|50|0");
+   RenderPanel();
+   Check(ControlPosition("bg",OBJPROP_XDISTANCE)==0 && ControlPosition("bg",OBJPROP_YDISTANCE)==30 &&
+         PanelInputNumber("riskval")==0.02,"out-of-bounds legacy offsets remain visible");
+   ResetPanelOperationalState();RestorePanelRecord("CSM140|broken");RenderPanel();
+   Check(ControlPosition("bg",OBJPROP_XDISTANCE)==12 && ControlPosition("bg",OBJPROP_YDISTANCE)==20,
+         "invalid legacy record leaves defaults intact");
+   fixtureWidth=0;fixtureHeight=0;
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -405,6 +477,7 @@ void OnStart()
    CheckStartup(0);CheckStartup(1);CheckStartup(2);CheckStartup(0);
    Check(!layersChanged,"startup preserves history, description and trade level preferences");
    CheckLayout();
+   CheckProjectionDrag();
    ObjectsDeleteAll(0,panelObjectPrefix);
    Print("Panel status fixture failures: ",statusFailures);
 }
