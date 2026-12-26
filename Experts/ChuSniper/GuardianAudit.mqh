@@ -200,8 +200,10 @@ bool GuardianObserveEntryRules(const GuardianLease &lease,const ulong ticket,con
 {
    long stamp=0,entry=0;double volume=0,stop=0;ulong utc=0;
    if(!HistoryDealGetInteger(ticket,DEAL_ENTRY,entry) || entry!=DEAL_ENTRY_IN)return true;
-   if(!HistoryDealGetInteger(ticket,DEAL_TIME_MSC,stamp) || !GuardianUtc(stamp,utc) ||
+   if(!HistoryDealGetInteger(ticket,DEAL_TIME_MSC,stamp) || stamp<0 || !GuardianUtc(stamp,utc) ||
       utc<lease.issuedServer || utc>=lease.expiresServer)return true;
+   // GuardianUtc validates a whole-minute offset, preserving this remainder.
+   if(utc==lease.issuedServer && stamp%1000<lease.firstIssueMillis)return true;
    if(HistoryDealGetDouble(ticket,DEAL_SL,stop) && stop==0)
       if(!GuardianObserveOnce(lease,key+"-entry-stop","violation","stop",ticket,budget))return false;
    string symbol=HistoryDealGetString(ticket,DEAL_SYMBOL),rules[];
