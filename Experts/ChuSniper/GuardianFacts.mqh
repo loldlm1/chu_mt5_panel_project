@@ -242,7 +242,7 @@ bool GuardianHistoryRead(const ulong start,const ulong end,const string rule,Gua
          // exact fact to be ACKed, not merely a matching day on the calendar.
          string data,hash,cache;
          if(!JournalDeal(ticket,data,stamp)){h.reviewed=false;continue;}
-         string identity=JournalIdentity();
+         string identity=GuardianIdentity();
          if(identity==""){h.reviewed=false;continue;}
          string origin=JournalHash(identity+"|"+JournalOrigin),device="",state,fields[];
          if(origin==""){h.reviewed=false;continue;}

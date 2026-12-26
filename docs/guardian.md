@@ -24,9 +24,18 @@ available subject to the usual broker and permission checks.
 
 If Manager cannot identify the account, **Guardian: bloqueado** appears
 even with Journal off. New exposure must wait until Manager can check the
-account's own records. An interruption after a send intent can leave the
-reservation unresolved. Verify the account and broker history before
-retrying. Keep the original reservation for reconciliation.
+account's own records. The company, server, currency and login must all
+be available. After an account change, let the chart reinitialize before
+acting. Neither the sender nor a second chart can transfer a request to
+another account. An interruption after a send intent can leave the
+reservation unresolved. Verify the original account and broker history
+before retrying. Keep the reservation for reconciliation.
+
+If the sender acquires its Journal lock but Guardian cannot identify the
+account during startup, the timer retries setup for that account. A
+missing origin identifier cannot confirm a protected lease. If the
+refusal cannot be recorded, preserve the files and follow the storage
+recovery steps below.
 
 After pairing or changing devices, wait for the first policy confirmation.
 If the mode record is missing but prior authorization or binding evidence

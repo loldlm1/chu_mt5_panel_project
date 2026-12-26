@@ -67,7 +67,7 @@ void GuardianDeferAudit(const string reason,const string device,const ulong poli
                         const double risk=-1,const double limit=-1,const double observed=-1)
 {
    Print("Guardian: audit pending: ",kind," / ",reason);
-   string identity=JournalIdentity(),occurred=JournalIso((long)TimeGMT()*1000);
+   string identity=GuardianIdentity(),occurred=JournalIso((long)TimeGMT()*1000);
    if(!JournalUuidValid(device) || identity=="" || occurred=="null")return;
    int n=ArraySize(guardianDeferred);
    if(n>=GUARDIAN_DEFERRED_LIMIT || ArrayResize(guardianDeferred,n+1)!=n+1)
@@ -79,7 +79,7 @@ void GuardianDeferAudit(const string reason,const string device,const ulong poli
 void GuardianFlushDeferredAudit()
 {
    if(ArraySize(guardianDeferred)==0)return;
-   string device,identity=JournalIdentity();if(!GuardianCurrentDevice(device))return;
+   string device,identity=GuardianIdentity();if(identity=="" || !GuardianCurrentDevice(device))return;
    int lock=GuardianLock();if(lock==INVALID_HANDLE)return;
    // Keep each blocked attempt and its original timestamp, never relabel it
    // to another account/device. Drain at most one per timer.

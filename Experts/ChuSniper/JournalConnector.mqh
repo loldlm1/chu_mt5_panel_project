@@ -22,10 +22,20 @@ string journalLiveIds="",journalOldIds="";
 string journalOldList[];
 int journalMissingIndex=0;
 
+bool JournalHasLabel(string value)
+{
+   // Check a copy. Existing account bindings use the exact broker labels.
+   StringTrimLeft(value);
+   return value!="";
+}
 string JournalIdentity()
 {
-   return JournalHash(JournalQuote(AccountInfoString(ACCOUNT_COMPANY))+"|"+JournalQuote(AccountInfoString(ACCOUNT_SERVER))+"|"+
-      JournalUInt((ulong)AccountInfoInteger(ACCOUNT_LOGIN))+"|"+JournalQuote(AccountInfoString(ACCOUNT_CURRENCY)));
+   string company=AccountInfoString(ACCOUNT_COMPANY),server=AccountInfoString(ACCOUNT_SERVER);
+   long login=AccountInfoInteger(ACCOUNT_LOGIN);
+   string currency=AccountInfoString(ACCOUNT_CURRENCY);
+   if(login<=0 || !JournalHasLabel(company) || !JournalHasLabel(server) || !JournalHasLabel(currency))return "";
+   return JournalHash(JournalQuote(company)+"|"+JournalQuote(server)+"|"+
+      JournalUInt((ulong)login)+"|"+JournalQuote(currency));
 }
 void JournalInit()
 {

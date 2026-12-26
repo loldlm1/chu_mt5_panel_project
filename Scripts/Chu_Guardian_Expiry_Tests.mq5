@@ -4,19 +4,24 @@
 #include "../Experts/ChuSniper/JournalFacts.mqh"
 // The outer demo guard remains real. A stored test lease uses only the
 // synthetic broker identity seen by its matching parser.
+int missingLabel=-1;
+string missingValue="";
+long fixtureLoginNumber=42;
 string FixtureLabel(const ENUM_ACCOUNT_INFO_STRING key)
 {
+   if(key==missingLabel)return missingValue;
    if(key==ACCOUNT_COMPANY)return "Example Demo";
    if(key==ACCOUNT_SERVER)return "Example-Server";
    if(key==ACCOUNT_CURRENCY)return "USD";
    return "";
 }
-long FixtureLogin(const ENUM_ACCOUNT_INFO_INTEGER key){return key==ACCOUNT_LOGIN?42:0;}
+long FixtureLogin(const ENUM_ACCOUNT_INFO_INTEGER key){return key==ACCOUNT_LOGIN?fixtureLoginNumber:0;}
 string syntheticCode="",pairDevice="";
 int pairStatus=201;
 bool PairState(){return true;}
 int PairHttp(string origin,string endpoint,string token,string body,string &reply)
 {
+   if(endpoint=="sync/heartbeat")return 401;
    if(endpoint!="pair")return -1;
    reply="{\"protocol\":1,\"account_id\":\"00000000-0000-0000-0000-000000000002\",\"device_id\":"+
       JournalQuote(pairDevice)+",\"token\":"+JournalQuote(syntheticCode)+",\"history_start\":\"2026-12-01\"}";
@@ -59,6 +64,12 @@ bool failModeWrite=false,failLeaseWrite=false;
 bool interruptedState=false;
 string legacyState="";
 int unscopedProbes=0,unscopedWrites=0;
+int foreignInventoryReads=0;
+int FixturePositions()
+{
+   if(fakeIdentity=="other-account"){foreignInventoryReads++;return 0;}
+   return PositionsTotal();
+}
 int stateReads=0;
 bool publishDuringRead=false,foreignAccount=false;
 bool publishModeDuringRead=false;
@@ -141,7 +152,14 @@ int FixtureHttp(const string origin,const string endpoint,const string token,con
 }
 bool fixtureEnabled=true;
 string fixtureOrigin="https://example.invalid";
+int missingOriginReads=0;
+string FixtureDigest(const string value)
+{
+   if(value==fixtureOrigin && missingOriginReads>0){missingOriginReads--;return "";}
+   return JournalHash(value);
+}
 string FixtureTerminal(const ENUM_TERMINAL_INFO_STRING key){return "fixture-terminal";}
+#define JournalHash FixtureDigest
 #define TerminalInfoString FixtureTerminal
 #define JournalHttp FixtureHttp
 #define FileIsExist FixtureExists
@@ -150,11 +168,13 @@ string FixtureTerminal(const ENUM_TERMINAL_INFO_STRING key){return "fixture-term
 #define JournalEnabled fixtureEnabled
 #define JournalOrigin fixtureOrigin
 #define GuardianAccountRoot FixtureRoot
+#define PositionsTotal FixturePositions
 #define TimeGMT FixtureNow
 #include "../Experts/ChuSniper/LicenseRuntime.mqh"
 #include "../Experts/ChuSniper/GuardianOrders.mqh"
 #undef TimeGMT
 #undef GuardianAccountRoot
+#undef PositionsTotal
 #undef JournalOrigin
 #undef JournalEnabled
 #undef JournalReadText
@@ -162,6 +182,7 @@ string FixtureTerminal(const ENUM_TERMINAL_INFO_STRING key){return "fixture-term
 #undef FileIsExist
 #undef GuardianWriteRecord
 #undef JournalIdentity
+#undef JournalHash
 #undef TerminalInfoString
 
 int failures=0;
@@ -212,6 +233,22 @@ void CheckGate(const string label,const bool protect,const ulong expiry,
       return;
    }
    bool allowed=GuardianReadyToSend(candidate,a,replaced,deleted);
+   if(label=="lease-switched-response")
+   {
+      string previous=fixtureCase;
+      fixtureCase="lease-foreign-response";fakeIdentity="other-account";
+      string other=runFolder+fixtureCase+"\\";
+      bool setup=GuardianWriteRecord(other+"reservation","foreign evidence");
+      MqlTradeResult rejected={};rejected.retcode=TRADE_RETCODE_REJECT;
+      GuardianFinish(a,false,rejected);
+      string value;
+      Check(setup && allowed && GuardianReadRecord(other+"reservation",value) && value=="foreign evidence",
+            "a response cannot replace a different account's reservation");
+      Check(!FileIsExist(other+testDevice+"\\event-sequence"),
+            "a response cannot audit another account");
+      fakeIdentity="fixture-account";fixtureCase=previous;
+      return;
+   }
    if(label=="lease-lost-response")
    {
       // Simulated reply only. No request leaves this script.
@@ -264,6 +301,7 @@ void CheckGate(const string label,const bool protect,const ulong expiry,
 }
 void StartSender(const string label)
 {
+   guardianChartIdentity="";
    fixtureCase=label;
    guardianRoot=FixtureRoot();journalIdentity=FixtureIdentity();journalDevice=fixtureDevice=testDevice;
    journalToken="synthetic";journalRevoked=false;journalRejected=false;journalStorageFailed=false;
@@ -832,6 +870,7 @@ void CheckLegacyLink()
    string path="CSJ\\sync-"+JournalHash(fakeIdentity+"|"+fixtureOrigin)+"\\state";
    legacyState=path;
    int saved=journalLock;journalLock=INVALID_HANDLE;
+   journalIdentity="";
    GuardianClientInit();
    Check(PeerClassic(false) && stateReads==0,"disabled-first exact origin blocks without reading device contents");
    legacyState=path+".tmp";
@@ -866,6 +905,176 @@ void CheckUnavailableIdentity()
    Check(unscopedProbes==0 && stateReads==0,"missing identity never probes unrelated state");
    fakeIdentity="fixture-account";fixtureEnabled=true;
 }
+void CheckStartupIdentity(const bool switchAccount)
+{
+   // The Journal sender has already locked this account. Only the Guardian
+   // startup lookup fails. The later heartbeat uses the connector's identity.
+   fakeIdentity=JournalIdentity();
+   StartSender(switchAccount?"lease-start-switch":"lease-start-identity");
+   string known=guardianRoot;
+   bool setup=journalLock!=INVALID_HANDLE && GuardianWriteRecord(known+"mode","classic");
+   guardianRoot=guardianInstance="";fakeIdentity="";
+   GuardianClientInit();
+   if(switchAccount)
+   {
+      string original=fixtureCase;
+      fakeIdentity="other-account";fixtureCase="lease-start-foreign";
+      string other=runFolder+fixtureCase+"\\";
+      GuardianKnownConnectorFailure();
+      Check(!GuardianRefresh(0) && !FileIsExist(other+"denied") &&
+            !FileIsExist(other+"lease") && !FileIsExist(other+"mode"),
+            "startup retry cannot transfer sender authorization to a different account");
+      guardianObserveAt=guardianConsumptionAt=guardianRecoverAt=0;
+      GuardianRecoverOnTimer(0);GuardianObserveExternal(0);GuardianPublishConsumption(0);
+      Check(!FileIsExist(other+"mutex"),"sender timers never acquire a different account's mutex");
+      fixtureCase=original;
+   }
+   fakeIdentity=journalIdentity;
+   fixtureInstance=JournalHash("fixture-terminal|"+fakeIdentity);
+   replyCode=503;GuardianKnownConnectorFailure();GuardianRefresh(0);
+   journalNextHttp=journalHeartbeatAt=0;
+   JournalTimer();GuardianKnownConnectorFailure();
+   Check(setup && journalRevoked,"startup lookup loss followed by heartbeat refusal");
+   GuardianLease lease={};
+   Check(GuardianLoad(lease)<0 && GuardianStatusCaption()=="Guardian: bloqueado",
+         "startup lookup loss cannot hide a denial from the sender");
+   Check(PeerClassic(false),"startup lookup loss cannot hide a denial from a peer");
+   journalRevoked=false;replyCode=200;guardianNextRequest=0;
+   Check(GuardianRefresh(0) && GuardianLoad(lease)==1,"startup identity recovery accepts a fresh policy");
+   EndSender();fakeIdentity="fixture-account";
+}
+void CheckDeferredIdentity()
+{
+   StartSender("lease-deferred-identity");
+   ArrayResize(guardianDeferred,0);
+   GuardianDeferAudit("storage",testDevice,1);
+   fakeIdentity="";unscopedProbes=unscopedWrites=0;
+   GuardianFlushDeferredAudit();
+   Check(unscopedProbes==0 && unscopedWrites==0,"missing account defers audit without probing other paths");
+   fakeIdentity="other-account";fixtureCase="lease-deferred-other";
+   string other=runFolder+fixtureCase+"\\";
+   GuardianFlushDeferredAudit();
+   Check(!FileIsExist(other+testDevice+"\\event-sequence") && !FileIsExist(other+"mutex"),
+         "deferred audit never transfers to another account");
+   fakeIdentity="fixture-account";fixtureCase="lease-deferred-identity";
+   GuardianFlushDeferredAudit();
+   Check(AuditExists(),"deferred audit resumes for the original account and device");
+   EndSender();
+}
+void CheckAccountMetadata()
+{
+   guardianChartIdentity="";
+   fixtureCase="lease-incomplete-account";fixtureEnabled=false;
+   string expected="81ab3c3e6cf658b860dc85844b65b17afc045fa4c0f16a7369a786095fd7ac06";
+   Check(JournalIdentity()==expected,"complete account keeps its established identity");
+   int labels[]={ACCOUNT_COMPANY,ACCOUNT_SERVER,ACCOUNT_CURRENCY,-1};
+   string cases[]={"company","server","currency","login"};
+   for(int i=0;i<ArraySize(labels);i++)
+   {
+      missingLabel=labels[i];
+      fixtureLoginNumber=missingLabel<0?0:42;
+      fakeIdentity=JournalIdentity();
+      MqlTradeRequest increase={};GuardianAttempt attempt={};
+      Check(!GuardianBegin(increase,attempt) && GuardianStatusCaption()=="Guardian: bloqueado",
+            "unknown "+cases[i]+" cannot create a fresh classic account");
+   }
+   missingLabel=ACCOUNT_SERVER;fixtureLoginNumber=42;missingValue="   ";
+   fakeIdentity=JournalIdentity();
+   Check(GuardianStatusCaption()=="Guardian: bloqueado","blank server labels are unavailable");
+   missingLabel=-1;missingValue="";
+   fakeIdentity=JournalIdentity();
+   Check(fakeIdentity==expected && GuardianStatusCaption()=="","restored metadata recovers the known unused account");
+   fakeIdentity="fixture-account";fixtureEnabled=true;
+}
+void CheckOriginRecovery()
+{
+   StartSender("lease-origin-retry");
+   bool setup=GuardianWriteRecord(guardianRoot+"mode","classic");
+   missingOriginReads=1;replyCode=401;holdMutex=true;
+   bool refused=GuardianRefresh(0) && journalRevoked && peer!=INVALID_HANDLE;
+   if(peer!=INVALID_HANDLE){FileClose(peer);peer=INVALID_HANDLE;}
+   holdMutex=false;missingOriginReads=0;
+   Check(setup && refused && PeerClassic(false),"origin lookup interruption preserves the peer hold");
+   GuardianKnownConnectorFailure();
+   journalRevoked=false;replyCode=200;guardianNextRequest=0;
+   GuardianLease lease={};
+   Check(GuardianRefresh(0) && GuardianLoad(lease)==1,
+         "one lost origin lookup cannot strand an authenticated restoration");
+   EndSender();
+
+   StartSender("lease-no-origin");
+   setup=GuardianWriteRecord(guardianRoot+"mode","classic");
+   missingOriginReads=100;
+   bool sent=GuardianRefresh(0);
+   Check(setup && sent && GuardianLoad(lease)<0 && PeerClassic(false),
+         "an unavailable origin cannot publish or confirm a grant");
+   missingOriginReads=0;GuardianKnownConnectorFailure();
+   guardianNextRequest=0;journalStorageFailed=false;
+   Check(GuardianRefresh(0) && GuardianLoad(lease)==1,
+         "a verified grant can recover after origin resolution returns");
+   EndSender();
+}
+void CheckOriginEscalation()
+{
+   StartSender("audit-origin-busy");
+   bool setup=GuardianAppend(testDevice,1,"blocked","stop") &&
+      GuardianWriteRecord(GuardianDeviceRoot(testDevice)+"audit-error","server-401");
+   journalRevoked=true;GuardianKnownConnectorFailure();journalRevoked=false;
+   bool replay=GuardianRefresh(0);
+   missingOriginReads=1;replyCode=409;holdMutex=true;
+   bool refused=GuardianFlushAudit(0) && peer!=INVALID_HANDLE;
+   if(peer!=INVALID_HANDLE){FileClose(peer);peer=INVALID_HANDLE;}
+   holdMutex=false;missingOriginReads=0;replyCode=200;guardianNextRequest=0;
+   GuardianKnownConnectorFailure();
+   Check(setup && replay && refused && GuardianRefresh(0) &&
+         !GuardianFlushAudit(GetTickCount64()+10000) && auditCalls==1 && AuditExists(),
+         "lost origin during a busy permanent refusal never replays the rejected audit");
+   EndSender();
+}
+void CheckProtectedPeer(const int change)
+{
+   StartSender("lease-peer-scope-"+IntegerToString(change));
+   string original=fixtureCase;
+   bool granted=GuardianRefresh(0);
+   int sender=journalLock;journalLock=INVALID_HANDLE;
+   GuardianClientInit();
+   MqlTradeRequest increase={};GuardianAttempt attempt={};
+   increase.action=TRADE_ACTION_PENDING;increase.type=ORDER_TYPE_BUY_LIMIT;
+   increase.symbol=_Symbol;increase.volume=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+   increase.price=SymbolInfoDouble(_Symbol,SYMBOL_BID)-100*_Point;
+   increase.sl=increase.price-100*_Point;
+   bool started=granted && GuardianBegin(increase,attempt) && attempt.protectedMode;
+   bool ready=started && (change==0 || GuardianReadyToSend(increase,attempt));
+   Check(started && ready,"protected peer prepared with the original account's grant");
+   if(ready)
+   {
+      fakeIdentity="other-account";fixtureCase="lease-foreign-peer-"+IntegerToString(change);
+      string other=runFolder+fixtureCase+"\\",value;
+      bool setup=GuardianWriteRecord(other+"mode","protected") && GuardianWriteRecord(other+"reservation","unrelated");
+      if(change==0)
+      {
+         foreignInventoryReads=0;
+         bool allowed=GuardianReadyToSend(increase,attempt);
+         Check(!allowed,"peer cannot use another account's protected mode to pass final validation");
+         Check(foreignInventoryReads==0,"peer never projects an old request against another account's inventory");
+         if(allowed)GuardianRelease(attempt);
+      }
+      else if(change==1)GuardianCancelUnsent(attempt);
+      else
+      {
+         MqlTradeResult response={};response.retcode=TRADE_RETCODE_REJECT;
+         GuardianFinish(attempt,false,response);
+      }
+      Check(setup && GuardianReadRecord(other+"reservation",value) && value=="unrelated" &&
+            !FileIsExist(other+testDevice+"\\event-sequence"),
+            "peer leaves foreign reservation and audit untouched "+IntegerToString(change));
+      fixtureCase=original;fakeIdentity="fixture-account";
+      GuardianReservation retained;bool exists=false;
+      Check(GuardianReadReservation(retained,exists) && exists && retained.state==(change==0?"prepared":"uncertain"),
+            "peer preserves original evidence "+IntegerToString(change));
+   }
+   journalLock=sender;EndSender();
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -892,6 +1101,9 @@ void OnStart()
    CheckGate("denied-after-intent",true,expirySecond+20,1,true,false);
    CheckGate("lease-lost-identity",true,0,0,false,false);
    CheckGate("lease-lost-response",true,0,0,false,true);
+   StartSender("lease-switched-response");
+   CheckGate("lease-switched-response",true,0,0,false,true);
+   EndSender();
    fixtureCase="before-delete-clock";boundaryReads=0;
    if(!GuardianWriteRecord(FixtureRoot()+"mode","protected")){Check(false,"clock fixture mode");return;}
    GuardianLease lease={};lease.issuedTick=GetTickCount64();lease.issuedWall=expirySecond-1;lease.ttl=600;
@@ -944,6 +1156,13 @@ void OnStart()
    CheckUnwritableFirstLink();
    CheckLegacyLink();
    CheckUnavailableIdentity();
+   CheckStartupIdentity(false);
+   CheckStartupIdentity(true);
+   CheckDeferredIdentity();
+   CheckAccountMetadata();
+   CheckOriginRecovery();
+   CheckOriginEscalation();
+   for(int change=0;change<3;change++)CheckProtectedPeer(change);
    for(int i=1;i<ArraySize(statuses);i++)
    {
       CheckLegacyEscalation(statuses[i],true);

@@ -8,7 +8,11 @@ string guardianAuditRecovery="";
 string guardianScanRoot="";
 int guardianScanNext=1,guardianScanCount=0;
 int guardianModeGuard=INVALID_HANDLE;
-string guardianPendingRoot="",guardianPendingDenial="",guardianPreviousDenial="";
+struct GuardianPendingDenial
+{
+   string root,origin,device,reason,prior;
+};
+GuardianPendingDenial guardianPending;
 ulong guardianNextRequest=0;
 // Only the account sender writes this negative signal. Publish it before
 // reacquiring the mutex so a busy chart cannot discard a server denial.
@@ -20,8 +24,8 @@ bool GuardianDenied(const string root)
 }
 bool GuardianSenderBlocked(const string root)
 {
-   return journalLock!=INVALID_HANDLE && root==guardianRoot &&
-          (journalRevoked || journalRejected || journalStorageFailed || guardianPendingRoot==root);
+   return journalLock!=INVALID_HANDLE && (root!=guardianRoot || guardianRoot=="" ||
+          journalRevoked || journalRejected || journalStorageFailed || guardianPending.root==root);
 }
 bool GuardianHasMode(const string root)
 {
@@ -44,7 +48,7 @@ bool GuardianHasEvidence(const string root)
       guardianStatePath="";
       if(JournalOriginValid(JournalOrigin))
       {
-         string identity=JournalIdentity();
+         string identity=GuardianIdentity();
          if(identity=="")return true;
          string scope=JournalHash(identity+"|"+JournalOrigin);
          if(scope=="")return true;
@@ -72,53 +76,60 @@ void GuardianReleaseModeGuard()
 // mode, or of the unused startup lease before the first policy arrives.
 void GuardianPersistDenial()
 {
-   string path=guardianPendingRoot+"denied",prior="";
+   string path=guardianPending.root+"denied",prior="";
+   // Never commit a denial that a verified restoration cannot attribute.
+   string origin=JournalHash(guardianPending.origin);
+   if(origin=="")origin=JournalHash(guardianPending.origin);
+   string scope=origin+"\n"+guardianPending.device+"\n";
+   string denial=guardianPending.device==""?origin+"\nstorage":scope+guardianPending.reason;
+   // Only a stronger refusal for this exact device and origin may replace
+   // a temporary one. Recheck the origin even if the first lookup failed.
+   bool sameScope=guardianPending.prior=="" || guardianPending.prior==scope+"denied";
    bool readable=!FileIsExist(path+".tmp") && (!FileIsExist(path) || GuardianReadRecord(path,prior));
    // A previous write may have succeeded but failed its readback. Never
    // overwrite a different or unreadable record when retrying.
-   if(!readable || (prior!=guardianPendingDenial &&
-      (prior!=guardianPreviousDenial || !GuardianWriteRecord(path,guardianPendingDenial))))
+   if(origin=="" || !sameScope || !readable || (prior!=denial &&
+      (prior!=guardianPending.prior || !GuardianWriteRecord(path,denial))))
    {
       if(guardianModeGuard==INVALID_HANDLE)
       {
-         string record=GuardianHasMode(guardianPendingRoot)?"mode":"lease";
-         guardianModeGuard=FileOpen(guardianPendingRoot+record,FILE_READ|FILE_BIN);
+         string record=GuardianHasMode(guardianPending.root)?"mode":"lease";
+         guardianModeGuard=FileOpen(guardianPending.root+record,FILE_READ|FILE_BIN);
       }
       if(!journalStorageFailed)Print("Guardian: no se pudo guardar el bloqueo. Revisa el almacenamiento.");
       journalStorageFailed=true;
       return;
    }
    GuardianReleaseModeGuard();
-   guardianPendingRoot="";guardianPendingDenial="";guardianPreviousDenial="";
+   ZeroMemory(guardianPending);
 }
 void GuardianPublishDenial(const int status,const bool audit=false)
 {
    guardianAuditRecovery="";
    if(status==401)journalRevoked=true;
    if(guardianRoot=="")return;
-   if(guardianPendingRoot==guardianRoot){GuardianPersistDenial();return;}
+   if(guardianPending.root==guardianRoot){GuardianPersistDenial();return;}
    bool noDevice=!JournalUuidValid(journalDevice);
    if(noDevice && !journalStorageFailed)return;
    string reason=audit && status!=401?"server-"+IntegerToString(status):"denied";
-   string path=guardianRoot+"denied",origin=JournalHash(JournalOrigin);
-   string scope=origin+"\n"+journalDevice+"\n";
    string prior="";
    if(GuardianDenied(guardianRoot))
    {
-      // Only a stronger, same-scope refusal may replace a temporary one.
-      if(reason=="denied" || !GuardianReadRecord(path,prior) || prior!=scope+"denied")return;
+      if(reason=="denied" || noDevice || !GuardianReadRecord(guardianRoot+"denied",prior) || prior=="")return;
    }
-   guardianPreviousDenial=prior;
+   guardianPending.prior=prior;
    // Unreadable state cannot supply a trusted device. Keep only the account
    // and origin scope until a valid binding is read again.
-   guardianPendingRoot=guardianRoot;
-   guardianPendingDenial=noDevice?origin+"\nstorage":scope+reason;
+   guardianPending.root=guardianRoot;
+   guardianPending.origin=JournalOrigin;
+   guardianPending.device=noDevice?"":journalDevice;
+   guardianPending.reason=reason;
    GuardianPersistDenial();
 }
 int GuardianLock()
 {
    string root=GuardianAccountRoot();
-   if(root=="")return INVALID_HANDLE;
+   if(root=="" || (journalLock!=INVALID_HANDLE && root!=guardianRoot))return INVALID_HANDLE;
    return FileOpen(root+"mutex",FILE_READ|FILE_WRITE|FILE_BIN);
 }
 bool GuardianInvalidate()
@@ -129,13 +140,17 @@ void GuardianRejectAuthorization()
 {
    // A negative response can indicate that protection was activated elsewhere.
    // Never leave a stale classic confirmation as an escape hatch.
-   if(guardianPendingRoot!=guardianRoot)GuardianWriteRecord(guardianRoot+"mode","unknown");
+   if(guardianPending.root!=guardianRoot)GuardianWriteRecord(guardianRoot+"mode","unknown");
    else if(guardianModeGuard!=INVALID_HANDLE && !GuardianHasMode(guardianRoot))return;
    GuardianInvalidate();
 }
 void GuardianKnownConnectorFailure()
 {
-   if(journalLock==INVALID_HANDLE || guardianRoot=="" || (!journalRevoked && !journalRejected && !journalStorageFailed))return;
+   if(journalLock==INVALID_HANDLE)return;
+   // A sender can acquire its Journal lock before a transient identity
+   // failure. Retry Guardian setup on the timer, never from an order.
+   if(guardianRoot=="" || guardianInstance=="")GuardianClientInit();
+   if(guardianRoot=="" || (!journalRevoked && !journalRejected && !journalStorageFailed))return;
    GuardianPublishDenial(0);
    int lock=GuardianLock();if(lock==INVALID_HANDLE)return;
    string mode;
@@ -144,13 +159,14 @@ void GuardianKnownConnectorFailure()
 }
 void GuardianClientInit()
 {
+   guardianChartIdentity=JournalEnabled?journalIdentity:"";
    guardianAuditRecovery="";
    guardianInspectedRoot="";
    guardianScanRoot="";guardianScanNext=1;guardianScanCount=0;
-   guardianRoot=GuardianAccountRoot();guardianNextRequest=0;
+   guardianRoot=GuardianAccountRoot();guardianInstance="";guardianNextRequest=0;
    if(guardianRoot=="" || journalLock==INVALID_HANDLE)return;
-   if(guardianPendingRoot==guardianRoot)GuardianPersistDenial();
-   guardianInstance=JournalHash(TerminalInfoString(TERMINAL_DATA_PATH)+"|"+JournalIdentity());
+   if(guardianPending.root==guardianRoot)GuardianPersistDenial();
+   guardianInstance=JournalHash(TerminalInfoString(TERMINAL_DATA_PATH)+"|"+journalIdentity);
    if(!GuardianHasMode(guardianRoot) && (journalDevice!="" || GuardianHasEvidence(guardianRoot)))
    {
       // Do not replace the only surviving grant with the startup placeholder.
@@ -168,12 +184,12 @@ void GuardianClientInit()
 }
 void GuardianClientShutdown()
 {
-   if(guardianPendingRoot!="" && guardianPendingRoot==guardianRoot && journalLock!=INVALID_HANDLE)
+   if(guardianPending.root!="" && guardianPending.root==guardianRoot && journalLock!=INVALID_HANDLE)
       GuardianPersistDenial();
    GuardianReleaseModeGuard();
-   if(guardianPendingRoot=="")return;
+   if(guardianPending.root=="")return;
    // Last resort on unload. Do not retain a handle beyond this instance.
-   guardianPendingRoot="";guardianPendingDenial="";guardianPreviousDenial="";
+   ZeroMemory(guardianPending);
    Print("Guardian: bloqueo sin persistir. Revisa el almacenamiento antes de operar.");
    if(guardianRoot=="" || guardianRoot!=GuardianAccountRoot() || journalLock==INVALID_HANDLE)return;
    int lock=GuardianLock();if(lock==INVALID_HANDLE)return;
@@ -195,6 +211,8 @@ bool GuardianStoreLease(const GuardianLease &lease,const string response,bool &l
    string current;
    if(guardianRoot!=GuardianAccountRoot() || journalIdentity!=JournalIdentity() ||
       !GuardianCurrentDevice(current) || current!=lease.device || current!=journalDevice)return false;
+   string origin=JournalHash(JournalOrigin);
+   if(origin=="")return false;
    string binding=guardianRoot+"account-"+lease.device,old;
    bool bound=FileIsExist(binding) || FileIsExist(binding+".tmp");
    if(bound && (!GuardianReadRecord(binding,old) || old!=lease.account))return false;
@@ -205,7 +223,7 @@ bool GuardianStoreLease(const GuardianLease &lease,const string response,bool &l
       string parts[];
       if(!GuardianReadRecord(guardianRoot+"denied",value))return false;
       int n=StringSplit(value,10,parts);
-      if(n<2 || StringLen(parts[0])!=64 || parts[0]!=JournalHash(JournalOrigin))return false;
+      if(n<2 || StringLen(parts[0])!=64 || parts[0]!=origin)return false;
       if(!(n==2 && parts[1]=="storage") && !(n==3 && JournalUuidValid(parts[1])))return false;
       // A refused event stays with its original device, even if the device
       // has since been replaced. Never overwrite another error.
@@ -241,7 +259,7 @@ bool GuardianStoreLease(const GuardianLease &lease,const string response,bool &l
          // Storage-only and previous-device holds have been validated above.
          // Bind this replay to the current authenticated device so a new
          // permanent refusal can supersede its temporary hold.
-         string scope=JournalHash(JournalOrigin)+"\n"+current+"\ndenied";
+         string scope=origin+"\n"+current+"\ndenied";
          if(value!=scope && !GuardianWriteRecord(guardianRoot+"denied",scope))legacyReplay=false;
       }
       return false;
@@ -249,7 +267,7 @@ bool GuardianStoreLease(const GuardianLease &lease,const string response,bool &l
    // Durable protected marker precedes authorization. Never remove this marker
    // merely because the connector was disabled or a transport request failed.
    if(!GuardianWriteRecord(guardianRoot+"mode",lease.enabled?"protected":"classic"))return false;
-   string record=JournalHash(JournalOrigin)+"\n"+JournalUInt(lease.issuedTick)+"\n"+
+   string record=origin+"\n"+JournalUInt(lease.issuedTick)+"\n"+
       JournalUInt(lease.issuedWall)+"\n"+JournalCompact(response);
    if(!GuardianWriteRecord(guardianRoot+"lease",record))return false;
    return !denied || FileDelete(guardianRoot+"denied");
@@ -311,7 +329,7 @@ bool GuardianRefresh(const ulong now)
 bool GuardianCurrentDevice(string &device)
 {
    device="";if(!JournalOriginValid(JournalOrigin))return false;
-   string identity=JournalIdentity();
+   string identity=GuardianIdentity();
    if(identity=="")return false;
    if(!JournalEnabled)
    {
@@ -335,7 +353,7 @@ int GuardianLoad(GuardianLease &lease)
    if(mode=="classic")return 0; // confirmed classic does not depend on network availability
    if(!JournalEnabled)return -1;
    if(!GuardianReadRecord(root+"lease",record) || StringSplit(record,10,fields)!=4 ||
-      fields[0]!=JournalHash(JournalOrigin))return -1;
+      fields[0]=="" || fields[0]!=JournalHash(JournalOrigin))return -1;
    ulong tick=0,wall=0,seq=0;
    if(!JournalParseUInt(fields[1],tick) || !JournalParseUInt(fields[2],wall) ||
       !JournalParseUInt(JournalField(fields[3],"sequence"),seq))return -1;

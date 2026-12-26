@@ -70,9 +70,21 @@ bool GuardianParseLease(const string json,const string account,const string devi
    out.issuedTick=requestTick;out.issuedWall=requestWall;out.issuedServer=issued;out.expiresServer=expires;
    return GuardianLeaseFresh(out,GetTickCount64(),(ulong)TimeGMT());
 }
+// A chart, including a non-sender, keeps one identity until account
+// reinitialization. An interruption must not redirect an in-flight attempt.
+string guardianChartIdentity="";
+string GuardianIdentity()
+{
+   string identity=JournalIdentity();
+   if(identity=="" || (journalLock!=INVALID_HANDLE && identity!=journalIdentity))return "";
+   if(guardianChartIdentity=="")guardianChartIdentity=identity;
+   return guardianChartIdentity==identity?identity:"";
+}
 string GuardianAccountRoot()
 {
-   string identity=JournalIdentity();return identity==""?"":"CSJ\\acct-"+identity+"\\guardian\\";
+   string identity=GuardianIdentity();
+   if(identity=="")return "";
+   return "CSJ\\acct-"+identity+"\\guardian\\";
 }
 // Checksum detects interrupted/corrupted local data, not malicious tampering.
 bool GuardianWriteRecord(const string path,const string value)

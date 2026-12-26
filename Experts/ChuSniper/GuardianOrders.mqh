@@ -413,6 +413,10 @@ bool GuardianReadyToSend(const MqlTradeRequest &request,GuardianAttempt &a,const
       bool access=GuardianAccessCurrent(false,a.linked);
       return ChuRequireEntryLicense() && access;
    }
+   // Do not project a prepared request against another account's inventory.
+   // Leave the original record for recovery under the original identity.
+   if(GuardianAccountRoot()=="")
+   {csmPanelStatus="Guardian: bloqueado";panelDirty=true;GuardianRelease(a);return false;}
    GuardianExposure rows[];string fingerprint;GuardianFact facts[];double risk=0,realized=0,equity=0;
    bool valid=GuardianLeaseFresh(a.lease,GetTickCount64(),(ulong)TimeGMT()) &&
       TerminalInfoInteger(TERMINAL_CONNECTED) && GuardianInventory(rows,fingerprint) &&
