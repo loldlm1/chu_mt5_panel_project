@@ -19,9 +19,9 @@ licensing behavior are unchanged. No order execution is exposed by Journal.
    default is unknown. Never apply today's offset to older records. Resolve
    remaining unknowns in Journal. UTC for equity snapshots comes from the
    terminal host clock; ensure it is synchronized.
-5. Revoke a device in Journal before replacing it. On a rejected token, enter a
-   new pairing code; the old device's packets are preserved, not re-labelled.
-   If pairing succeeded but its response was lost, revoke and pair again.
+5. Revoke a device in Journal before replacing it. The old device's packets
+   stay with that device. If pairing succeeded but its response was lost,
+   verify the linked device in Journal, revoke it and pair again.
 
 ## Identify the sender
 
@@ -45,10 +45,20 @@ history in Journal. Reconcile activity during the gap. If the chart still
 cannot send, check file access and the Experts log. Preserve the private
 files and never copy credentials between charts or origins.
 
-**Journal: acceso rechazado** means the device credential was refused.
-Verify revocation in Journal and reconcile earlier facts before using a new
-single-use pairing code in F7. Clear the consumed code. For **revisa
-archivos** or **revisa cola rechazada**, preserve the private state and
+**Journal: acceso rechazado** can mean either suspension or revocation.
+Check the account and device in Journal before acting.
+
+- If archived, restore the account first. If the device is still active,
+  keep its original origin and leave the pairing code blank. When safe,
+  apply the off/on sequence above on the sender. Verify the same device,
+  fresh heartbeat, acknowledged history and Guardian status.
+- If revocation is confirmed, restoring the account cannot restore that
+  device. Reconcile earlier facts before using a new single-use pairing
+  code in F7. Clear the consumed code and verify the replacement device.
+- If you cannot confirm either condition, preserve the files and investigate
+  the refusal before changing credentials.
+
+For **revisa archivos** or **revisa cola rechazada**, preserve the private state and
 queue. Check file access and the Experts log before attempting recovery.
 Changing senders does not resolve a rejected packet.
 

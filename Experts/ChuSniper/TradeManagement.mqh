@@ -62,7 +62,7 @@ int ApplyResolvedStop(const ulong ticket,const double wanted,const bool allowExa
       if(!UnchangedProtection(ticket,dir,candidate.volume,oldSL,oldTP) ||
          (ulong)PositionGetInteger(POSITION_MAGIC)!=candidate.magic ||
          (guard.protectedMode && (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=guard.reservation.positionIdentifier) ||
-         !(guard.protectedMode?GuardianSubmissionCurrent(guard.lease):ChuRequireEntryLicense()))
+         !(guard.protectedMode?GuardianSubmissionCurrent(guard.lease):GuardianAccessCurrent(false,guard.linked) && ChuRequireEntryLicense()))
       {GuardianCancelUnsent(guard);return -1;}
    }
    bool modified=trade.PositionModify(ticket,level,oldTP);

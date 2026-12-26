@@ -12,7 +12,8 @@ bool FixtureState(){deviceReads++;return stateReadable;}
 bool FixtureExists(string path){return false;}
 int FixtureInfo(ENUM_MQL_INFO_INTEGER key){return key==MQL_TESTER && testerMode?1:0;}
 int FixtureHttp(string origin,string endpoint,string token,string body,string &response)
-{httpCalls++;return endpoint=="sync/heartbeat"?401:-1;}
+{httpCalls++;return endpoint=="sync/heartbeat" || endpoint=="sync/events"?401:-1;}
+bool FixturePacket(JournalPacket &packet){packet.endpoint="sync/events";return true;}
 #define JournalEnabled reporting
 #define JournalOrigin fixtureOrigin
 #define FileOpen FixtureOpen
@@ -20,6 +21,7 @@ int FixtureHttp(string origin,string endpoint,string token,string body,string &r
 #define JournalLoadState FixtureState
 #define FileIsExist FixtureExists
 #define JournalHttp FixtureHttp
+#define JournalReadPacket FixturePacket
 #define MQLInfoInteger FixtureInfo
 #include "../Experts/ChuSniper/JournalConnector.mqh"
 #undef MQLInfoInteger
@@ -30,6 +32,13 @@ int FixtureHttp(string origin,string endpoint,string token,string body,string &r
 #undef JournalLoadState
 #undef FileIsExist
 #undef JournalHttp
+#undef JournalReadPacket
+#include "../Experts/ChuSniper/GuardianLease.mqh"
+// Redirect all Guardian reads and the account mutex to this script's
+// private scope, including on terminals with a retained protection marker.
+string panelGuardianRoot="";
+string FixtureGuardianRoot(){return panelGuardianRoot;}
+#define GuardianAccountRoot FixtureGuardianRoot
 
 // Simulate timer registration and keep chart settings unchanged. The script
 // never installs the EA's event handlers or submits a broker action.
@@ -102,6 +111,7 @@ bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const
 #undef OnTimer
 #undef OnChartEvent
 #undef OnTradeTransaction
+#undef GuardianAccountRoot
 
 long FixturePositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 {return key==POSITION_MAGIC?(long)Magic:POSITION_TYPE_BUY;}
@@ -516,9 +526,16 @@ void CheckSecondary()
    Check(httpCalls==1 && journalRevoked && StringFind(PanelInputText("journal"),"acceso rechazado")>=0 &&
          StringFind(JournalHelp(),"revocacion")>=0 && StringFind(JournalHelp(),"concilia")>=0 &&
          StringFind(JournalHelp(),"F7")>=0,"token rejection explains reconciliation before re-pairing");
+   Check(StringFind(JournalHelp(),"Archivada")>=0 && StringFind(JournalHelp(),"restaura")>=0 &&
+         StringFind(JournalHelp(),"sin codigo")>=0,"archive permits same-device recovery before considering replacement");
    JournalShutdown();JournalInit();RenderPanel();
    Check(!journalRevoked && StringFind(PanelInputText("journal"),"emisor local")>=0 &&
          StringFind(JournalHelp(),"revocacion")==-1,"new initialization clears rejected access guidance");
+   ArrayResize(journalQueueFiles,1);journalQueueFiles[0]="synthetic.packet";
+   JournalSendQueued(0);RenderPanel();
+   Check(httpCalls==2 && journalRevoked && ArraySize(journalQueueFiles)==1 &&
+         journalQueueFiles[0]=="synthetic.packet" && StringFind(JournalHelp(),"Archivada")>=0,
+         "event denial retains packet and gives the same archive guidance");
    JournalShutdown();stateReadable=false;JournalInit();RenderPanel();
    Check(journalStorageFailed && StringFind(PanelInputText("journal"),"archivos")>=0 &&
          StringFind(JournalHelp(),"Conserva")>=0,"storage failure preserves files and clears token notice");
@@ -528,6 +545,19 @@ void CheckSecondary()
    JournalShutdown();reporting=false;JournalInit();RenderPanel();
    Check(lockCloses==4 && !PanelControlVisible("journal") && !journalRejected && !journalRevoked,
          "only acquired locks closed and opt-out resets errors");
+}
+void CheckIsolatedGuardian()
+{
+   panelGuardianRoot=StringFormat("SJ007_T02_PanelGuard_%I64u_%I64u\\",GetTickCount64(),GetMicrosecondCount());
+   if(GuardianReservationPath()!=panelGuardianRoot+"reservation" || FileIsExist(panelGuardianRoot+"mode"))
+   {Check(false,"unsafe Guardian panel fixture");return;}
+   Print("Panel Guardian fixture folder: ",panelGuardianRoot);
+   bool written=GuardianWriteRecord(panelGuardianRoot+"mode","unknown");
+   csmPanelStatus="License Required";RenderPanel();
+   Check(written && PanelInputText("status")=="Guardian: bloqueado | License Required",
+         "isolated retained marker preserves combined protection and licensing");
+   panelGuardianRoot="";RenderPanel();
+   Check(PanelInputText("status")=="License Required","isolated clean chart has no retained status");
 }
 void OnStart()
 {
@@ -577,6 +607,7 @@ void OnStart()
    CheckLayout();
    CheckProjectionDrag();
    CheckSecondary();
+   CheckIsolatedGuardian();
    ObjectsDeleteAll(0,panelObjectPrefix);
    Print("Panel status fixture failures: ",statusFailures);
 }

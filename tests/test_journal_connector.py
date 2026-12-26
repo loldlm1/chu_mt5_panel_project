@@ -72,6 +72,9 @@ class ConnectorSourceTests(unittest.TestCase):
         self.assertEqual(ea.count(start), 1)
         self.assertEqual(ea.count(stop), 1)
         self.assertLess(ea.index(start), ea.index('ApplyPandoraChartStyle('))
+        cleanup = '   GuardianClientShutdown();\n   JournalShutdown();'
+        self.assertEqual(ea.count(cleanup), 1)
+        ea = ea.replace(cleanup, '   JournalShutdown();')
         ea = ea.replace(start, '').replace(stop, '   EventKillTimer();')
         ea = ea.replace('   GuardianClientInit();\n', '   GuardianClientInit();\n   EventSetMillisecondTimer(250);\n')
         for hook in ('#include "ChuSniper/GuardianOrders.mqh"\n', '   GuardianClientInit();\n', '   GuardianKnownConnectorFailure();\n   GuardianRecoverOnTimer(now);\n   GuardianFlushDeferredAudit();\n   GuardianObserveExternal(now);\n   GuardianPublishConsumption(now);\n   if(GuardianRefresh(now)) return;\n   if(GuardianFlushAudit(now)) return;\n', '   JournalTimer();\n   GuardianKnownConnectorFailure();\n'):

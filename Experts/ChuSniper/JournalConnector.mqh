@@ -10,6 +10,7 @@ JournalHint journalHints[JOURNAL_HINTS];
 int journalHintHead=0,journalHintCount=0;
 bool journalGap=false,journalLostHint=false,journalHintsDirty=false,journalRevoked=false,journalRejected=false;
 bool journalShowRole=false;
+bool journalAuditIncomplete=false;
 string journalIdentity="",journalError="";
 ulong journalNextHttp=0,journalHeartbeatAt=0,journalSnapshotAt=0,journalLiveAt=0,journalAuditAt=0;
 int journalBackoff=5,journalEpoch=0;
@@ -28,7 +29,7 @@ string JournalIdentity()
 }
 void JournalInit()
 {
-   journalShowRole=false;
+   journalShowRole=false;journalAuditIncomplete=false;
    journalIdentity="";journalIdeaRoot="";journalRoot="";journalDevice="";journalToken="";journalCodeHash="";
    journalVersion=0;journalHistoryStart=0;journalCursor=0;journalAuditCursor=0;journalStorageFailed=false;
    journalHintHead=0;journalHintCount=0;journalGap=false;journalLostHint=false;journalHintsDirty=false;journalRevoked=false;journalRejected=false;journalError="";
@@ -75,14 +76,19 @@ string JournalRoleCaption(string &hint)
    }
    if(journalRevoked)
    {
-      hint="Verifica la revocacion en Journal y concilia los datos anteriores.\n"
-           "Solo entonces usa un codigo nuevo en F7.";
+      hint="Archivada: restaura y aplica JournalEnabled false/true sin codigo.\n"
+           "Si confirmas revocacion, concilia. F7: codigo nuevo.";
       return "Journal: acceso rechazado | ver ayuda";
    }
    if(journalRejected)
    {
       hint="Conserva la cola. Revisa el registro Experts y el historial de Journal antes de reintentar.";
       return "Journal: revisa cola rechazada";
+   }
+   if(journalAuditIncomplete)
+   {
+      hint="Conserva CSJ. Faltan eventos o acuses antiguos. Concilia el historial de Guardian antes de operar.";
+      return "Journal: auditoria incompleta";
    }
    hint="Este grafico tiene el turno de envio. Verifica la conexion y el historial en Journal.";
    return "Journal: emisor local";
@@ -170,9 +176,12 @@ bool JournalPair(const ulong now)
    if(basis<=86400){JournalFailure(now,"transport");return false;}
    // Old device packets remain on disk, never relabelled with another token.
    journalDevice=device;journalToken=token;journalCodeHash=hash;journalVersion=0;
+   // Neither a new link nor a new device inherits a classic confirmation.
+   // Publish the hold before making this device visible to other charts.
+   GuardianPublishDenial(0);
    journalHistoryStart=basis-86400;journalCursor=journalHistoryStart;journalAuditCursor=journalHistoryStart;
    if(!JournalSaveState() || !JournalLoadQueue()){journalStorageFailed=true;return false;}
-   journalRevoked=false;journalRejected=false;journalError="";journalWindowStart=0;journalLivePhase=0;
+   journalRevoked=false;journalRejected=false;journalAuditIncomplete=false;journalError="";journalWindowStart=0;journalLivePhase=0;
    journalHeartbeatAt=0;journalSnapshotAt=0;journalLiveAt=0;journalAuditAt=0;
    JournalSuccess(now);Print("Journal: device paired; clear pairing code from EA inputs");return true;
 }
@@ -209,7 +218,7 @@ bool JournalSendQueued(const ulong now)
    JournalPacket p;
    if(!JournalReadPacket(p)) return false;
    string response;int code=JournalHttp(JournalOrigin,p.endpoint,journalToken,p.body,response);
-   if(code==401){journalRevoked=true;journalError="transport";Print("Journal: device token rejected; pair a new device explicitly");return true;}
+   if(code==401){journalRevoked=true;journalError="transport";Print("Journal: access refused. Check archive or revocation before pairing.");return true;}
    if(code==409 || code==422 || code==413){journalRejected=true;journalError="transport";Print("Journal: server rejected queued packet; retained for recovery, HTTP ",code);return true;}
    if(code!=200 || !JournalAckMatches(response,p.ids,p.checkpoint,p.endpoint=="sync/snapshots"))
    {JournalFailure(now,"transport");return true;}
@@ -311,7 +320,7 @@ bool JournalHeartbeat(const ulong now)
    string body="{\"protocol\":1,\"status\":"+JournalQuote(status)+",\"pending\":"+IntegerToString(ArraySize(journalQueueFiles)+journalHintCount)+
       ",\"error\":"+(error==""?"null":JournalQuote(error))+"}";
    string response;int code=JournalHttp(JournalOrigin,"sync/heartbeat",journalToken,body,response);
-   if(code==401){journalRevoked=true;Print("Journal: device token rejected");return true;}
+   if(code==401){journalRevoked=true;Print("Journal: access refused. Check archive or revocation before pairing.");return true;}
    if(code!=200 || JournalField(response,"protocol")!="1" || JournalField(response,"ok")!="true") JournalFailure(now,"transport");
    else {JournalSuccess(now);journalHeartbeatAt=now+30000;}
    return true;

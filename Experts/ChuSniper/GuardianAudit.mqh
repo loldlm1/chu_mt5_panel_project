@@ -29,7 +29,8 @@ bool GuardianAppend(const string device,const ulong policy,const string kind,con
                     const double limit=-1,const double observed=-1,const ulong leaseSequence=0,const string metrics="",const string occurred="")
 {
    string root=GuardianDeviceRoot(device),names[],value;
-   if(root=="" || FileIsExist(root+"audit-error") || !GuardianAuditFiles(root,names) || ArraySize(names)>=GUARDIAN_OUTBOX_LIMIT)return false;
+   if(root=="" || FileIsExist(root+"audit-error") || FileIsExist(root+"audit-error.tmp") ||
+      !GuardianAuditFiles(root,names) || ArraySize(names)>=GUARDIAN_OUTBOX_LIMIT)return false;
    ulong sequence=0;string path=root+"event-sequence";
    if(FileIsExist(path) || FileIsExist(path+".tmp"))
       if(!GuardianReadRecord(path,value) || !JournalParseUInt(value,sequence))return false;
@@ -223,30 +224,93 @@ void GuardianObserveExternal(const ulong now)
    if(!ok)Print("Guardian: external observation incomplete; retrying");
    FileClose(lock);
 }
+bool GuardianLegacyEvent(const string name,const string id,const string body)
+{
+   ulong sequence=0;
+   string items[];
+   return JournalParseUInt(StringSubstr(name,6,20),sequence) && sequence>0 &&
+      id==JournalQuote("guardian-"+JournalUInt(sequence)) && JournalField(body,"protocol")=="1" &&
+      GuardianArray(JournalField(body,"events"),items) && ArraySize(items)==1 &&
+      JournalField(items[0],"event_id")==id && JournalField(items[0],"sequence")==JournalUInt(sequence);
+}
+// A legacy server-401 marker did not retain the denied event ID. There is
+// no local ACK cursor. Require every immutable event starting at 1 before
+// replaying the head. Validate at most one page per timer under the mutex.
+// -1 incomplete evidence, 0 more pages, 1 complete chain.
+int GuardianLegacyChain(const string root,const int count)
+{
+   string record;ulong last=0;
+   if(count<1 || !GuardianReadRecord(root+"event-sequence",record) ||
+      !JournalParseUInt(record,last) || last!=(ulong)count)return -1;
+   if(guardianScanRoot!=root || guardianScanCount!=count)
+   {
+      guardianScanRoot=root;guardianScanCount=count;guardianScanNext=1;
+   }
+   for(int i=0;i<JOURNAL_PAGE && guardianScanNext<=count;i++,guardianScanNext++)
+   {
+      string name=StringFormat("event-%020I64u.json",(ulong)guardianScanNext),fields[];
+      if(!GuardianReadRecord(root+name,record) || StringSplit(record,10,fields)!=2 ||
+         !GuardianLegacyEvent(name,fields[0],fields[1]))return -1;
+   }
+   if(guardianScanNext<=count)return 0;
+   guardianScanNext=1;return 1;
+}
 bool GuardianFlushAudit(const ulong now)
 {
-   if(journalLock==INVALID_HANDLE || journalToken=="" || journalRevoked || journalRejected || now<guardianNextAudit)return false;
+   if(journalLock==INVALID_HANDLE || journalToken=="" || journalRevoked || journalRejected || journalStorageFailed ||
+      now<guardianNextAudit || journalIdentity!=JournalIdentity() || guardianRoot!=GuardianAccountRoot())return false;
    guardianNextAudit=now+1000;
    int lock=GuardianLock();if(lock==INVALID_HANDLE)return false;
    string root=GuardianDeviceRoot(journalDevice),names[],record,fields[];
-   if(root=="" || FileIsExist(root+"audit-error")){FileClose(lock);return false;}
+   string marker=root+"audit-error",error,device;
+   bool legacy=FileIsExist(marker) || FileIsExist(marker+".tmp");
+   if(root=="" || !GuardianCurrentDevice(device) || device!=journalDevice ||
+      (legacy && (guardianAuditRecovery!=device || !GuardianReadRecord(marker,error) || error!="server-401")) ||
+      (!legacy && GuardianDenied(guardianRoot))){FileClose(lock);return false;}
    if(!GuardianAuditFiles(root,names))
-   {GuardianWriteRecord(root+"audit-error","inventory");GuardianInvalidate();FileClose(lock);return false;}
+   {
+      if(legacy)journalAuditIncomplete=true;
+      else GuardianWriteRecord(marker,"inventory");
+      GuardianInvalidate();FileClose(lock);return false;
+   }
+   if(legacy)
+   {
+      int chain=GuardianLegacyChain(root,ArraySize(names));
+      if(chain<0){journalAuditIncomplete=true;guardianScanNext=1;}
+      if(chain!=1){FileClose(lock);return false;}
+   }
    if(ArraySize(names)==0){FileClose(lock);return false;}
    int oldest=0;for(int i=1;i<ArraySize(names);i++)if(StringCompare(names[i],names[oldest])<0)oldest=i;
    string path=root+names[oldest];
    if(!GuardianReadRecord(path,record) || StringSplit(record,10,fields)!=2)
-   {GuardianWriteRecord(root+"audit-error","checksum");GuardianInvalidate();FileClose(lock);return false;}
+   {if(!legacy)GuardianWriteRecord(marker,"checksum");GuardianInvalidate();FileClose(lock);return false;}
+   if(legacy && !GuardianLegacyEvent(names[oldest],fields[0],fields[1])){FileClose(lock);return false;}
    FileClose(lock);
    string reply;int status=JournalHttp(JournalOrigin,"guardian/events",journalToken,fields[1],reply);
+   bool denied=status==401 || status==409 || status==422 || status==413;
+   if(denied)GuardianPublishDenial(status,true);
    lock=GuardianLock();if(lock==INVALID_HANDLE)return true;
-   if(status==401 || status==409 || status==422 || status==413)
-   {GuardianWriteRecord(root+"audit-error","server-"+IntegerToString(status));GuardianInvalidate();if(status==401)journalRevoked=true;}
+   string active;
+   if(root!=GuardianDeviceRoot(journalDevice) || !GuardianCurrentDevice(active) || active!=device)
+   {GuardianRejectAuthorization();FileClose(lock);return true;}
+   if(denied)
+   {
+      if(status!=401 && !FileIsExist(marker) && !FileIsExist(marker+".tmp"))
+         GuardianWriteRecord(marker,"server-"+IntegerToString(status));
+      GuardianRejectAuthorization();
+   }
    else if(status==200 && JournalField(reply,"protocol")=="1" && JournalField(reply,"ack")=="["+fields[0]+"]")
    {
       string current;
-      if(!GuardianReadRecord(path,current) || current!=record || !FileDelete(path))
-      {GuardianWriteRecord(root+"audit-error","ack-persistence");GuardianInvalidate();}
+      if(!GuardianReadRecord(path,current) || current!=record ||
+         (legacy && (!GuardianReadRecord(marker,error) || error!="server-401" || !FileDelete(marker))) ||
+         !FileDelete(path))
+      {
+         if(!FileIsExist(marker) && !FileIsExist(marker+".tmp"))GuardianWriteRecord(marker,"ack-persistence");
+         GuardianInvalidate();
+      }
+      else if(legacy)journalAuditIncomplete=false;
+      if(legacy){guardianAuditRecovery="";guardianNextRequest=0;}
    }
    else guardianNextAudit=GetTickCount64()+5000;
    ulong next=GetTickCount64()+1000;if(guardianNextAudit<next)guardianNextAudit=next;

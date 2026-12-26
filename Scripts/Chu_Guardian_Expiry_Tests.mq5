@@ -1,8 +1,41 @@
 #property strict
 #include <Trade/Trade.mqh>
 #include "../Experts/ChuSniper/State.mqh"
+#include "../Experts/ChuSniper/JournalFacts.mqh"
+// The outer demo guard remains real. A stored test lease uses only the
+// synthetic broker identity seen by its matching parser.
+string FixtureLabel(const ENUM_ACCOUNT_INFO_STRING key)
+{
+   if(key==ACCOUNT_COMPANY)return "Example Demo";
+   if(key==ACCOUNT_SERVER)return "Example-Server";
+   if(key==ACCOUNT_CURRENCY)return "USD";
+   return "";
+}
+long FixtureLogin(const ENUM_ACCOUNT_INFO_INTEGER key){return key==ACCOUNT_LOGIN?42:0;}
+string syntheticCode="",pairDevice="";
+int pairStatus=201;
+bool PairState(){return true;}
+int PairHttp(string origin,string endpoint,string token,string body,string &reply)
+{
+   if(endpoint!="pair")return -1;
+   reply="{\"protocol\":1,\"account_id\":\"00000000-0000-0000-0000-000000000002\",\"device_id\":"+
+      JournalQuote(pairDevice)+",\"token\":"+JournalQuote(syntheticCode)+",\"history_start\":\"2026-12-01\"}";
+   return pairStatus;
+}
+#define AccountInfoString FixtureLabel
+#define AccountInfoInteger FixtureLogin
+#define JournalHttp PairHttp
+#define JournalPairingCode syntheticCode
+#define JournalSaveState PairState
+#define JournalLoadQueue PairState
 #include "../Experts/ChuSniper/JournalConnector.mqh"
+#undef JournalLoadQueue
+#undef JournalSaveState
+#undef JournalPairingCode
+#undef JournalHttp
 #include "../Experts/ChuSniper/GuardianLease.mqh"
+#undef AccountInfoInteger
+#undef AccountInfoString
 
 // No trade calls. Use a new Files subtree and a script-local clock that crosses
 // the expiry second only after the send-intent audit is on disk.
@@ -12,18 +45,112 @@ string runFolder,fixtureCase;
 string FixtureRoot(){return runFolder+fixtureCase+"\\";}
 bool AuditExists(){return FileIsExist(FixtureRoot()+testDevice+"\\event-00000000000000000001.json");}
 int boundaryReads=0;
+const string testAccount="00000000-0000-0000-0000-000000000002";
+const string newerDevice="00000000-0000-0000-0000-000000000003";
+int peer=INVALID_HANDLE,replyCode=200;
+bool holdMutex=false,badReply=false,rotateDuringHttp=false;
+bool failDenialWrite=false;
+bool failModeWrite=false,failLeaseWrite=false;
+bool interruptedState=false;
+string legacyState="",fakeIdentity="fixture-account";
+int stateReads=0;
+bool publishDuringRead=false,foreignAccount=false;
+bool publishModeDuringRead=false;
+int fixturePolicy=1;
+int auditCalls=0;
+string fixtureDevice=testDevice,fixtureInstance="";
 datetime FixtureNow()
 {
+   if(StringFind(fixtureCase,"lease-")==0 && fixtureCase!="lease-expired")return TimeGMT();
+   if(StringFind(fixtureCase,"audit-")==0)return TimeGMT();
    if(fixtureCase=="before-delete-clock" || (fixtureCase=="after-intent-clock" && AuditExists()))
       return (datetime)(++boundaryReads==1?expirySecond-1:expirySecond);
    return (datetime)(AuditExists()?expirySecond:expirySecond-1);
 }
+bool FixtureRead(const string path,string &value,const int limit=128*1024)
+{
+   if(StringFind(path,"CSJ\\sync-")!=0)return false;
+   stateReads++;
+   string record=fixtureDevice+"\nfixture\nfixture\n1\n1\n1\n1";
+   value=JournalHash(record)+"\n"+record;
+   return true;
+}
+bool FixtureWrite(const string path,const string value)
+{
+   if(failDenialWrite && path==FixtureRoot()+"denied")return false;
+   if(failModeWrite && path==FixtureRoot()+"mode")return false;
+   if(failLeaseWrite && path==FixtureRoot()+"lease")return false;
+   if(fixtureCase=="denied-after-intent" && path==FixtureRoot()+testDevice+"\\event-00000000000000000001.json")
+      GuardianWriteRecord(FixtureRoot()+"mode","unknown");
+   return GuardianWriteRecord(path,value);
+}
+bool FixtureExists(const string path)
+{
+   if(StringFind(path,"CSJ\\sync-")==0)return interruptedState || path==legacyState;
+   if(publishModeDuringRead && path==FixtureRoot()+"mode")
+   {
+      bool exists=FileIsExist(path);
+      publishModeDuringRead=false;
+      FileMove(path+".tmp",0,path,FILE_REWRITE);
+      return exists;
+   }
+   if(publishDuringRead && path==FixtureRoot()+"denied")
+   {
+      bool exists=FileIsExist(path);
+      publishDuringRead=false;
+      FileMove(path+".tmp",0,path,FILE_REWRITE);
+      return exists;
+   }
+   return FileIsExist(path);
+}
+string FixtureLease(const ulong sequence,const bool active)
+{
+   ulong now=(ulong)FixtureNow();
+   return "{\"protocol\":1,\"account_id\":"+JournalQuote(foreignAccount?newerDevice:testAccount)+",\"device_id\":"+JournalQuote(journalDevice)+
+      ",\"instance_id\":"+JournalQuote(fixtureInstance)+",\"sequence\":"+JournalUInt(sequence)+",\"policy_version\":"+IntegerToString(fixturePolicy)+","+
+      (active?"\"enabled\":true,\"rules\":[],\"ttl_seconds\":60,":"\"enabled\":false,\"rules\":[],\"ttl_seconds\":0,")+
+      "\"issued_epoch\":"+JournalQuote(JournalUInt(now))+",\"expires_epoch\":"+(active?JournalQuote(JournalUInt(now+60)):"null")+
+      ",\"broker_account\":{\"broker\":\"Example Demo\",\"server\":\"Example-Server\",\"login\":\"42\",\"currency\":\"USD\"}}";
+}
+int FixtureHttp(const string origin,const string endpoint,const string token,const string body,string &reply)
+{
+   if(holdMutex)peer=FileOpen(FixtureRoot()+"mutex",FILE_READ|FILE_WRITE|FILE_BIN);
+   if(rotateDuringHttp)fixtureDevice=newerDevice;
+   if(endpoint=="guardian/lease")reply=FixtureLease((ulong)StringToInteger(JournalField(body,"sequence")),true);
+   else
+   {
+      auditCalls++;
+      reply="{\"protocol\":1,\"ack\":[\"guardian-1\"]}";
+   }
+   if(badReply)reply="{}";
+   return replyCode;
+}
+bool fixtureEnabled=true;
+string fixtureOrigin="https://example.invalid";
+string FixtureIdentity(){return fakeIdentity;}
+string FixtureTerminal(const ENUM_TERMINAL_INFO_STRING key){return "fixture-terminal";}
+#define JournalIdentity FixtureIdentity
+#define TerminalInfoString FixtureTerminal
+#define JournalHttp FixtureHttp
+#define FileIsExist FixtureExists
+#define GuardianWriteRecord FixtureWrite
+#define JournalReadText FixtureRead
+#define JournalEnabled fixtureEnabled
+#define JournalOrigin fixtureOrigin
 #define GuardianAccountRoot FixtureRoot
 #define TimeGMT FixtureNow
 #include "../Experts/ChuSniper/LicenseRuntime.mqh"
 #include "../Experts/ChuSniper/GuardianOrders.mqh"
 #undef TimeGMT
 #undef GuardianAccountRoot
+#undef JournalOrigin
+#undef JournalEnabled
+#undef JournalReadText
+#undef JournalHttp
+#undef FileIsExist
+#undef GuardianWriteRecord
+#undef JournalIdentity
+#undef TerminalInfoString
 
 int failures=0;
 void Check(const bool ok,const string label)
@@ -35,6 +162,8 @@ void CheckGate(const string label,const bool protect,const ulong expiry,
                const ulong replaced,const bool deleted,const bool expected)
 {
    fixtureCase=label;
+   if(!GuardianWriteRecord(FixtureRoot()+"mode",protect?"protected":"classic"))
+   {Check(false,"isolated mode fixture");return;}
    if(GuardianReservationPath()!=FixtureRoot()+"reservation" || GuardianDeviceRoot(testDevice)!=FixtureRoot()+testDevice+"\\" ||
       FileIsExist(GuardianReservationPath()) || AuditExists())
    {Check(false,"unsafe fixture path");return;}
@@ -73,7 +202,9 @@ void CheckGate(const string label,const bool protect,const ulong expiry,
    bool allowed=GuardianReadyToSend(candidate,a,replaced,deleted);
    if(label=="after-intent-clock")Check(allowed && boundaryReads==1,"one post-intent clock sample");
    bool ok=allowed==expected && AuditExists()==protect;
-   if(!expected)
+   if(label=="denied-after-intent")
+      ok=ok && chuLicenseStatus==CHU_LICENSE_VALID && csmPanelStatus=="Guardian: bloqueado";
+   else if(!expected)
       ok=ok && (label=="lease-expired"?
          (chuLicenseStatus==CHU_LICENSE_VALID && csmPanelStatus=="Guardian: expired"):
          (chuLicenseStatus==CHU_LICENSE_EXPIRED && csmPanelStatus==ChuLicenseCaption(CHU_LICENSE_EXPIRED)));
@@ -87,6 +218,593 @@ void CheckGate(const string label,const bool protect,const ulong expiry,
             StringFind(event,"\"reason\":\""+reason+"\"")>=0,label+" audit reason");
    }
    Check(ok,label);
+}
+void StartSender(const string label)
+{
+   fixtureCase=label;
+   guardianRoot=FixtureRoot();journalIdentity=FixtureIdentity();journalDevice=fixtureDevice=testDevice;
+   journalToken="synthetic";journalRevoked=false;journalRejected=false;journalStorageFailed=false;
+   guardianInstance=fixtureInstance=JournalHash("fixture-terminal|fixture-account");
+   guardianNextRequest=guardianNextAudit=0;
+   guardianAuditRecovery="";guardianScanRoot="";guardianScanNext=1;guardianScanCount=0;
+   journalAuditIncomplete=false;
+   journalLock=FileOpen(guardianRoot+"sender",FILE_READ|FILE_WRITE|FILE_BIN);
+   holdMutex=badReply=rotateDuringHttp=false;replyCode=200;auditCalls=0;
+   fixturePolicy=1;foreignAccount=false;
+}
+void EndSender()
+{
+   if(journalLock!=INVALID_HANDLE)FileClose(journalLock);
+   journalLock=INVALID_HANDLE;journalToken="";holdMutex=false;
+}
+bool SeedLease(const GuardianLease &lease,const string body)
+{
+   bool replay=false;
+   return GuardianStoreLease(lease,body,replay) && !replay;
+}
+void CheckDenial(const int status,const bool audit,const bool active)
+{
+   StartSender((audit?"audit-":"lease-")+IntegerToString(status)+(active?"-protected":"-classic"));
+   GuardianLease lease={};
+   string body=FixtureLease(1,active);
+   bool parsed=GuardianParseLease(body,testAccount,testDevice,guardianInstance,1,GetTickCount64(),(ulong)FixtureNow(),lease);
+   bool stored=parsed && SeedLease(lease,body);
+   int loaded=GuardianLoad(lease);
+   bool setup=journalLock!=INVALID_HANDLE && stored && loaded==(active?1:0) && (!audit || GuardianAppend(testDevice,1,"blocked","stop"));
+   replyCode=status;holdMutex=true;
+   bool sent=setup && (audit?GuardianFlushAudit(0):GuardianRefresh(0));
+   bool contended=peer!=INVALID_HANDLE;
+   if(contended){FileClose(peer);peer=INVALID_HANDLE;}
+   bool denied=GuardianLoad(lease)<0 && (status!=401 || journalRevoked);
+   // A reader has no sender flags. Only shared persisted evidence can stop it.
+   int sender=journalLock;journalLock=INVALID_HANDLE;
+   journalRevoked=false;journalRejected=false;
+   bool reader=GuardianLoad(lease)<0 && GuardianStatusCaption()=="Guardian: bloqueado";
+   MqlTradeRequest increase={};GuardianAttempt attempt={};
+   increase.action=TRADE_ACTION_DEAL;increase.symbol=_Symbol;
+   bool refused=!GuardianBegin(increase,attempt);
+   if(!refused)GuardianRelease(attempt);
+   chuVerified=CHU_LICENSE_VALID;chuClaims.expires=0;
+   GuardianAttempt stale={};stale.protectedMode=false;
+   bool finalBlocked=active?!GuardianSubmissionCurrent(lease):!GuardianReadyToSend(increase,stale);
+   bool reduction=GuardianStopReduces(1,100,101) && GuardianStopReduces(-1,100,99);
+   Check(setup && contended,fixtureCase+" peer took released mutex during HTTP");
+   Check(sent && contended && denied && reader && (!audit || AuditExists()),fixtureCase+" denial survives contention");
+   Check(refused && finalBlocked && reduction,fixtureCase+" pending increases blocked, reductions remain");
+   journalLock=sender;holdMutex=false;
+   // Explicit reinitialization may find a restored or still denied device.
+   guardianNextRequest=0;replyCode=200;
+   bool fresh=GuardianRefresh(0) && GuardianLoad(lease)==1;
+   Check(fresh==(!audit || status==401),fixtureCase+" fresh authorization respects hard audit failures");
+   if(audit && status!=401)
+   {
+      journalDevice=fixtureDevice=newerDevice;guardianNextRequest=0;
+      Check(GuardianRefresh(0) && GuardianLoad(lease)==1 && AuditExists(),
+            fixtureCase+" replacement generation keeps old device evidence");
+   }
+   EndSender();
+}
+void CheckRecovery()
+{
+   GuardianLease lease={};
+   StartSender("lease-generation");
+   Check(GuardianRefresh(0) && GuardianLoad(lease)==1,"initial grant");
+   rotateDuringHttp=true;guardianNextRequest=0;
+   bool renewed=GuardianRefresh(0);
+   fixtureDevice=testDevice;rotateDuringHttp=false;
+   Check(renewed && GuardianLoad(lease)<0,"generation change during renewal cannot publish stale success");
+   EndSender();
+
+   StartSender("audit-restore");
+   bool setup=GuardianRefresh(0) && GuardianAppend(testDevice,1,"blocked","stop");
+   replyCode=401;
+   Check(setup && GuardianFlushAudit(0) && journalRevoked && AuditExists() && GuardianLoad(lease)<0,
+         "suspension preserves the original packet");
+   journalRevoked=false;guardianNextRequest=0;
+   Check(GuardianRefresh(0) && journalRevoked && !GuardianFlushAudit(10000) && auditCalls==1,
+         "still refused after restart cannot resume delivery");
+   journalRevoked=false;guardianNextRequest=0;replyCode=200;
+   Check(GuardianRefresh(0) && GuardianLoad(lease)==1 && GuardianFlushAudit(GetTickCount64()+10000) &&
+         !AuditExists() && auditCalls==2,"restored device acknowledges the original packet");
+   EndSender();
+
+   StartSender("audit-legacy");
+   string error=GuardianDeviceRoot(testDevice)+"audit-error";
+   setup=GuardianAppend(testDevice,1,"blocked","stop") && GuardianWriteRecord(error,"server-401");
+   Check(setup && !GuardianFlushAudit(0) && AuditExists() && auditCalls==0,"legacy 401 waits for a verified current generation");
+   badReply=false;guardianNextRequest=0;bool granted=GuardianRefresh(0);
+   badReply=true;
+   Check(granted && GuardianFlushAudit(GetTickCount64()+10000) && FileIsExist(error) && AuditExists() &&
+         GuardianLoad(lease)<0 && auditCalls==1,"legacy 401 wrong ACK keeps both records and protection blocked");
+   badReply=false;
+   Check(GuardianFlushAudit(GetTickCount64()+20000) && !FileIsExist(error) && !AuditExists() &&
+         auditCalls==2,"legacy 401 exact same-device ACK releases only the matching marker");
+   Check(GuardianRefresh(GetTickCount64()+60000) && GuardianLoad(lease)==1,
+         "same device recovers verified authorization after legacy ACK");
+   EndSender();
+
+   StartSender("audit-mismatch");
+   error=GuardianDeviceRoot(testDevice)+"audit-error";
+   setup=GuardianAppend(testDevice,1,"blocked","stop") && GuardianWriteRecord(error,"server-401") && GuardianRefresh(0);
+   rotateDuringHttp=true;
+   Check(setup && GuardianFlushAudit(0) && FileIsExist(error) && AuditExists() && auditCalls==1,
+         "device changed during ACK cannot clear legacy evidence");
+   EndSender();
+
+   StartSender("audit-corrupt");
+   error=GuardianDeviceRoot(testDevice)+"audit-error";
+   string original;
+   setup=GuardianAppend(testDevice,1,"blocked","stop") && GuardianWriteRecord(error,"checksum") && GuardianRefresh(0);
+   Check(setup && !GuardianFlushAudit(0) && GuardianReadRecord(error,original) && original=="checksum" &&
+         AuditExists() && auditCalls==0 && GuardianLoad(lease)<0,"checksum error blocks recovery and remains intact");
+   EndSender();
+
+   StartSender("audit-conflict");
+   error=GuardianDeviceRoot(testDevice)+"audit-error";
+   setup=GuardianAppend(testDevice,1,"blocked","stop") && GuardianWriteRecord(error,"server-401") &&
+      GuardianWriteRecord(GuardianDeviceRoot(testDevice)+"event-00000000000000000001.json",
+                          "\"guardian-2\"\n{\"protocol\":1,\"events\":[]}") && GuardianRefresh(0);
+   Check(setup && !GuardianFlushAudit(0) && GuardianReadRecord(error,original) && original=="server-401" &&
+         AuditExists() && auditCalls==0 && GuardianLoad(lease)<0,"conflicting event never sent or deleted");
+   EndSender();
+   StartSender("lease-malformed");
+   setup=GuardianRefresh(0);guardianNextRequest=0;badReply=holdMutex=true;
+   bool attempted=GuardianRefresh(0);
+   if(peer!=INVALID_HANDLE){FileClose(peer);peer=INVALID_HANDLE;}
+   Check(setup && attempted && GuardianLoad(lease)<0,"invalid authorization response cannot leave an old grant after contention");
+   EndSender();
+}
+void CheckEvidence()
+{
+   GuardianLease lease={};
+   string evidence;
+   StartSender("lease-journal");
+   bool setup=GuardianRefresh(0) && GuardianLoad(lease)==1;
+   peer=GuardianLock();journalRevoked=true;
+   GuardianKnownConnectorFailure();
+   if(peer!=INVALID_HANDLE)FileClose(peer);
+   journalRevoked=false;
+   Check(setup && peer!=INVALID_HANDLE && GuardianLoad(lease)<0,
+         "Journal access denial blocks a peer even while the mutex is held");
+   peer=INVALID_HANDLE;
+   fixtureOrigin="https://other.invalid";guardianNextRequest=0;
+   Check(GuardianRefresh(0) && GuardianLoad(lease)<0,"different origin cannot lift an existing denial");
+   fixtureOrigin="https://example.invalid";journalDevice=fixtureDevice=newerDevice;guardianNextRequest=0;
+   Check(GuardianRefresh(0) && GuardianLoad(lease)==1,"valid paired replacement can recover after a revoked sender");
+   EndSender();
+
+   StartSender("lease-unreadable");
+   string denied=guardianRoot+"denied";
+   setup=GuardianWriteRecord(denied,"unexpected") && GuardianRefresh(0);
+   Check(setup && GuardianLoad(lease)<0 && GuardianReadRecord(denied,evidence) && evidence=="unexpected",
+         "unknown denial record remains blocked and intact");
+   EndSender();
+
+   StartSender("lease-temp");
+   denied=guardianRoot+"denied.tmp";
+   setup=GuardianWriteRecord(denied,"interrupted") && GuardianRefresh(0);
+   Check(setup && GuardianLoad(lease)<0 && FileIsExist(denied),"interrupted denial file cannot authorize");
+   EndSender();
+
+   StartSender("audit-empty");
+   string error=GuardianDeviceRoot(testDevice)+"audit-error";
+   setup=GuardianWriteRecord(error,"server-401") && GuardianRefresh(0);
+   Check(setup && !GuardianFlushAudit(0) && auditCalls==0 && GuardianLoad(lease)<0 &&
+         GuardianReadRecord(error,evidence) && evidence=="server-401","missing original legacy packet cannot be inferred as ACK");
+   EndSender();
+
+   StartSender("audit-harder");
+   error=GuardianDeviceRoot(testDevice)+"audit-error";
+   setup=GuardianAppend(testDevice,1,"blocked","stop") && GuardianWriteRecord(error,"server-401") && GuardianRefresh(0);
+   replyCode=401;
+   bool refused=GuardianFlushAudit(0) && journalRevoked;
+   journalRevoked=false;replyCode=200;guardianNextRequest=0;
+   bool restored=GuardianRefresh(0);
+   replyCode=409;
+   bool conflict=GuardianFlushAudit(GetTickCount64()+10000);
+   replyCode=200;guardianNextRequest=0;
+   Check(setup && refused && restored && conflict && GuardianRefresh(0) && !GuardianFlushAudit(GetTickCount64()+20000) &&
+         auditCalls==2 && GuardianLoad(lease)<0 && FileIsExist(error) && AuditExists(),
+         "permanent conflict after a repeated temporary denial is never auto-replayed");
+   journalDevice=fixtureDevice=newerDevice;guardianNextRequest=0;
+   Check(GuardianRefresh(0) && GuardianLoad(lease)==1 && AuditExists() && GuardianReadRecord(error,evidence) &&
+         StringFind(evidence,"server-401")>=0 && StringFind(evidence,"server-409")>=0,
+         "new generation preserves both old-device denials and event");
+   EndSender();
+
+   StartSender("lease-peer-generation");
+   setup=GuardianRefresh(0);guardianNextRequest=0;rotateDuringHttp=holdMutex=true;
+   bool attempted=GuardianRefresh(0);
+   if(peer!=INVALID_HANDLE){FileClose(peer);peer=INVALID_HANDLE;}
+   fixtureDevice=testDevice;
+   Check(setup && attempted && GuardianLoad(lease)<0,
+         "generation mismatch plus a busy reader cannot retain the previous grant");
+   EndSender();
+}
+void CheckUndurableDenial(const bool active)
+{
+   StartSender(active?"lease-io-protected":"lease-io-classic");
+   GuardianLease lease={};
+   string body=FixtureLease(1,active);
+   bool setup=GuardianParseLease(body,testAccount,testDevice,guardianInstance,1,GetTickCount64(),(ulong)FixtureNow(),lease) &&
+      SeedLease(lease,body) && GuardianLoad(lease)==(active?1:0);
+   failDenialWrite=holdMutex=true;replyCode=401;
+   bool attempted=GuardianRefresh(0);
+   if(peer!=INVALID_HANDLE){FileClose(peer);peer=INVALID_HANDLE;}
+   GuardianAttempt stale={};
+   MqlTradeRequest increase={};
+   Check(setup && attempted && journalStorageFailed && !FileIsExist(guardianRoot+"denied") &&
+         GuardianLoad(lease)<0 && !GuardianReadyToSend(increase,stale) && !GuardianSubmissionCurrent(lease),
+         fixtureCase+" sender blocks despite unavailable disk and mutex");
+   int sender=journalLock;journalLock=INVALID_HANDLE;
+   journalRevoked=journalStorageFailed=false;
+   Check(GuardianLoad(lease)<0 && !GuardianReadyToSend(increase,stale),
+         fixtureCase+" independent reader cannot use the old cache");
+   journalLock=sender;journalRevoked=journalStorageFailed=true;
+   failDenialWrite=holdMutex=false;
+   GuardianKnownConnectorFailure();
+   Check(FileIsExist(guardianRoot+"denied") && GuardianLoad(lease)<0,fixtureCase+" publisher retries after storage recovers");
+   journalRevoked=journalStorageFailed=false;replyCode=200;guardianNextRequest=0;
+   Check(GuardianRefresh(0) && GuardianLoad(lease)==1,fixtureCase+" fresh verified authorization recovers");
+   EndSender();
+}
+void CheckBusyMode()
+{
+   StartSender("lease-busy-reader");
+   GuardianLease lease={};
+   bool setup=GuardianRefresh(0) && GuardianLoad(lease)==1;
+   int busy=FileOpen(guardianRoot+"mode",FILE_READ|FILE_BIN|FILE_SHARE_READ);
+   failDenialWrite=true;replyCode=401;guardianNextRequest=0;
+   bool received=GuardianRefresh(0);
+   if(busy!=INVALID_HANDLE)FileClose(busy);
+   Check(setup && received && busy!=INVALID_HANDLE && journalStorageFailed && GuardianLoad(lease)<0,
+         "busy reader cannot defeat local veto");
+   GuardianKnownConnectorFailure();
+   int f=FileOpen(guardianRoot+"mode",FILE_READ|FILE_BIN|FILE_SHARE_READ);
+   Check(f==INVALID_HANDLE && !FileIsExist(guardianRoot+"mode.tmp"),
+         "denial retries shared veto without writing through the exclusive guard");
+   if(f!=INVALID_HANDLE)FileClose(f);
+   failDenialWrite=false;
+   GuardianKnownConnectorFailure();journalStorageFailed=journalRevoked=false;
+   replyCode=200;guardianNextRequest=0;
+   Check(GuardianRefresh(0) && GuardianLoad(lease)==1,"recovered mode is readable after the guard closes");
+   failDenialWrite=true;replyCode=401;guardianNextRequest=0;
+   received=GuardianRefresh(0);
+   GuardianClientShutdown();
+   f=FileOpen(guardianRoot+"mode",FILE_READ|FILE_BIN|FILE_SHARE_READ);
+   bool released=f!=INVALID_HANDLE;
+   if(released)FileClose(f);
+   failDenialWrite=false;journalStorageFailed=journalRevoked=false;
+   Check(received && released && GuardianLoad(lease)<0,"shutdown releases read guard and preserves unknown mode");
+   GuardianAttempt stale={};MqlTradeRequest increase={};
+   Check(!GuardianReadyToSend(increase,stale) && !GuardianSubmissionCurrent(lease),
+         "unknown mode still denies previously prepared increases after shutdown");
+   EndSender();
+}
+void CheckFinalMode()
+{
+   StartSender("lease-mode");
+   GuardianLease lease={};
+   GuardianAttempt linked={};MqlTradeRequest increase={};
+   bool setup=GuardianRefresh(0) && GuardianLoad(lease)==1;
+   Check(setup && GuardianSubmissionCurrent(lease) && !GuardianReadyToSend(increase,linked),
+         "classic attempt does not inherit a newly protected mode");
+   string path=guardianRoot+"mode";
+   Check(GuardianWriteRecord(path,"classic") && GuardianReadyToSend(increase,linked) &&
+         !GuardianSubmissionCurrent(lease),"protected attempt does not inherit a newly classic mode");
+   Check(GuardianWriteRecord(path+".tmp","unknown") && !GuardianReadyToSend(increase,linked) &&
+         !GuardianSubmissionCurrent(lease),"mode change in progress blocks prepared increases");
+   EndSender();
+   StartSender("lease-damaged");
+   Check(JournalWriteText(guardianRoot+"mode","corrupt") && !GuardianReadyToSend(increase,linked) &&
+         !GuardianSubmissionCurrent(lease),"damaged mode blocks prepared increases");
+   EndSender();
+   StartSender("lease-missing");
+   Check(!GuardianReadyToSend(increase,linked) && !GuardianSubmissionCurrent(lease),
+         "missing mode refuses linked attempts");
+   fixtureEnabled=false;
+   Check(GuardianReadyToSend(increase,linked) && !GuardianSubmissionCurrent(lease),
+         "unused classic account still accepts an authorized operator action");
+   linked.linked=true;
+   Check(!GuardianReadyToSend(increase,linked),"previously linked classic attempt requires its mode marker");
+   fixtureEnabled=true;
+   EndSender();
+}
+void CheckInterruptedEvidence()
+{
+   StartSender("lease-interrupted");
+   GuardianLease lease={};
+   bool setup=GuardianRefresh(0) && GuardianLoad(lease)==1;
+   interruptedState=true;guardianNextRequest=0;
+   Check(setup && GuardianRefresh(0) && GuardianLoad(lease)<0,"interrupted sender generation blocks renewal");
+   interruptedState=false;EndSender();
+
+   StartSender("lease-conflicting-file");
+   setup=GuardianRefresh(0);guardianNextRequest=0;
+   failDenialWrite=true;replyCode=401;
+   bool denied=GuardianRefresh(0);
+   failDenialWrite=false;
+   string path=guardianRoot+"denied",contents;
+   bool conflict=JournalWriteText(path,"corrupt");
+   GuardianKnownConnectorFailure();GuardianClientShutdown();
+   Check(setup && denied && conflict && JournalReadText(path,contents) && contents=="corrupt" &&
+         GuardianLoad(lease)<0,"retry and shutdown preserve conflicting denial evidence");
+   EndSender();
+}
+void CheckLostGrant(const string label,const bool active,const bool mismatch)
+{
+   StartSender(label);
+   GuardianLease previous={};
+   string body=FixtureLease(1,active);ulong first=0;
+   bool setup=GuardianNextSequence(testDevice,first) && first==1 &&
+      GuardianParseLease(body,testAccount,testDevice,guardianInstance,1,GetTickCount64(),(ulong)FixtureNow(),previous) &&
+      SeedLease(previous,body) && GuardianLoad(previous)==(active?1:0);
+   holdMutex=true;fixturePolicy=2;foreignAccount=mismatch;
+   ulong now=GetTickCount64();
+   bool attempted=GuardianRefresh(now);
+   bool busy=peer!=INVALID_HANDLE;
+   if(busy){FileClose(peer);peer=INVALID_HANDLE;}
+   int sender=journalLock;journalLock=INVALID_HANDLE;
+   GuardianLease check={};
+   GuardianAttempt stale={};stale.linked=true;
+   MqlTradeRequest increase={};
+   bool blocked=GuardianLoad(check)<0 && !GuardianReadyToSend(increase,stale) &&
+      (!active || !GuardianSubmissionCurrent(previous));
+   Check(setup && attempted && busy && blocked,label+" blocks stale authority on a lost 200");
+   journalLock=sender;holdMutex=false;
+   bool renewed=GuardianRefresh(now+2000);
+   Check(renewed && (mismatch?GuardianLoad(check)<0:
+      GuardianLoad(check)==1 && check.policy==2 && check.sequence>first),label+" requires a freshly verified grant");
+   EndSender();
+}
+void CheckPublication()
+{
+   StartSender("lease-publication");
+   GuardianLease lease={};
+   string path=guardianRoot+"denied";
+   bool setup=GuardianRefresh(0) && GuardianLoad(lease)==1 && GuardianWriteRecord(path+".tmp","in progress");
+   publishDuringRead=true;
+   bool stopped=!GuardianSubmissionCurrent(lease);
+   if(publishDuringRead)FileMove(path+".tmp",0,path,FILE_REWRITE);
+   publishDuringRead=false;
+   Check(setup && stopped && FileIsExist(path) && GuardianLoad(lease)<0,"temporary to final rename cannot hide continuous denial");
+   EndSender();
+}
+void CheckLegacyChain(const string fault)
+{
+   StartSender("audit-chain-"+fault);
+   journalRoot=FixtureRoot();
+   string root=GuardianDeviceRoot(testDevice),marker=root+"audit-error";
+   string head=root+"event-00000000000000000001.json",tail=root+"event-00000000000000000002.json";
+   bool setup=GuardianAppend(testDevice,1,"blocked","stop") && GuardianAppend(testDevice,1,"blocked","stop");
+   if(fault=="paged")
+      for(int i=2;i<9;i++)setup=setup && GuardianAppend(testDevice,1,"blocked","stop");
+   setup=setup && GuardianWriteRecord(marker,"server-401");
+   if(fault=="missing-head")setup=setup && FileDelete(head);
+   if(fault=="missing-tail")setup=setup && FileDelete(tail);
+   if(fault=="corrupt-tail")setup=setup && JournalWriteText(tail,"unreadable");
+   if(fault=="missing-sequence")setup=setup && FileDelete(root+"event-sequence");
+   if(fault=="paged")
+   {
+      Check(setup && GuardianRefresh(0) && !GuardianFlushAudit(0) && FileIsExist(head) && auditCalls==0 &&
+            GuardianFlushAudit(2000) && auditCalls==1 && FileIsExist(tail),"legacy inspection runs in bounded pages");
+   }
+   else if(fault=="complete")
+   {
+      Check(setup && GuardianRefresh(0) && GuardianFlushAudit(0) && auditCalls==1 && !FileIsExist(head) &&
+         !FileIsExist(marker) && FileIsExist(tail),"legacy complete chain releases only the acknowledged head");
+   }
+   else
+   {
+      bool headPresent=FileIsExist(head),tailPresent=FileIsExist(tail);
+      GuardianLease lease={};
+      Check(setup && GuardianRefresh(0) && !GuardianFlushAudit(0) && auditCalls==0 && GuardianLoad(lease)<0 &&
+         FileIsExist(marker) && headPresent==FileIsExist(head) && tailPresent==FileIsExist(tail),
+         "legacy incomplete evidence retained "+fault);
+      string hint;
+      Check(StringFind(JournalRoleCaption(hint),"incompleta")>=0 && StringFind(hint,"Conserva")>=0,
+            "legacy incomplete evidence guidance "+fault);
+   }
+   journalRoot="";EndSender();
+}
+void CheckCommit(const string label,const bool active,const bool denyMode,const bool denyLease,const bool legacy)
+{
+   StartSender(label);
+   GuardianLease previous={};
+   string body=FixtureLease(1,active);ulong first=0;
+   bool setup=GuardianNextSequence(testDevice,first) && first==1 &&
+      GuardianParseLease(body,testAccount,testDevice,fixtureInstance,1,GetTickCount64(),(ulong)FixtureNow(),previous) &&
+      SeedLease(previous,body) && GuardianLoad(previous)==(active?1:0);
+   if(legacy)setup=setup && GuardianAppend(testDevice,1,"blocked","stop") &&
+      GuardianWriteRecord(GuardianDeviceRoot(testDevice)+"audit-error","server-401");
+   failModeWrite=denyMode;failLeaseWrite=denyLease;fixturePolicy=2;
+   bool sent=GuardianRefresh(0);
+   GuardianLease check={};
+   bool blocked=GuardianLoad(check)<0;
+   int sender=journalLock;journalLock=INVALID_HANDLE;
+   GuardianAttempt stale={};stale.linked=true;
+   MqlTradeRequest increase={};
+   Check(setup && sent && blocked && GuardianLoad(check)<0 && !GuardianReadyToSend(increase,stale) &&
+      !GuardianSubmissionCurrent(previous),label+" failed commit blocks sender and peer");
+   journalLock=sender;failModeWrite=failLeaseWrite=false;
+   if(legacy)
+      Check(GuardianFlushAudit(0) && auditCalls==1 && !AuditExists() && GuardianLoad(check)<0,
+            "legacy ACK alone cannot lift a failed change to protected mode");
+   Check(GuardianRefresh(GetTickCount64()+60000) && GuardianLoad(check)==1 && check.policy==2,
+         label+" complete publication restores authorization");
+   EndSender();
+}
+void CheckStartup(const string label,const bool active,const bool busy,const bool damaged)
+{
+   StartSender(label);
+   GuardianLease previous={};
+   string body=FixtureLease(1,active);ulong first=0;
+   bool setup=GuardianNextSequence(testDevice,first) &&
+      GuardianParseLease(body,testAccount,testDevice,fixtureInstance,1,GetTickCount64(),(ulong)FixtureNow(),previous) &&
+      SeedLease(previous,body) && GuardianLoad(previous)==(active?1:0);
+   if(busy)peer=GuardianLock();
+   failLeaseWrite=!busy;
+   if(damaged){journalStorageFailed=true;journalDevice="";}
+   GuardianClientInit();
+   bool contended=!busy || peer!=INVALID_HANDLE;
+   if(peer!=INVALID_HANDLE){FileClose(peer);peer=INVALID_HANDLE;}
+   int sender=journalLock;journalLock=INVALID_HANDLE;journalStorageFailed=false;
+   bool shouldBlock=active || damaged;
+   Check(setup && contended && GuardianLoad(previous)==(shouldBlock?-1:0),label+" startup cache handling");
+   journalLock=sender;failLeaseWrite=false;journalDevice=fixtureDevice=testDevice;
+   Check(GuardianRefresh(0) && GuardianLoad(previous)==1,label+" verified recovery");
+   EndSender();
+}
+void CheckReadOnlyUpgrade()
+{
+   StartSender("lease-readonly-classic");
+   GuardianLease previous={};
+   string body=FixtureLease(1,false);ulong first=0;
+   bool setup=GuardianNextSequence(testDevice,first) &&
+      GuardianParseLease(body,testAccount,testDevice,fixtureInstance,1,GetTickCount64(),(ulong)FixtureNow(),previous) &&
+      SeedLease(previous,body) && GuardianLoad(previous)==0;
+   failModeWrite=failLeaseWrite=failDenialWrite=true;
+   bool attempted=GuardianRefresh(0);
+   bool blocked=journalStorageFailed && GuardianLoad(previous)<0;
+   int sender=journalLock;journalLock=INVALID_HANDLE;journalStorageFailed=false;
+   Check(setup && attempted && blocked && GuardianLoad(previous)<0,
+         "failed protected commit and denial writes make stale classic unreadable to both charts");
+   journalLock=sender;journalStorageFailed=true;
+   failModeWrite=failLeaseWrite=failDenialWrite=false;
+   GuardianKnownConnectorFailure();
+   guardianNextRequest=0;journalStorageFailed=false;
+   Check(GuardianRefresh(0) && GuardianLoad(previous)==1,"read-only fallback allows a fresh protected commit after repair");
+   EndSender();
+}
+bool PeerClassic(const bool expected)
+{
+   int saved=journalLock;journalLock=INVALID_HANDLE;fixtureEnabled=false;
+   GuardianLease lease={};
+   bool loaded=GuardianLoad(lease)==0;
+   string caption=GuardianStatusCaption();
+   MqlTradeRequest increase={};GuardianAttempt attempt={};GuardianAttempt stale={};
+   bool ready=GuardianReadyToSend(increase,stale);
+   bool allowed=GuardianBegin(increase,attempt);
+   if(allowed)GuardianRelease(attempt);
+   journalLock=saved;fixtureEnabled=true;
+   return loaded==expected && ready==expected && allowed==expected &&
+      caption==(expected?"":"Guardian: bloqueado");
+}
+void CheckPartialRestore(const string state)
+{
+   StartSender("lease-restore-"+state);
+   bool setup=true;
+   if(state=="orphan" || state=="binding")
+      setup=GuardianWriteRecord(guardianRoot+"account-"+testDevice,testAccount);
+   if(state=="binding" || state=="unused")setup=setup && GuardianInvalidate();
+   if(state=="damaged")setup=JournalWriteText(guardianRoot+"lease","unreadable");
+   if(state=="interrupted")setup=GuardianWriteRecord(guardianRoot+"lease.tmp","unknown");
+   if(state=="previous" || state=="classic")
+   {
+      GuardianLease lease={};
+      string body=FixtureLease(1,state=="previous");
+      setup=GuardianParseLease(body,testAccount,testDevice,fixtureInstance,1,GetTickCount64(),(ulong)FixtureNow(),lease) &&
+         SeedLease(lease,body) && (state=="classic" || FileDelete(guardianRoot+"mode"));
+   }
+   bool classic=state=="empty" || state=="unused" || state=="classic";
+   if(classic && state!="classic")journalDevice=journalToken="";
+   Check(setup && PeerClassic(classic),"disabled reader before restart "+state);
+   GuardianClientInit();
+   Check(setup && PeerClassic(classic),"disabled reader after restart "+state);
+   EndSender();
+}
+void CheckModePublication()
+{
+   StartSender("lease-mode-rename");fixtureEnabled=false;
+   string path=guardianRoot+"mode";
+   GuardianAttempt stale={};MqlTradeRequest increase={};
+   bool setup=GuardianWriteRecord(path+".tmp","protected");
+   publishModeDuringRead=true;
+   bool refused=!GuardianReadyToSend(increase,stale);
+   if(publishModeDuringRead)FileMove(path+".tmp",0,path,FILE_REWRITE);
+   publishModeDuringRead=false;fixtureEnabled=true;
+   Check(setup && refused && FileIsExist(path),"first mode publication never appears unlinked");
+   EndSender();
+}
+void CheckPairing(const bool replace)
+{
+   StartSender(replace?"lease-device-switch":"lease-first-pair");
+   GuardianLease previous={};
+   string body=FixtureLease(1,false);
+   bool setup=!replace || (GuardianParseLease(body,testAccount,testDevice,fixtureInstance,1,
+      GetTickCount64(),(ulong)FixtureNow(),previous) && SeedLease(previous,body));
+   if(!replace)journalDevice=journalToken="";
+   StringInit(syntheticCode,43,'a');pairDevice=replace?newerDevice:testDevice;
+   journalCodeHash="";pairStatus=401;
+   Check(setup && !JournalPair(0) && PeerClassic(true),fixtureCase+" rejected pairing does not invent a link");
+   pairStatus=201;
+   bool linked=JournalPair(0);
+   fixtureDevice=pairDevice;replyCode=503;
+   Check(linked && GuardianRefresh(0) && PeerClassic(false),fixtureCase+" paired but unconfirmed holds both charts");
+   replyCode=200;guardianNextRequest=0;
+   Check(GuardianRefresh(0) && GuardianLoad(previous)==1 && previous.device==pairDevice,
+         fixtureCase+" current generation receives its own policy");
+   syntheticCode="";EndSender();
+}
+void CheckLegacyEscalation(const int status,const bool storage)
+{
+   StartSender((storage?"audit-storage-":"audit-prior-")+IntegerToString(status));
+   string error=GuardianDeviceRoot(testDevice)+"audit-error";
+   bool setup=GuardianAppend(testDevice,1,"blocked","stop") && GuardianWriteRecord(error,"server-401");
+   journalDevice=storage?"":newerDevice;journalStorageFailed=storage;journalRevoked=!storage;
+   GuardianKnownConnectorFailure();
+   journalDevice=fixtureDevice=testDevice;journalStorageFailed=journalRevoked=false;
+   bool granted=GuardianRefresh(0);
+   replyCode=status;
+   bool conflict=GuardianFlushAudit(0);
+   replyCode=200;guardianNextRequest=0;
+   GuardianLease lease={};
+   Check(setup && granted && conflict && GuardianRefresh(0) && !GuardianFlushAudit(GetTickCount64()+10000) &&
+         GuardianLoad(lease)<0 && AuditExists() && FileIsExist(error) && auditCalls==1,
+         fixtureCase+" verified replay escalates a permanent refusal");
+   EndSender();
+}
+void CheckUnwritableFirstLink()
+{
+   StartSender("lease-pair-storage");
+   journalDevice=journalToken=journalCodeHash="";
+   GuardianClientInit();
+   string value;
+   bool setup=GuardianReadRecord(guardianRoot+"lease",value) && value=="invalid" && PeerClassic(true);
+   StringInit(syntheticCode,43,'a');pairDevice=testDevice;pairStatus=201;
+   failDenialWrite=true;
+   bool accepted=JournalPair(0);
+   Check(setup && accepted && journalStorageFailed && PeerClassic(false),
+         "new link cannot reuse unused startup state while denial storage is unavailable");
+   failDenialWrite=false;GuardianKnownConnectorFailure();
+   GuardianLease lease={};
+   journalStorageFailed=false;
+   Check(GuardianRefresh(0) && GuardianLoad(lease)==1,"initial policy can recover after link storage repair");
+   syntheticCode="";EndSender();
+}
+void CheckLegacyLink()
+{
+   StartSender("lease-old-link");
+   journalDevice=journalToken="";stateReads=0;
+   string path="CSJ\\sync-"+JournalHash(fakeIdentity+"|"+fixtureOrigin)+"\\state";
+   legacyState=path;
+   int saved=journalLock;journalLock=INVALID_HANDLE;
+   GuardianClientInit();
+   Check(PeerClassic(false) && stateReads==0,"disabled-first exact origin blocks without reading device contents");
+   legacyState=path+".tmp";
+   Check(PeerClassic(false) && stateReads==0,"incomplete same-origin publication is not unlinked");
+   legacyState=path;
+   fixtureOrigin="https://other.invalid";
+   Check(PeerClassic(true) && stateReads==0,"other origins are never probed for credentials");
+   fixtureOrigin="";
+   Check(PeerClassic(true) && stateReads==0,"empty origin does not search for a device");
+   fixtureOrigin="https://example.invalid";fakeIdentity="second-account";GuardianClientInit();
+   Check(PeerClassic(true) && stateReads==0,"another account does not inherit legacy link evidence");
+   fakeIdentity="fixture-account";GuardianClientInit();
+   Check(PeerClassic(false) && stateReads==0,"switching back restores the exact state hold");
+   Check(GuardianWriteRecord(guardianRoot+"mode","classic") && PeerClassic(true),
+         "confirmed classic remains independent of network availability");
+   journalLock=saved;legacyState="";EndSender();
 }
 void OnStart()
 {
@@ -111,7 +829,9 @@ void OnStart()
    Check(!ChuRequireProtectiveStop(1,100,99) && !GuardianStopReduces(1,100,99),"expired-block-retreat");
    CheckGate("storage",true,expirySecond+20,0,false,false);
    CheckGate("after-intent-clock",true,expirySecond+20,0,false,true);
+   CheckGate("denied-after-intent",true,expirySecond+20,1,true,false);
    fixtureCase="before-delete-clock";boundaryReads=0;
+   if(!GuardianWriteRecord(FixtureRoot()+"mode","protected")){Check(false,"clock fixture mode");return;}
    GuardianLease lease={};lease.issuedTick=GetTickCount64();lease.issuedWall=expirySecond-1;lease.ttl=600;
    chuClaims.expires=expirySecond;
    Check(GuardianSubmissionCurrent(lease) && boundaryReads==1,"one pre-delete clock sample");
@@ -120,5 +840,51 @@ void OnStart()
    Check(!GuardianSubmissionCurrent(lease) && chuLicenseStatus==CHU_LICENSE_VALID,"expired wall-clock lease");
    lease.ttl=600;lease.issuedTick=GetTickCount64()-600000;
    Check(!GuardianSubmissionCurrent(lease),"expired monotonic lease");
+   int statuses[]={401,409,413,422};
+   for(int i=0;i<ArraySize(statuses);i++)
+   {
+      CheckDenial(statuses[i],false,true);
+      CheckDenial(statuses[i],true,true);
+   }
+   CheckDenial(401,false,false);
+   CheckDenial(401,true,false);
+   CheckRecovery();
+   CheckEvidence();
+   CheckUndurableDenial(true);
+   CheckUndurableDenial(false);
+   CheckBusyMode();
+   CheckFinalMode();
+   CheckInterruptedEvidence();
+   CheckLostGrant("lease-upgrade",false,false);
+   CheckLostGrant("lease-stricter",true,false);
+   CheckLostGrant("lease-wrong-account",true,true);
+   CheckPublication();
+   CheckLegacyChain("complete");
+   CheckLegacyChain("paged");
+   CheckLegacyChain("missing-head");
+   CheckLegacyChain("missing-tail");
+   CheckLegacyChain("corrupt-tail");
+   CheckLegacyChain("missing-sequence");
+   CheckCommit("lease-mode-failed",false,true,false,false);
+   CheckCommit("lease-commit-failed",true,false,true,false);
+   CheckCommit("lease-readonly",true,true,true,false);
+   CheckCommit("audit-recovery-mode",false,true,false,true);
+   CheckStartup("lease-start-busy",true,true,false);
+   CheckStartup("lease-start-unwritable",true,false,false);
+   CheckStartup("lease-start-classic",false,true,false);
+   CheckStartup("lease-start-damaged",false,true,true);
+   CheckReadOnlyUpgrade();
+   string states[]={"empty","unused","classic","previous","binding","orphan","damaged","interrupted"};
+   for(int i=0;i<ArraySize(states);i++)CheckPartialRestore(states[i]);
+   CheckModePublication();
+   CheckPairing(false);
+   CheckPairing(true);
+   CheckUnwritableFirstLink();
+   CheckLegacyLink();
+   for(int i=1;i<ArraySize(statuses);i++)
+   {
+      CheckLegacyEscalation(statuses[i],true);
+      CheckLegacyEscalation(statuses[i],false);
+   }
    Print("Guardian expiry fixture failures: ",failures);
 }

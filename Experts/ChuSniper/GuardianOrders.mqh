@@ -15,7 +15,7 @@ struct GuardianReservation
 struct GuardianAttempt
 {
    int lock;
-   bool protectedMode;
+   bool protectedMode,linked;
    GuardianLease lease;
    GuardianReservation reservation;
 };
@@ -300,7 +300,8 @@ bool GuardianBegin(const MqlTradeRequest &request,GuardianAttempt &a,const ulong
    // Unlinked classic Manager remains independent. Once a durable protected
    // marker exists, disabling Journal in a chart cannot bypass it.
    string root=GuardianAccountRoot();
-   if(!JournalEnabled && (root=="" || (!FileIsExist(root+"mode") && !FileIsExist(root+"mode.tmp") && !FileIsExist(root+"reservation") && !FileIsExist(root+"reservation.tmp"))))return true;
+   if(GuardianUnlinked(root))return true;
+   a.linked=true;
    a.lock=GuardianLock();
    if(a.lock==INVALID_HANDLE){csmPanelStatus="Guardian: concurrent";string device;GuardianCurrentDevice(device);GuardianDeferAudit("concurrent",device,0,"blocked");return false;}
    int mode=GuardianLoad(a.lease);
@@ -367,20 +368,41 @@ bool GuardianMarkSending(GuardianAttempt &a)
    if(GuardianSaveReservation(a.reservation) && GuardianReservationEvent(a.reservation,"uncertain","reconciliation"))return true;
    csmPanelStatus="Guardian: storage";panelDirty=true;return false;
 }
-// A rollover between independent clock reads must not authorize one check
-// using an older second than the other. The lease also has a monotonic limit.
+bool GuardianAccessCurrent(const bool protectedMode,const bool linked=true)
+{
+   string root=GuardianAccountRoot();
+   if(!GuardianSenderBlocked(root) && !GuardianDenied(root))
+   {
+      if(!linked && GuardianUnlinked(root))return true;
+      string mode;
+      if(root!="" && GuardianReadRecord(root+"mode",mode) && mode==(protectedMode?"protected":"classic"))return true;
+   }
+   csmPanelStatus="Guardian: bloqueado";return false;
+}
+// Read the denial marker before the final clock checks. A rollover between
+// independent reads must not authorize one check using an older second.
+bool GuardianSubmissionCurrent(const GuardianLease &lease,string &failure)
+{
+   bool access=GuardianAccessCurrent(true);
+   long now=(long)TimeGMT();
+   if(!ChuRequireEntryLicenseAt(now) || !access){failure="configuration";return false;}
+   if(GuardianLeaseFresh(lease,GetTickCount64(),(ulong)now))return true;
+   failure="expired";csmPanelStatus="Guardian: expired";panelDirty=true;return false;
+}
 bool GuardianSubmissionCurrent(const GuardianLease &lease)
 {
-   long now=(long)TimeGMT();
-   if(!ChuRequireEntryLicenseAt(now))return false;
-   if(GuardianLeaseFresh(lease,GetTickCount64(),(ulong)now))return true;
-   csmPanelStatus="Guardian: expired";panelDirty=true;return false;
+   string failure;
+   return GuardianSubmissionCurrent(lease,failure);
 }
 // Final revalidation after the reservation/audit disk writes, immediately before send.
 // A larger projection requires a new deliberate attempt; no silent risk increase.
 bool GuardianReadyToSend(const MqlTradeRequest &request,GuardianAttempt &a,const ulong replacement=0,const bool afterCancellation=false)
 {
-   if(!a.protectedMode)return ChuRequireEntryLicense();
+   if(!a.protectedMode)
+   {
+      bool access=GuardianAccessCurrent(false,a.linked);
+      return ChuRequireEntryLicense() && access;
+   }
    GuardianExposure rows[];string fingerprint;GuardianFact facts[];double risk=0,realized=0,equity=0;
    bool valid=GuardianLeaseFresh(a.lease,GetTickCount64(),(ulong)TimeGMT()) &&
       TerminalInfoInteger(TERMINAL_CONNECTED) && GuardianInventory(rows,fingerprint) &&
@@ -402,13 +424,12 @@ bool GuardianReadyToSend(const MqlTradeRequest &request,GuardianAttempt &a,const
       // Recheck after history reads and again after persisting send intent.
       // Before deleting the original pending order there is no send intent yet.
       bool beforeDelete=replacement>0 && !afterCancellation && request.action!=TRADE_ACTION_MODIFY;
-      if(GuardianSubmissionCurrent(a.lease))
+      if(GuardianSubmissionCurrent(a.lease,reason))
       {
          if(beforeDelete)return true;
          if(!GuardianMarkSending(a))reason="storage";
-         else if(GuardianSubmissionCurrent(a.lease))return true;
+         else if(GuardianSubmissionCurrent(a.lease,reason))return true;
       }
-      if(reason=="allowed")reason=chuLicenseStatus==CHU_LICENSE_VALID?"expired":"configuration";
       GuardianFinalizeReservation(a.reservation,"cancelled",reason);GuardianRelease(a);return false;
    }
    GuardianFinalizeReservation(a.reservation,"cancelled","reconciliation");
@@ -557,7 +578,7 @@ void GuardianPublishConsumption(const ulong now)
 string GuardianStatusCaption()
 {
    string root=GuardianAccountRoot();
-   if(!JournalEnabled && (root=="" || (!FileIsExist(root+"mode") && !FileIsExist(root+"mode.tmp") && !FileIsExist(root+"reservation") && !FileIsExist(root+"reservation.tmp"))))return "";
+   if(GuardianUnlinked(root))return "";
    int lock=GuardianLock();if(lock==INVALID_HANDLE)return "Guardian: ocupado";
    GuardianLease lease;int mode=GuardianLoad(lease);
    bool reservation=FileIsExist(GuardianReservationPath()) || FileIsExist(GuardianReservationPath()+".tmp");

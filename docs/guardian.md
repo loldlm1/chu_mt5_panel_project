@@ -16,6 +16,40 @@ Older versions could save an inferred order ID before confirming the fills. For 
 
 ## Identity and inventory
 
+A received access denial blocks new exposure across the account's charts
+even if another chart is using the Guardian mutex. See [sender recovery](journal-connector.md#identify-the-sender)
+for archived accounts and revoked devices. A fresh authorized response is
+required after a denial. Protective reductions and explicit closes remain
+available subject to the usual broker and permission checks.
+
+After pairing or changing devices, wait for the first policy confirmation.
+If the mode record is missing but prior authorization or binding evidence
+survives, treat the account as unconfirmed. Restore and reconcile the
+complete profile. A genuinely unused account with only an initial invalid
+lease stays unlinked. For older profiles, even a chart with reporting off
+can detect that device state exists for its exact account and configured
+origin. It does not search other origins. Manager cannot detect a lost link
+if every local record has been removed.
+
+If the sender cannot persist the denial, it blocks locally and tries to
+hold the existing mode or startup lease against new readers until storage recovers.
+Another chart cannot rely on that signal if the terminal can neither write
+nor lock the record, or the process exits before recovery. A request past
+its final check cannot be recalled. On storage errors, stop new exposure on
+every chart and verify the account and authorization before resuming.
+
+Earlier builds could mark an audit packet as permanently rejected on an
+access refusal. After restoring the same device, Manager can retry that
+packet only with matching evidence. The old marker identifies no packet.
+Manager checks the complete local sequence from 1 through its saved end,
+up to eight events per timer. It requires an exact acknowledgment and
+fresh authorization before resuming protection. An already acknowledged
+prefix can look like missing evidence because the old format kept no local
+acknowledgment cursor. **Journal: auditoria incompleta** means to preserve
+the files and reconcile with the server history before proceeding.
+This sequence check applies only to the old access refusal marker. Never
+remove a denial, reservation or audit record to resume trading.
+
 As of 0.20.1, the fingerprint represents a successfully read empty account as well as a non-empty one. Unreadable inventory still blocks new exposure. Journal canonicalizes the server name and compares broker names without regard to case at pairing. Manager accepts ASCII case differences in these two labels only. Non-ASCII characters must match exactly. Login, currency, device and instance must match exactly. The first accepted lease binds the Journal account ID to the paired device locally. Later leases must match that stored binding.
 
 ## Verification

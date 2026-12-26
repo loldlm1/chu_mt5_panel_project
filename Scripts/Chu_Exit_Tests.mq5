@@ -357,6 +357,7 @@ void CheckProtection(const string name,const bool changed)
    if(GuardianReservationPath()!=exitFolder+"reservation" || FileIsExist(GuardianReservationPath()))
    {exitFailures++;Print("FAIL protection fixture root");return;}
    Print("Exit fixture folder: ",exitFolder);
+   if(!GuardianWriteRecord(exitFolder+"mode","protected")){exitFailures++;Print("FAIL protection mode");return;}
    chuVerified=CHU_LICENSE_VALID;chuClaims.account=0;chuClaims.issued=1;chuClaims.expires=0;
    ChuRefreshLicense();
    ApplyResolvedStop(1,100,true,1,true);

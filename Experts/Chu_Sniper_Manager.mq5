@@ -44,6 +44,7 @@ void OnDeinit(const int reason)
 {
    if(!panelTimerActive)return;
    EventKillTimer();panelTimerActive=false;
+   GuardianClientShutdown();
    JournalShutdown();
    if(chartLineDragging) CancelChartDrag();
    FinishPanelGesture();

@@ -139,7 +139,12 @@ class GuardianSourceTests(unittest.TestCase):
     def test_expiry_during_preparation_cannot_authorize_submission(self):
         source = (MOD / 'GuardianOrders.mqh').read_text()
         ready = source.split('bool GuardianReadyToSend(', 1)[1].split('\n}', 1)[0]
-        self.assertIn('if(!a.protectedMode)return ChuRequireEntryLicense();', ready)
+        classic = ready.split('if(!a.protectedMode)', 1)[1].split('}', 1)[0]
+        self.assertLess(classic.index('bool access=GuardianAccessCurrent(false,a.linked);'),
+                        classic.index('return ChuRequireEntryLicense() && access;'))
+        submission = source.split('bool GuardianSubmissionCurrent(', 1)[1].split('\n}', 1)[0]
+        self.assertLess(submission.index('bool access=GuardianAccessCurrent(true);'), submission.index('TimeGMT()'))
+        self.assertIn('!ChuRequireEntryLicenseAt(now) || !access', submission)
         self.assertLess(ready.index('GuardianMarkSending('), ready.rindex('GuardianSubmissionCurrent('))
         orders = (MOD / 'Orders.mqh').read_text()
         for send in ('OrderSend(request,result)', 'OrderSend(modify,result)', 'trade.OrderDelete(ticket)'):

@@ -2,7 +2,7 @@
 #include <Trade/Trade.mqh>
 #include "../Experts/ChuSniper/State.mqh"
 #include "../Experts/ChuSniper/JournalConnector.mqh"
-#include "../Experts/ChuSniper/GuardianLease.mqh"
+#include "../Experts/ChuSniper/GuardianClient.mqh"
 
 // No WebRequest, file writes or trades. Demo identity stays in memory.
 bool AcceptsIdentity(const string broker,const string server,const string login,const string currency)
