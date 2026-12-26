@@ -309,23 +309,75 @@ string PanelAlertCaption(const string alert,const int width)
    if(!PanelStatusFits(summary,width))StringReplace(summary," a mercado "," ");
    return summary;
 }
+// Shortest actionable part of a Manager result. Never interpret broker
+// comments as evidence of a changed outcome.
+string PanelActionSummary(const string action,const bool standalone)
+{
+   if(StringFind(action,"Pendiente conservada:")==0)return "Pendiente conservada";
+   int rejection=StringFind(action,": rechazo previo ");
+   if(rejection>=0)
+   {
+      int code=rejection+StringLen(": rechazo previo ");
+      int end=StringFind(action," ",code);
+      return "rechazo previo "+StringSubstr(action,code,end<0?-1:end-code);
+   }
+   if(StringFind(action,"SL/TP no verificado")>=0)
+   {
+      if(standalone && StringFind(action,": aceptada; SL/TP")>0)return "aceptada; SL/TP no verificado";
+      if(standalone && StringFind(action,"Reemplazo aceptado:")==0)return "aceptado; SL/TP no verificado";
+      return "SL/TP no verificado";
+   }
+   if(StringFind(action,"niveles no verificados")>=0)
+      return standalone?"aceptada; niveles no verificados":"niveles no verificados";
+   if(StringFind(action,"confirma de nuevo")>=0)return "confirma de nuevo";
+   if(StringFind(action,"SIN SL")>=0)return "SIN SL";
+   int split=StringFind(action," | ");
+   if(split<0)return "";
+   string first=StringSubstr(action,0,split);
+   if(StringFind(action," | revisar")>=0)return first+" | revisar";
+   if(StringFind(action," | objetivo pendiente")>=0)return first+" | objetivo pendiente";
+   int issues=StringFind(action," | incidencias ");
+   if(issues>=0)return first+StringSubstr(action,issues);
+   return "";
+}
+string PanelStatusCaption(const string guardian,const string action,const string detail,const int width)
+{
+   if(StringFind(action,"ALERTA:")==0)return PanelAlertCaption(action,width);
+   bool version=StringFind(guardian,"Guardian: v")==0;
+   if(version && StringFind(action,"Guardian: ")==0)
+   {
+      string prior=" | ultimo: "+StringSubstr(action,StringLen("Guardian: "));
+      if(PanelStatusFits(guardian+prior,width))return guardian+prior;
+      if(PanelStatusFits("Guardian: vigente"+prior,width))return "Guardian: vigente"+prior;
+      return guardian;
+   }
+   if(PanelStatusFits(detail,width))return detail;
+   if(version || guardian=="")
+   {
+      if(action=="" || (version && action==AccountModeCaption()+": selecciona Comprar o Vender"))return guardian;
+      if(version && PanelStatusFits(action,width))return action;
+      string result=PanelActionSummary(action,true);
+      return result==""?action:result;
+   }
+   string summary=PanelActionSummary(action,false);
+   string warning=guardian;
+   int reference=StringFind(guardian," CSG-");
+   if(reference>0 && (summary!="" || !PanelStatusFits(guardian,width)))
+      warning=StringSubstr(guardian,0,reference);
+   if(summary=="")return warning;
+   if(PanelStatusFits(warning+" | "+summary,width))return warning+" | "+summary;
+   string shortWarning=StringSubstr(warning,StringLen("Guardian: "));
+   if(PanelStatusFits(shortWarning+" | "+summary,width))return shortWarning+" | "+summary;
+   return warning;
+}
 void DrawPanelStatus(const int x,const int y,const string guardianCaption)
 {
    // MT5 can truncate button text before the end of a reservation reference.
    // Keep the new alert visible and both complete messages in the tooltip.
    string detail=csmPanelStatus;
    if(guardianCaption!="" && guardianCaption!=csmPanelStatus)detail=guardianCaption+" | "+csmPanelStatus;
-   bool alert=StringFind(csmPanelStatus,"ALERTA:")==0;
    int width=panelMinimized?444:415;
-   string visible=alert?PanelAlertCaption(csmPanelStatus,width):detail;
-   if(!alert && guardianCaption!="" && !PanelStatusFits(detail,width))
-   {
-      bool version=StringFind(guardianCaption,"Guardian: v")==0;
-      visible=version && StringFind(csmPanelStatus,"Guardian:")==0?csmPanelStatus:guardianCaption;
-      int reference=StringFind(guardianCaption," CSG-");
-      if(reference>0 && !PanelStatusFits(guardianCaption,width))
-         visible=StringSubstr(guardianCaption,0,reference);
-   }
+   string visible=PanelStatusCaption(guardianCaption,csmPanelStatus,detail,width);
    DrawPanelButton("status",x,y,width,visible);
    ObjectSetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP,detail);
 }

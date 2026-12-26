@@ -633,6 +633,15 @@ void CheckNarrowAlert(const string message,const string outcome,const string con
          ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)==reservation+" | "+message,
          "narrow alert preserves "+context+" / "+outcome);
 }
+void CheckActionStatus(const string role,const string action,const string result,const string required="")
+{
+   csmPanelStatus=action;
+   DrawPanelStatus(8,409,role);
+   string visible=PanelInputText("status");
+   Check(StatusFits() && StringFind(visible,result)>=0 && (required=="" || StringFind(visible,required)>=0) &&
+         ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)==role+" | "+action,
+         "action status "+result+" "+required);
+}
 void CheckStatusWidth()
 {
    ResetPanelOperationalState();
@@ -671,11 +680,35 @@ void CheckStatusWidth()
    CheckNarrowAlert("ALERTA: reemplazo con SL/TP distintos o ausentes","SL/TP","reemplazo");
    CheckNarrowAlert("ALERTA: neto sin confirmar; revisa historial","sin confirmar","neto");
    CheckNarrowAlert("ALERTA: broker sin SL/TP; revisa posicion!","sin SL/TP","broker");
-   csmPanelStatus="Guardian: configuration";
-   DrawPanelStatus(8,409,"Guardian: v2147483647 vigente");
-   Check(StatusFits() && PanelInputText("status")=="Guardian: configuration" &&
-         ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)=="Guardian: v2147483647 vigente | Guardian: configuration",
-         "current version never hides an action refusal");
+   string current="Guardian: v2147483647 vigente";
+   CheckActionStatus(current,"Guardian: configuration","configuration","vigente");
+   CheckActionStatus(current,"Guardian: stop","ultimo","stop");
+   CheckActionStatus(current,"Guardian: expired","vigente","expired");
+   CheckActionStatus(current,"Guardian: bloqueado","vigente","bloqueado");
+   CheckActionStatus(current,"compra a mercado: aceptada; SL/TP no verificado","SL/TP","no verificado");
+   CheckActionStatus(current,"compra a mercado: aceptada; SL/TP no verificado | SL 1234 pts ajust.","aceptada","no verificado");
+   CheckActionStatus(current,"Pendiente aceptada: niveles no verificados; revisar","niveles","no verificados");
+   CheckActionStatus(current,"Pendiente aceptada: niveles no verificados; revisar","aceptada","no verificados");
+   CheckActionStatus(current,"Reemplazo aceptado: SL/TP no verificado","SL/TP","no verificado");
+   CheckActionStatus(current,"Broker ajusto niveles | SL 1234 pts | confirma de nuevo","confirma de nuevo");
+   CheckActionStatus(current,"Revisa la orden | confirma de nuevo","confirma de nuevo");
+   CheckActionStatus(current,"BUY: rechazo previo 10019 Synthetic broker rejection text","rechazo previo","10019");
+   csmPanelStatus="BUY: rechazo previo 10019 aviso: aceptada; SL/TP no verificado";
+   DrawPanelStatus(8,409,current);
+   Check(StatusFits() && PanelInputText("status")=="rechazo previo 10019" &&
+         ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)==current+" | "+csmPanelStatus,
+         "a quoted broker comment cannot add acceptance to a rejection");
+   CheckActionStatus(current,"Pendiente conservada: prevalidacion 10019 Synthetic broker detail","Pendiente conservada");
+   CheckActionStatus(current,"Pendiente conservada: Synthetic broker rejection text","Pendiente conservada");
+   CheckActionStatus(current,"TP BUY 1/5 | fr 2 | otros 2 | revisar","TP BUY 1/5","revisar");
+   CheckActionStatus(current,"Neto 25.00 | objetivo pendiente | revisa monto y lote","objetivo pendiente","25.00");
+   CheckActionStatus(current,"Neto 25.00 | cierres 3 | abiertas 2 | incidencias 1","incidencias 1","25.00");
+   CheckActionStatus(reservation,"BUY: aceptada; SL/TP no verificado","reserva","no verificado");
+   CheckActionStatus("Guardian: bloqueado","Pendiente aceptada: niveles no verificados; revisar","bloqueado","no verificados");
+   CheckActionStatus("Guardian: bloqueado","Revisa la orden | confirma de nuevo","bloqueado","confirma de nuevo");
+   CheckActionStatus(current,"DEMO: selecciona Comprar o Vender","vigente","v2147483647");
+   CheckActionStatus(reservation,"TP BUY 1/5 | fr 2 | otros 2 | revisar","reserva","revisar");
+   CheckActionStatus("Guardian: bloqueado","Neto 25.00 | objetivo pendiente | revisa monto y lote","bloqueado","objetivo pendiente");
    csmPanelStatus="DEMO: selecciona Comprar o Vender";
    panelMinimized=true;RenderPanel();
    Check(StatusFits() && PanelInputText("status")==detail,"compact status retains the complete hint when it fits");
