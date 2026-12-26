@@ -242,7 +242,10 @@ bool GuardianHistoryRead(const ulong start,const ulong end,const string rule,Gua
          // exact fact to be ACKed, not merely a matching day on the calendar.
          string data,hash,cache;
          if(!JournalDeal(ticket,data,stamp)){h.reviewed=false;continue;}
-         string origin=JournalHash(JournalIdentity()+"|"+JournalOrigin),device="",state,fields[];
+         string identity=JournalIdentity();
+         if(identity==""){h.reviewed=false;continue;}
+         string origin=JournalHash(identity+"|"+JournalOrigin),device="",state,fields[];
+         if(origin==""){h.reviewed=false;continue;}
          string root="CSJ\\sync-"+origin+"\\";
          if(!JournalReadText(root+"state",state) || StringSplit(state,10,fields)!=8 ||
             fields[0]!=JournalHash(StringSubstr(state,65)) || !JournalUuidValid(fields[1])){h.reviewed=false;continue;}

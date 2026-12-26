@@ -33,6 +33,9 @@ int PairHttp(string origin,string endpoint,string token,string body,string &repl
 #undef JournalSaveState
 #undef JournalPairingCode
 #undef JournalHttp
+string fakeIdentity="fixture-account";
+string FixtureIdentity(){return fakeIdentity;}
+#define JournalIdentity FixtureIdentity
 #include "../Experts/ChuSniper/GuardianLease.mqh"
 #undef AccountInfoInteger
 #undef AccountInfoString
@@ -42,7 +45,9 @@ int PairHttp(string origin,string endpoint,string token,string body,string &repl
 const string testDevice="00000000-0000-0000-0000-000000000001";
 const ulong expirySecond=1799192000;
 string runFolder,fixtureCase;
-string FixtureRoot(){return runFolder+fixtureCase+"\\";}
+// Preserve the production unavailable-identity result. Redirect only known
+// accounts to this run's sandbox.
+string FixtureRoot(){return GuardianAccountRoot()==""?"":runFolder+fixtureCase+"\\";}
 bool AuditExists(){return FileIsExist(FixtureRoot()+testDevice+"\\event-00000000000000000001.json");}
 int boundaryReads=0;
 const string testAccount="00000000-0000-0000-0000-000000000002";
@@ -52,7 +57,8 @@ bool holdMutex=false,badReply=false,rotateDuringHttp=false;
 bool failDenialWrite=false;
 bool failModeWrite=false,failLeaseWrite=false;
 bool interruptedState=false;
-string legacyState="",fakeIdentity="fixture-account";
+string legacyState="";
+int unscopedProbes=0,unscopedWrites=0;
 int stateReads=0;
 bool publishDuringRead=false,foreignAccount=false;
 bool publishModeDuringRead=false;
@@ -77,15 +83,23 @@ bool FixtureRead(const string path,string &value,const int limit=128*1024)
 }
 bool FixtureWrite(const string path,const string value)
 {
+   if(fakeIdentity==""){unscopedWrites++;return false;}
    if(failDenialWrite && path==FixtureRoot()+"denied")return false;
    if(failModeWrite && path==FixtureRoot()+"mode")return false;
    if(failLeaseWrite && path==FixtureRoot()+"lease")return false;
    if(fixtureCase=="denied-after-intent" && path==FixtureRoot()+testDevice+"\\event-00000000000000000001.json")
       GuardianWriteRecord(FixtureRoot()+"mode","unknown");
+   if(fixtureCase=="lease-lost-identity" && path==FixtureRoot()+testDevice+"\\event-00000000000000000001.json")
+   {
+      if(!GuardianWriteRecord(path,value))return false;
+      fakeIdentity="";
+      return true;
+   }
    return GuardianWriteRecord(path,value);
 }
 bool FixtureExists(const string path)
 {
+   if(fakeIdentity==""){unscopedProbes++;return true;}
    if(StringFind(path,"CSJ\\sync-")==0)return interruptedState || path==legacyState;
    if(publishModeDuringRead && path==FixtureRoot()+"mode")
    {
@@ -127,9 +141,7 @@ int FixtureHttp(const string origin,const string endpoint,const string token,con
 }
 bool fixtureEnabled=true;
 string fixtureOrigin="https://example.invalid";
-string FixtureIdentity(){return fakeIdentity;}
 string FixtureTerminal(const ENUM_TERMINAL_INFO_STRING key){return "fixture-terminal";}
-#define JournalIdentity FixtureIdentity
 #define TerminalInfoString FixtureTerminal
 #define JournalHttp FixtureHttp
 #define FileIsExist FixtureExists
@@ -200,6 +212,37 @@ void CheckGate(const string label,const bool protect,const ulong expiry,
       return;
    }
    bool allowed=GuardianReadyToSend(candidate,a,replaced,deleted);
+   if(label=="lease-lost-response")
+   {
+      // Simulated reply only. No request leaves this script.
+      MqlTradeResult rejected={};rejected.retcode=TRADE_RETCODE_REJECT;
+      fakeIdentity="";unscopedProbes=unscopedWrites=0;
+      GuardianFinish(a,false,rejected);
+      Check(allowed && unscopedProbes==0 && unscopedWrites==0,
+            "identity lost at response never audits outside the account");
+      fakeIdentity="fixture-account";
+      GuardianReservation retained;bool exists=false;
+      Check(AuditExists() && GuardianReadReservation(retained,exists) && exists && retained.state=="uncertain",
+            "unrecordable response keeps the original durable intent");
+      return;
+   }
+   if(label=="lease-lost-identity")
+   {
+      Check(!allowed && fakeIdentity=="" && csmPanelStatus=="Guardian: bloqueado" &&
+            unscopedWrites==0 && unscopedProbes==0,"identity lost after intent stops without unscoped cancellation");
+      unscopedProbes=unscopedWrites=0;
+      Check(!GuardianRecoverReservation(testDevice) && unscopedProbes==0,
+            "recovery cannot consult an unscoped reservation");
+      string device;
+      unscopedProbes=0;
+      Check(!GuardianCurrentDevice(device) && unscopedProbes==0,
+            "missing identity never consults a different device");
+      fakeIdentity="fixture-account";
+      GuardianReservation retained;bool exists=false;
+      Check(AuditExists() && GuardianReadReservation(retained,exists) && exists && retained.state=="uncertain",
+            "identity recovery retains the original unresolved intent");
+      return;
+   }
    if(label=="after-intent-clock")Check(allowed && boundaryReads==1,"one post-intent clock sample");
    bool ok=allowed==expected && AuditExists()==protect;
    if(label=="denied-after-intent")
@@ -806,6 +849,23 @@ void CheckLegacyLink()
          "confirmed classic remains independent of network availability");
    journalLock=saved;legacyState="";EndSender();
 }
+void CheckUnavailableIdentity()
+{
+   fixtureCase="lease-identity";fixtureEnabled=false;
+   MqlTradeRequest increase={};GuardianAttempt initial={},other={};
+   increase.action=TRADE_ACTION_DEAL;increase.type=ORDER_TYPE_BUY;
+   increase.symbol=_Symbol;increase.volume=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+   increase.price=SymbolInfoDouble(_Symbol,SYMBOL_ASK);
+   increase.sl=SymbolInfoDouble(_Symbol,SYMBOL_BID)-100*_Point;
+   Check(GuardianBegin(increase,initial) && GuardianReadyToSend(increase,initial) &&
+         GuardianStatusCaption()=="","known unused account allows classic entry");
+   fakeIdentity="";unscopedProbes=stateReads=0;
+   Check(!GuardianBegin(increase,other),"missing identity blocks initiation with reporting off");
+   Check(!GuardianReadyToSend(increase,initial),"missing identity stops a previously allowed classic entry");
+   Check(GuardianStatusCaption()=="Guardian: bloqueado","missing identity shows a blocked account");
+   Check(unscopedProbes==0 && stateReads==0,"missing identity never probes unrelated state");
+   fakeIdentity="fixture-account";fixtureEnabled=true;
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -830,6 +890,8 @@ void OnStart()
    CheckGate("storage",true,expirySecond+20,0,false,false);
    CheckGate("after-intent-clock",true,expirySecond+20,0,false,true);
    CheckGate("denied-after-intent",true,expirySecond+20,1,true,false);
+   CheckGate("lease-lost-identity",true,0,0,false,false);
+   CheckGate("lease-lost-response",true,0,0,false,true);
    fixtureCase="before-delete-clock";boundaryReads=0;
    if(!GuardianWriteRecord(FixtureRoot()+"mode","protected")){Check(false,"clock fixture mode");return;}
    GuardianLease lease={};lease.issuedTick=GetTickCount64();lease.issuedWall=expirySecond-1;lease.ttl=600;
@@ -881,6 +943,7 @@ void OnStart()
    CheckPairing(true);
    CheckUnwritableFirstLink();
    CheckLegacyLink();
+   CheckUnavailableIdentity();
    for(int i=1;i<ArraySize(statuses);i++)
    {
       CheckLegacyEscalation(statuses[i],true);

@@ -8,7 +8,8 @@
 #include "../Experts/ChuSniper/BrokerConstraints.mqh"
 #include "../Experts/ChuSniper/JournalConnector.mqh"
 #include "../Experts/ChuSniper/GuardianLease.mqh"
-string FixtureRoot(){return "";}
+string pendingRoot="";
+string FixtureRoot(){return pendingRoot;}
 #define GuardianAccountRoot FixtureRoot
 #include "../Experts/ChuSniper/GuardianAudit.mqh"
 bool converting=false,deleted=false;
@@ -183,6 +184,25 @@ void CheckFixed(const string raw,const bool noStop,const bool valid)
    Check(shown==valid && manual && checks==(valid?1:0) && attempts==checks &&
          (!valid || recorded.volume==ParsePanelNumber(raw)),raw+(noStop?" fixed no SL":" fixed with SL"));
 }
+void CheckMissingIdentity()
+{
+   string known=pendingRoot;
+   pendingRoot="";
+   bid=100;checks=attempts=0;
+   SubmitQuickMarket(1);
+   Check(checks==1 && attempts==0 && csmPanelStatus=="Guardian: bloqueado",
+         "unknown account prevents quick submission");
+   RenderPanel();
+   Check(PanelInputText("status")=="Guardian: bloqueado" &&
+         ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)=="Guardian: bloqueado",
+         "one blocked account message after a quick attempt");
+   converting=true;deleted=false;checks=attempts=0;fixtureBefore=afterDelete=0.03;
+   AdjustBrokerPendingOrder("Pending_42",99,101,100,103);
+   Check(checks==1 && !deleted && attempts==0 && csmPanelStatus=="Guardian: bloqueado",
+         "unknown account preserves original pending order");
+   converting=false;
+   pendingRoot=known;
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -192,6 +212,7 @@ void OnStart()
       SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE)!=0.01 || _Point!=0.01)
    {Print("SKIP pending fixture: use a free chart on a flat hedging demo with tick and point 0.01");return;}
    panelObjectPrefix=StringFormat("CSM_QA_%I64u_",GetMicrosecondCount());
+   pendingRoot=StringFormat("SJ007_T02_Pending_%I64u_%I64u\\",GetTickCount64(),GetMicrosecondCount());
    ResetPanelOperationalState();
    chuVerified=CHU_LICENSE_VALID;chuClaims.account=0;chuClaims.issued=1;chuClaims.expires=0;
    ChuRefreshLicense();
@@ -219,6 +240,7 @@ void OnStart()
    panelMinimized=true;RenderPanel();checks=0;attempts=0;
    SubmitQuickMarket(1);
    Check(checks==1 && attempts==1,"licensed compact quick action stays immediate");
+   CheckMissingIdentity();
    panelMinimized=false;
    for(int i=0;i<2;i++)
    {

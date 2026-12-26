@@ -29,10 +29,11 @@ Independent review of the verifier and order paths is required. Keep its evidenc
 
 ### Check expiry during a submission
 
-Compile [Chu_Guardian_Expiry_Tests](../Scripts/Chu_Guardian_Expiry_Tests.mq5) and run it on a separate chart without an EA on a connected, flat hedging demo. Use a symbol with a valid quote and a minimum lot. Expect 186 passes and zero failures. A skip leaves this check open. The deliberate storage failure in the isolated fixture should log a pending audit discrepancy.
+Compile [Chu_Guardian_Expiry_Tests](../Scripts/Chu_Guardian_Expiry_Tests.mq5) and run it on a separate chart without an EA on a connected, flat hedging demo. Use a symbol with a valid quote and a minimum lot. Expect 197 passes and zero failures. A skip leaves this check open. Simulated storage and account identity failures can log pending audit discrepancies.
 
 The script calls the submission gate without sending any order. It uses synthetic license claims in its own memory. Its test clock advances to expiry when the first Guardian audit event reaches disk. Each run prints the unique `SJ007_T02_Expiry_*` folder it creates under the terminal's MQL5 Files sandbox. Keep that folder for diagnosis or remove just that run's fixtures after review. The script does not change the terminal clock or the EA's license. Check real pending replacements and broker outcomes separately.
 
-The same script checks authorization refusals, a competing lock handle and
-device recovery using simulated HTTP responses. Verify real concurrent
+The same script checks authorization refusals, a competing lock handle,
+loss of account identity before and after a send intent and device
+recovery using simulated HTTP responses. Verify real concurrent
 charts, archive and restore, and revocation separately.

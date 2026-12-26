@@ -22,6 +22,12 @@ for archived accounts and revoked devices. A fresh authorized response is
 required after a denial. Protective reductions and explicit closes remain
 available subject to the usual broker and permission checks.
 
+If Manager cannot identify the account, **Guardian: bloqueado** appears
+even with Journal off. New exposure must wait until Manager can check the
+account's own records. An interruption after a send intent can leave the
+reservation unresolved. Verify the account and broker history before
+retrying. Keep the original reservation for reconciliation.
+
 After pairing or changing devices, wait for the first policy confirmation.
 If the mode record is missing but prior authorization or binding evidence
 survives, treat the account as unconfirmed. Restore and reconcile the

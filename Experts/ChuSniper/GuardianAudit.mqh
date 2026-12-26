@@ -6,7 +6,10 @@
 #define GUARDIAN_OUTBOX_LIMIT 4096
 ulong guardianNextAudit=0;
 string GuardianDeviceRoot(const string device)
-{return JournalUuidValid(device)?GuardianAccountRoot()+device+"\\":"";}
+{
+   string root=GuardianAccountRoot();
+   return root!="" && JournalUuidValid(device)?root+device+"\\":"";
+}
 bool GuardianAuditFiles(const string root,string &names[])
 {
    ArrayResize(names,0);string name;
@@ -100,7 +103,8 @@ ulong guardianObserveAt=0;
 bool GuardianObservationStorageFailure(const GuardianLease &lease)
 {
    GuardianDeferAudit("storage",lease.device,lease.policy);
-   GuardianWriteRecord(GuardianDeviceRoot(lease.device)+"audit-error","external-observation-storage");
+   string root=GuardianDeviceRoot(lease.device);
+   if(root!="")GuardianWriteRecord(root+"audit-error","external-observation-storage");
    GuardianInvalidate();return false;
 }
 bool GuardianObserveOnce(const GuardianLease &lease,const string key,const string kind,const string reason,
@@ -157,7 +161,9 @@ bool GuardianObserveEntryRules(const GuardianLease &lease,const ulong ticket,con
 bool GuardianObserveHistory(const GuardianLease &lease,int &budget,const bool unresolved=false)
 {
    if(budget<=0)return true;
-   string path=GuardianDeviceRoot(lease.device)+"external-cursor",record;
+   string root=GuardianDeviceRoot(lease.device);
+   if(root=="")return false;
+   string path=root+"external-cursor",record;
    ulong now=(ulong)TimeTradeServer(),cursor=0;
    if(now<=900)return false;
    if(FileIsExist(path) || FileIsExist(path+".tmp"))
@@ -194,6 +200,7 @@ void GuardianObserveExternal(const ulong now)
    if(GuardianLoad(lease)!=1 || lease.device!=journalDevice){FileClose(lock);return;}
    // Do not attribute an entry while the durable Manager reservation is unresolved.
    string root=GuardianAccountRoot();
+   if(root==""){FileClose(lock);return;}
    bool unresolved=FileIsExist(root+"reservation") || FileIsExist(root+"reservation.tmp");
    int np=PositionsTotal(),no=OrdersTotal(),budget=32;bool ok=np>=0 && no>=0 && np+no<=GUARDIAN_MAX_INVENTORY;
    for(int i=0;ok && i<np && budget>0;i++)
@@ -262,9 +269,10 @@ bool GuardianFlushAudit(const ulong now)
    guardianNextAudit=now+1000;
    int lock=GuardianLock();if(lock==INVALID_HANDLE)return false;
    string root=GuardianDeviceRoot(journalDevice),names[],record,fields[];
+   if(root==""){FileClose(lock);return false;}
    string marker=root+"audit-error",error,device;
    bool legacy=FileIsExist(marker) || FileIsExist(marker+".tmp");
-   if(root=="" || !GuardianCurrentDevice(device) || device!=journalDevice ||
+   if(!GuardianCurrentDevice(device) || device!=journalDevice ||
       (legacy && (guardianAuditRecovery!=device || !GuardianReadRecord(marker,error) || error!="server-401")) ||
       (!legacy && GuardianDenied(guardianRoot))){FileClose(lock);return false;}
    if(!GuardianAuditFiles(root,names))

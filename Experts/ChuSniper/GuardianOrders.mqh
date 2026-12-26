@@ -19,18 +19,26 @@ struct GuardianAttempt
    GuardianLease lease;
    GuardianReservation reservation;
 };
-string GuardianReservationPath(){return GuardianAccountRoot()+"reservation";}
+string GuardianReservationPath()
+{
+   string root=GuardianAccountRoot();
+   return root==""?"":root+"reservation";
+}
 bool GuardianSaveReservation(const GuardianReservation &r)
 {
    string record=r.id+"\n"+r.idea+"\n"+r.device+"\n"+JournalQuote(r.symbol)+"\n"+r.state+"\n"+JournalUInt(r.policy)+"\n"+
       JournalUInt(r.magic)+"\n"+JournalUInt(r.order)+"\n"+JournalUInt(r.position)+"\n"+JournalUInt(r.resultOrder)+"\n"+
       JournalUInt(r.resultDeal)+"\n"+JournalUInt(r.retcode)+"\n"+IntegerToString(r.action)+"\n"+IntegerToString(r.type)+"\n"+
       JournalDecimal(r.risk)+"\n"+JournalDecimal(r.volume)+"\n"+JournalDecimal(r.price)+"\n"+JournalDecimal(r.stop)+"\n"+JournalDecimal(r.tp)+"\n"+JournalUInt(r.brokerStart)+"\n"+JournalUInt(r.positionIdentifier);
-   return GuardianWriteRecord(GuardianReservationPath(),record);
+   string path=GuardianReservationPath();
+   return path!="" && GuardianWriteRecord(path,record);
 }
 bool GuardianReadReservation(GuardianReservation &r,bool &exists)
 {
-   string path=GuardianReservationPath(),record,f[];exists=FileIsExist(path) || FileIsExist(path+".tmp");
+   string path=GuardianReservationPath(),record,f[];
+   exists=false;
+   if(path=="")return false;
+   exists=FileIsExist(path) || FileIsExist(path+".tmp");
    if(!exists)return true;
    ulong ret=0,action=0,type=0;
    if(!GuardianReadRecord(path,record))return false;
@@ -56,7 +64,8 @@ bool GuardianFinalizeReservation(GuardianReservation &r,const string state,const
    // repeat the evidence, but cannot restore consumed risk or lose uncertainty.
    if(!GuardianSaveReservation(r) || !GuardianReservationEvent(r,state,reason))
    {GuardianDeferAudit("storage",r.device,r.policy);return false;}
-   return FileDelete(GuardianReservationPath());
+   string path=GuardianReservationPath();
+   return path!="" && FileDelete(path);
 }
 bool GuardianDefiniteReject(const MqlTradeResult &result)
 {
@@ -300,12 +309,13 @@ bool GuardianBegin(const MqlTradeRequest &request,GuardianAttempt &a,const ulong
    // Unlinked classic Manager remains independent. Once a durable protected
    // marker exists, disabling Journal in a chart cannot bypass it.
    string root=GuardianAccountRoot();
+   if(root==""){csmPanelStatus="Guardian: bloqueado";panelDirty=true;return false;}
    if(GuardianUnlinked(root))return true;
    a.linked=true;
    a.lock=GuardianLock();
    if(a.lock==INVALID_HANDLE){csmPanelStatus="Guardian: concurrent";string device;GuardianCurrentDevice(device);GuardianDeferAudit("concurrent",device,0,"blocked");return false;}
    int mode=GuardianLoad(a.lease);
-   if(mode==0 && !FileIsExist(GuardianReservationPath()) && !FileIsExist(GuardianReservationPath()+".tmp")){GuardianRelease(a);return true;}
+   if(mode==0 && !FileIsExist(root+"reservation") && !FileIsExist(root+"reservation.tmp")){GuardianRelease(a);return true;}
    a.protectedMode=true;
    if(mode<0)return GuardianBlock(a,"configuration");
    if(mode==0)return GuardianBlock(a,"reconciliation");
@@ -522,7 +532,8 @@ void GuardianPublishConsumption(const ulong now)
    }
    GuardianExposure rows[];string fingerprint;GuardianFact facts[];string rules[];
    MqlTradeRequest probe={};probe.action=TRADE_ACTION_SLTP;
-   bool reliable=!FileIsExist(GuardianReservationPath()) && !FileIsExist(GuardianReservationPath()+".tmp") &&
+   string path=GuardianReservationPath();
+   bool reliable=path!="" && !FileIsExist(path) && !FileIsExist(path+".tmp") &&
       GuardianInventory(rows,fingerprint) && GuardianArray(lease.rules,rules) &&
       GuardianProject(lease,probe,rows,"",0,0,0,0,0,facts);
    double total=0,maxIdea=0,maxLots=0;bool groupsKnown=reliable;
@@ -578,10 +589,11 @@ void GuardianPublishConsumption(const ulong now)
 string GuardianStatusCaption()
 {
    string root=GuardianAccountRoot();
+   if(root=="")return "Guardian: bloqueado";
    if(GuardianUnlinked(root))return "";
    int lock=GuardianLock();if(lock==INVALID_HANDLE)return "Guardian: ocupado";
    GuardianLease lease;int mode=GuardianLoad(lease);
-   bool reservation=FileIsExist(GuardianReservationPath()) || FileIsExist(GuardianReservationPath()+".tmp");
+   bool reservation=FileIsExist(root+"reservation") || FileIsExist(root+"reservation.tmp");
    GuardianReservation r;bool exists=false;string reference="";
    if(reservation && GuardianReadReservation(r,exists) && exists)reference=GuardianReservationTag(r);
    FileClose(lock);

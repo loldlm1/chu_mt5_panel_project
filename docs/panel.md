@@ -12,7 +12,7 @@ Manager requests a 250 ms timer. If only a one-second timer is available, an ale
 
 - Click **Comprar** or **Vender** to prepare a draft. The selected side shows `*` and an active draft shows `X`. Click the same active button to discard the draft. Broker orders stay in place.
 - Check the **Confirmar** label before submitting. If the license activates before the panel refreshes, the first click updates the confirmation. Review the draft and click again to submit.
-- **Quick BUY/SELL** uses the configured stop distance, R:B and risk. It leaves the draft untouched. Check the side, size and protection before clicking.
+- **Quick BUY/SELL** shows Ask for BUY and Bid for SELL at the symbol's precision. The price can change before execution. Each shortcut uses the configured stop distance, R:B and risk. It leaves the draft untouched. Check the side, size and protection before clicking.
 - New panels default to 1% of balance per entry. Grupo adds no group risk or position cap. Broker volume and margin limits apply.
 
 ### Numeric fields
@@ -29,7 +29,9 @@ This observation is specific to the tested environment. A blank field does not m
 
 ### Broker checks
 
-Manager checks Bid/Ask, stop distance and tick size during preparation, edits and confirmation. A changed manual projection needs fresh confirmation. Quick orders adapt automatically and send once after `OrderCheck`. Money and percentage sizing use the effective stop. Fixed lots are preserved or rejected.
+Manager checks Bid/Ask, stop distance and tick size during preparation, edits and confirmation. If the broker rules require a change to the locked stop, target or pending entry, review the adjusted levels and confirm again. A switch between Stop and Limit also requires confirmation. A moving market quote alone can change the estimated loss or calculated lot size without another click when the locked levels remain valid.
+
+Quick orders adapt automatically and send once after `OrderCheck`. Money and percentage sizing use the effective stop. Fixed lots are preserved or rejected.
 
 Pending edits, break-even and trailing respect freeze levels. Automatic adjustments never weaken existing protection. A rejected positive stop cannot silently become an unprotected order. Manager does not retry failed orders automatically. Check actual fills and protection at the broker. Acceptance alone cannot guarantee a fill or a loss amount.
 
@@ -65,9 +67,9 @@ Overlapping captions move apart or into temporary footer rows. Apply reflects cu
 
 ### Check canceled previews
 
-Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart with a valid quote and minimum lot on a connected, flat hedging demo with Journal off. The script checks canceled projections, numeric edits, interrupted saves, restoration, tab, footer and resize behavior, narrow titles, timer registration, license transitions, [Journal sender guidance](journal-connector.md#identify-the-sender) and synthetic broker response messages. It uses temporary chart objects, prints the name of its isolated `SJ007_T02_Panel_*.txt` fixture and uses a separate `SJ007_T02_PanelGuard_*` folder for the synthetic Guardian marker. It sends no orders. Expect 106 passes and zero failures. Confirm actual drags, cancellations with positions, sender recovery and broker outcomes separately.
+Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart with a valid quote and minimum lot on a connected, flat hedging demo with Journal off. The script checks canceled projections, numeric edits, interrupted saves, restoration, tab, footer and resize behavior, narrow titles, timer registration, license transitions, [Journal sender guidance](journal-connector.md#identify-the-sender) and synthetic broker response messages. It checks full and minimized quick quotes, tick updates and unavailable account identity. It uses temporary chart objects, prints the name of its isolated `SJ007_T02_Panel_*.txt` fixture and uses a separate `SJ007_T02_PanelGuard_*` folder for the synthetic Guardian marker. It sends no orders. Expect 112 passes and zero failures. Confirm actual quote visibility, drags, cancellations with positions, sender recovery and broker outcomes separately.
 
-Run [Chu_Pending_Tests](../Scripts/Chu_Pending_Tests.mq5) under the same conditions with a point and tick size of 0.01. Its synthetic quotes and simulated order responses check reconfirmation, canceled volume and fixed lot sizing. Expect 52 passes and zero failures. The script sends no orders.
+Run [Chu_Pending_Tests](../Scripts/Chu_Pending_Tests.mq5) under the same conditions with a point and tick size of 0.01. Its synthetic quotes and simulated order responses check reconfirmation, canceled volume and fixed lot sizing. An unavailable account must block a quick entry and preserve the original pending order. Expect 55 passes and zero failures. The script sends no orders.
 
 ### Profit targets and closes
 
@@ -79,7 +81,7 @@ Both **Aplicar TP** and **Realizar ganancia** require a positive estimated net r
 
 The profit target allows a difference of 0.005 in account currency. For example, a final gain of 0.25 fits a target of 0.245. A verified total of 0.03 already meets a target of 0.035. Manager applies the same rule before the first close and after each verified order.
 
-Run [Chu_Exit_Tests](../Scripts/Chu_Exit_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off, minimum lot 0.01 and step, tick and point 0.01. Expect 92 passes and zero failures. The script records simulated closes and protection changes, including split fills, fractional fees, zero-net plans, target boundaries and a rejected group contributor. It uses isolated `SJ007_T02_Stop_*` folders for the cancellation audit. Verify broker fills, costs and concurrent changes separately.
+Run [Chu_Exit_Tests](../Scripts/Chu_Exit_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off, minimum lot 0.01 and step, tick and point 0.01. Expect 94 passes and zero failures. The script records simulated closes and protection changes, including a tighter stop and closes without account identity, split fills, fractional fees, zero-net plans, target boundaries and a rejected group contributor. It uses isolated `SJ007_T02_Stop_*` folders for the cancellation audit. Verify broker fills, costs and concurrent changes separately.
 
 ### Trailing at 1R
 

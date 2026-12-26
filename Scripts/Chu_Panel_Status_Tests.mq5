@@ -45,6 +45,15 @@ string FixtureGuardianRoot(){return panelGuardianRoot;}
 int timerCase=0,fastCalls=0,slowCalls=0,kills=0,settingCalls=0;
 bool layersChanged=false;
 int fixtureWidth=0,fixtureHeight=0;
+int fixtureDigits=0;
+bool simulatedQuote=false;
+MqlTick fixtureQuote;
+bool FixtureTick(const string symbol,MqlTick &quote)
+{
+   if(!simulatedQuote)return SymbolInfoTick(symbol,quote);
+   quote=fixtureQuote;
+   return symbol==_Symbol;
+}
 // One synthetic holding keeps the projection active during a header drag.
 // The real flat-account guard runs outside these aliases.
 bool fixtureHolding=false;
@@ -81,6 +90,8 @@ bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const
 #define ChartSetInteger FixtureSetting
 #define ChartGetInteger FixtureChart
 #define ChartTimePriceToXY FixtureProjection
+#define SymbolInfoTick FixtureTick
+#define _Digits fixtureDigits
 #define PositionsTotal FixturePositions
 #define PositionGetTicket FixtureTicket
 #define PositionGetString FixtureSymbol
@@ -100,6 +111,8 @@ bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const
 #undef ChartSetInteger
 #undef ChartGetInteger
 #undef ChartTimePriceToXY
+#undef _Digits
+#undef SymbolInfoTick
 #undef PositionsTotal
 #undef PositionGetTicket
 #undef PositionGetString
@@ -548,7 +561,11 @@ void CheckSecondary()
 }
 void CheckIsolatedGuardian()
 {
-   panelGuardianRoot=StringFormat("SJ007_T02_PanelGuard_%I64u_%I64u\\",GetTickCount64(),GetMicrosecondCount());
+   string known=panelGuardianRoot;
+   panelGuardianRoot="";csmPanelStatus="License Required";RenderPanel();
+   Check(PanelInputText("status")=="Guardian: bloqueado | License Required",
+         "unavailable account keeps both protection and license visible");
+   panelGuardianRoot=known+"retained\\";
    if(GuardianReservationPath()!=panelGuardianRoot+"reservation" || FileIsExist(panelGuardianRoot+"mode"))
    {Check(false,"unsafe Guardian panel fixture");return;}
    Print("Panel Guardian fixture folder: ",panelGuardianRoot);
@@ -556,8 +573,37 @@ void CheckIsolatedGuardian()
    csmPanelStatus="License Required";RenderPanel();
    Check(written && PanelInputText("status")=="Guardian: bloqueado | License Required",
          "isolated retained marker preserves combined protection and licensing");
-   panelGuardianRoot="";RenderPanel();
+   panelGuardianRoot=known;RenderPanel();
    Check(PanelInputText("status")=="License Required","isolated clean chart has no retained status");
+}
+bool QuickQuotesMatch(const string bid,const string ask)
+{
+   string sell=PanelInputText("quickSell"),buy=PanelInputText("quickBuy");
+   Print("Synthetic quick captions: ",sell," / ",buy);
+   return sell=="SELL  "+bid && buy=="BUY  "+ask;
+}
+void CheckQuickQuotes()
+{
+   simulatedQuote=true;
+   fixtureDigits=5;fixtureQuote.bid=1.08321;fixtureQuote.ask=1.08329;
+   panelMinimized=false;RenderPanel();
+   Check(QuickQuotesMatch("1.08321","1.08329"),
+         "quick quotes distinguish five-digit bid and ask on the full panel");
+   panelMinimized=true;RenderPanel();
+   Check(QuickQuotesMatch("1.08321","1.08329") &&
+         ControlPosition("quickSell",OBJPROP_XDISTANCE)+ControlPosition("quickSell",OBJPROP_XSIZE)
+         <=ControlPosition("quickBuy",OBJPROP_XDISTANCE),"compact quick quotes retain prices and separate controls");
+   fixtureQuote.bid=1.08322;fixtureQuote.ask=1.08330;
+   Sleep(125);PanelFixtureTick();
+   Check(QuickQuotesMatch("1.08322","1.08330"),
+         "quick quotes refresh on a one-point tick");
+   fixtureDigits=2;fixtureQuote.bid=100.12;fixtureQuote.ask=100.13;RenderPanel();
+   Check(QuickQuotesMatch("100.12","100.13"),
+         "quick quotes preserve two-decimal prices");
+   fixtureQuote.bid=0;fixtureQuote.ask=0;RenderPanel();
+   Check(QuickQuotesMatch("--","--"),
+         "unavailable quick quotes keep the placeholder");
+   simulatedQuote=false;fixtureDigits=_Digits;panelMinimized=false;
 }
 void OnStart()
 {
@@ -567,6 +613,8 @@ void OnStart()
       StringLen(ChartGetString(0,CHART_EXPERT_NAME))>0 || JournalEnabled)
    {Print("SKIP panel status: use a free chart on a connected flat hedging demo");return;}
    panelObjectPrefix=StringFormat("CSM_QA_%I64u_",GetMicrosecondCount());
+   fixtureDigits=_Digits;
+   panelGuardianRoot=StringFormat("SJ007_T02_PanelGuard_%I64u_%I64u\\",GetTickCount64(),GetMicrosecondCount());
    ResetPanelOperationalState();
    RenderPanel();
    for(int i=0;i<2;i++)
@@ -608,6 +656,7 @@ void OnStart()
    CheckProjectionDrag();
    CheckSecondary();
    CheckIsolatedGuardian();
+   CheckQuickQuotes();
    ObjectsDeleteAll(0,panelObjectPrefix);
    Print("Panel status fixture failures: ",statusFailures);
 }

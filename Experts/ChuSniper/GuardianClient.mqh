@@ -44,7 +44,9 @@ bool GuardianHasEvidence(const string root)
       guardianStatePath="";
       if(JournalOriginValid(JournalOrigin))
       {
-         string scope=JournalHash(JournalIdentity()+"|"+JournalOrigin);
+         string identity=JournalIdentity();
+         if(identity=="")return true;
+         string scope=JournalHash(identity+"|"+JournalOrigin);
          if(scope=="")return true;
          guardianStatePath="CSJ\\sync-"+scope+"\\state";
       }
@@ -59,7 +61,8 @@ bool GuardianHasEvidence(const string root)
 }
 bool GuardianUnlinked(const string root)
 {
-   return !JournalEnabled && (root=="" || (!GuardianDenied(root) && !GuardianHasMode(root) && !GuardianHasEvidence(root)));
+   // An unavailable identity cannot establish that this account is unused.
+   return !JournalEnabled && root!="" && !GuardianDenied(root) && !GuardianHasMode(root) && !GuardianHasEvidence(root);
 }
 void GuardianReleaseModeGuard()
 {
@@ -120,7 +123,7 @@ int GuardianLock()
 }
 bool GuardianInvalidate()
 {
-   return GuardianWriteRecord(guardianRoot+"lease","invalid");
+   return guardianRoot!="" && GuardianWriteRecord(guardianRoot+"lease","invalid");
 }
 void GuardianRejectAuthorization()
 {
@@ -308,8 +311,15 @@ bool GuardianRefresh(const ulong now)
 bool GuardianCurrentDevice(string &device)
 {
    device="";if(!JournalOriginValid(JournalOrigin))return false;
-   if(!JournalEnabled && !GuardianHasMode(GuardianAccountRoot()))return false;
-   string origin=JournalHash(JournalIdentity()+"|"+JournalOrigin),record,fields[];
+   string identity=JournalIdentity();
+   if(identity=="")return false;
+   if(!JournalEnabled)
+   {
+      string root=GuardianAccountRoot();
+      if(root=="" || !GuardianHasMode(root))return false;
+   }
+   string origin=JournalHash(identity+"|"+JournalOrigin),record,fields[];
+   if(origin=="")return false;
    string path="CSJ\\sync-"+origin+"\\state";
    if(FileIsExist(path+".tmp") || !JournalReadText(path,record) || StringSplit(record,10,fields)!=8 ||
       fields[0]!=JournalHash(StringSubstr(record,65)) || !JournalUuidValid(fields[1]))return false;

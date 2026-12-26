@@ -4,6 +4,8 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Block new exposure if Manager cannot identify the account, even with Journal off. Keep reservation and audit records tied to their account.
+- Show Bid and Ask at the symbol's precision on both quick buttons. Show a repeated Guardian warning only once.
 - Keep received Guardian denials effective across charts during lock contention. Explain account restoration separately from device replacement and retain queued audit evidence for verified recovery.
 - Show which chart holds the Journal sender lock and how to recover if it closes. Keep device, storage and queue notices separate from Guardian and trade alerts.
 - Sum split opening fees and verified closing fills consistently. Preserve the 0.005 target allowance when deciding whether to close the next lot.

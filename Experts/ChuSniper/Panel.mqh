@@ -14,7 +14,9 @@ int PanelBaseHeight(){return PanelHeightForFallback(projectionFallbackMask);}
 string QuickQuoteCaption(const bool buy,const MqlTick &quote,const bool available)
 {
    string side=buy?"BUY":"SELL";
-   return side+"  "+(available?PanelNumberText(buy?quote.ask:quote.bid):"--");
+   if(!available)return side+"  --";
+   double price=buy?quote.ask:quote.bid;
+   return side+"  "+(MathIsValidNumber(price)?DoubleToString(price,_Digits):"--");
 }
 // Quote-only update: no position/history queries or full layout on every tick.
 void RefreshQuickQuotes()
@@ -274,7 +276,8 @@ void DrawPanelStatus(const int x,const int y,const string guardianCaption)
 {
    // MT5 can truncate button text before the end of a reservation reference.
    // Keep the new alert visible and both complete messages in the tooltip.
-   string detail=guardianCaption==""?csmPanelStatus:guardianCaption+" | "+csmPanelStatus;
+   string detail=csmPanelStatus;
+   if(guardianCaption!="" && guardianCaption!=csmPanelStatus)detail=guardianCaption+" | "+csmPanelStatus;
    bool alert=StringFind(csmPanelStatus,"ALERTA:")==0;
    DrawPanelButton("status",x,y,panelMinimized?444:415,alert?csmPanelStatus:detail);
    ObjectSetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP,detail);
