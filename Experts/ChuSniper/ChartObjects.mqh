@@ -106,8 +106,6 @@ void DrawPanelObject(string key,ENUM_OBJECT type,int x,int y,int w,int h,string 
       label,key=="bg"?PanelBackground():PanelAccent(bg),PanelInk(bg,fg),font,visible);
 }
 void DrawPanelButton(string k,int x,int y,int w,string s,color c=CSM_PANEL_NAVY){DrawPanelObject(k,OBJ_BUTTON,x,y,w,25,s,c,c==highlightColor?clrBlack:textColor);}
-// Formatting is presentation-only: the original precise value remains available
-// when a formatted field has not been edited.
 double ParsePanelNumber(string s)
 {
    StringReplace(s,",",".");
@@ -131,16 +129,31 @@ bool ParseNonnegativePanelDecimal(string text,double &value)
    value=StringToDouble(text);
    return MathIsValidNumber(value) && value>=0 && value!=EMPTY_VALUE && (!nonzero || value>0);
 }
-string PanelNumberText(const double value)
+string TrimPanelDecimal(string text)
 {
-   if(!MathIsValidNumber(value)) return "--";
-   if(value>0 && value<0.005) return "<0.01";
-   string text=DoubleToString(value,2);
    while(StringLen(text)>0 && StringSubstr(text,StringLen(text)-1)=="0")
       text=StringSubstr(text,0,StringLen(text)-1);
    if(StringLen(text)>0 && StringSubstr(text,StringLen(text)-1)==".")
       text=StringSubstr(text,0,StringLen(text)-1);
    return text=="-0"?"0":text;
+}
+string PanelNumberText(const double value)
+{
+   if(!MathIsValidNumber(value)) return "--";
+   if(value>0 && value<0.005) return "<0.01";
+   return TrimPanelDecimal(DoubleToString(value,2));
+}
+// Editable values and order sizes must never display a different valid lot.
+// Ignore only the floating-point noise from the 16-place state round trip.
+// Raw values remain available to calculations when the caption is untouched.
+string PanelDecimalText(const double value)
+{
+   if(!MathIsValidNumber(value)) return "--";
+   string text=DoubleToString(value,2);
+   double tolerance=4*DBL_EPSILON*MathAbs(value);
+   for(int digits=3;digits<=16 && MathAbs(StringToDouble(text)-value)>tolerance;digits++)
+      text=DoubleToString(value,digits);
+   return TrimPanelDecimal(text);
 }
 string PanelInputRaw(const string key)
 {
@@ -159,10 +172,8 @@ void RememberPanelInput(const string key,const string raw)
 }
 void SetPanelPrecisionHint(const string key,const double value)
 {
-   string caption=PanelNumberText(value);
-   string hint="\n";
-   if(caption=="<0.01" || MathAbs(value-ParsePanelNumber(caption))>1e-10)
-      hint="Valor exacto: "+DoubleToString(value,16);
+   string caption=PanelDecimalText(value);
+   string hint=caption==PanelNumberText(value)?"\n":"Valor exacto: "+caption;
    ObjectSetString(0,PanelObjectName(key),OBJPROP_TOOLTIP,hint);
 }
 void DrawPanelInput(string k,int x,int y,int w,string s)
@@ -170,7 +181,7 @@ void DrawPanelInput(string k,int x,int y,int w,string s)
    bool fresh=true;
    for(int i=0;i<ArraySize(panelObjects);i++) if(panelObjects[i].key==k){fresh=false;break;}
    double value=ParsePanelNumber(s);
-   DrawPanelObject(k,OBJ_EDIT,x,y,w,25,PanelNumberText(value),CSM_PANEL_NAVY,textColor);
+   DrawPanelObject(k,OBJ_EDIT,x,y,w,25,PanelDecimalText(value),CSM_PANEL_NAVY,textColor);
    if(fresh) SetPanelPrecisionHint(k,value);
 }
 string PanelInputText(string k){return ObjectGetString(0,PanelObjectName(k),OBJPROP_TEXT);}
@@ -178,25 +189,33 @@ bool ReadPanelDecimal(const string key,double &value)
 {
    string caption=PanelInputText(key),raw=PanelInputRaw(key);
    double precise=0;
-   if(raw!="" && ParseNonnegativePanelDecimal(raw,precise) && caption==PanelNumberText(precise))
+   if(raw!="" && ParseNonnegativePanelDecimal(raw,precise) && caption==PanelDecimalText(precise))
    {value=precise;return true;}
-   return ParseNonnegativePanelDecimal(caption,value);
+   if(!ParseNonnegativePanelDecimal(caption,value)) return false;
+   // A positive input too small for the saved decimal format is not zero.
+   return value==0 || StringToDouble(DoubleToString(value,16))>0;
 }
 double PanelInputNumber(string k)
 {
    string text=PanelInputText(k),raw=PanelInputRaw(k);
    double precise=ParsePanelNumber(raw);
-   if(raw!="" && text==PanelNumberText(precise)) return precise;
+   if(raw!="" && text==PanelDecimalText(precise)) return precise;
    return ParsePanelNumber(text);
 }
 void SetPanelInputText(string k,string s)
 {
    double value=ParsePanelNumber(s);
-   string caption=PanelNumberText(value);
+   string caption=PanelDecimalText(value);
    bool preciseChanged=(PanelInputRaw(k)!=s);
    RememberPanelInput(k,s);
    if(PanelInputText(k)!=caption) ObjectSetString(0,PanelObjectName(k),OBJPROP_TEXT,caption);
    if(preciseChanged) SetPanelPrecisionHint(k,value);
+   // Only retire stale field feedback. A more recent broker or Guardian
+   // warning must survive a correction or a sizing-mode switch.
+   if(csmPanelStatus=="Valor invalido: anterior conservado" ||
+      (k=="points" && (csmPanelStatus=="SL invalido: valor anterior conservado" ||
+                        (value>0 && csmPanelStatus=="SIN SL | riesgo no limitado por SL"))))
+      csmPanelStatus="Valores actualizados";
 }
 
 struct PriceLevelState

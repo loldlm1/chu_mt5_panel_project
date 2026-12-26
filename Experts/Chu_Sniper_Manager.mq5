@@ -91,6 +91,7 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
    if(id==CHARTEVENT_OBJECT_DRAG) return; // Custom gestures own previews and pending edits.
    if(id==CHARTEVENT_OBJECT_ENDEDIT)
    {
+      string previousStatus=csmPanelStatus;
       if(k=="points")
       {
          editingStopPoints=false;
@@ -98,7 +99,7 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
          if(!ReadPanelDecimal("points",points))
          {
             SetPanelInputText("points",DoubleToString(stopDistancePoints,16));
-            csmPanelStatus="SL invalido: valor anterior conservado";RenderPanel();return;
+            csmPanelStatus="SL invalido: valor anterior conservado";RenderAfterPanelEdit(previousStatus);return;
          }
          // Use the retained precise numeric value when the caption is unchanged.
          stopDistancePoints=points;fixedStopMode=true;
@@ -118,7 +119,7 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
          if(!ReadPanelDecimal(k,value) || (k=="ratio" && value<=0))
          {
             SetPanelInputText(k,PanelInputRaw(k));
-            csmPanelStatus="Valor invalido: anterior conservado";RenderPanel();return;
+            csmPanelStatus="Valor invalido: anterior conservado";RenderAfterPanelEdit(previousStatus);return;
          }
          SetPanelInputText(k,DoubleToString(value,16));
          if(k=="ratio")
@@ -131,7 +132,7 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
       {
          bool adjusted=false;AdaptManualPlan(riskRewardMode,adjusted);
       }
-      RenderPanel();return;
+      RenderAfterPanelEdit(previousStatus);return;
    }
    if(id!=CHARTEVENT_OBJECT_CLICK || chartLineDragging || panelGesture!=0 || suppressPanelClick) return;
    if(PriceLevelSlot(k)>=0 || !PanelControlVisible(k)) return;

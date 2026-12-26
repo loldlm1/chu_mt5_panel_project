@@ -9,6 +9,7 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 - Check the lease and license against the same UTC second at each final submission decision.
 - Keep chart levels behind panel labels so the active side, order type and sizing controls stay readable during a draft.
 - Clear stale break-even and take-profit preview messages after cancellation, a scope change or the last eligible position closing. Preserve unrelated alerts.
+- Show precise sizing inputs, stop distances, ratios and lot amounts. Correcting a rounded value now replaces the previous input, and input feedback no longer hides unresolved broker or Guardian alerts.
 - Correct the chart title to show the current EA version. A structural test now checks the displayed version against the MQL5 metadata.
 
 ## [0.20.1] — Integrated 2026-12-18

@@ -308,8 +308,8 @@ void RenderPanel()
    string riskCaption=riskMode==0?"% cuenta":riskMode==1?AccountInfoString(ACCOUNT_CURRENCY):"lotes";
    string quickInfo=stopDistancePoints==0?
       StringFormat("SIN SL | riesgo no limitado | lote %s %s",riskMode==2?"fijo":"min.",
-                   PanelNumberText(riskMode==2?PanelInputNumber("riskval"):SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN))):
-      StringFormat("Rapido: %s %s | SL %s pts | R:B %s",PanelNumberText(PanelInputNumber("riskval")),riskCaption,PanelNumberText(stopDistancePoints),PanelNumberText(rewardRiskRatio));
+                   PanelDecimalText(riskMode==2?PanelInputNumber("riskval"):SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN))):
+      StringFormat("Rapido: %s %s | SL %s pts | R:B %s",PanelDecimalText(PanelInputNumber("riskval")),riskCaption,PanelDecimalText(stopDistancePoints),PanelDecimalText(rewardRiskRatio));
    DrawPanelButton("quickInfo",x,y,444,quickInfo,stopDistancePoints==0?highlightColor:CSM_PANEL_NAVY);
    y+=29;
    // Direction is retained when the draft is canceled. Active drafts use side ink.
@@ -352,8 +352,8 @@ void RenderPanel()
       // Rendering does not change the operator's settings.
    }
    string draftCaption=valid?(stopDistancePoints==0?
-      StringFormat("SIN SL | lote %s | riesgo no limitado",PanelNumberText(lot)):
-      StringFormat("Lote %s | SL %s pts | Riesgo %.2f %s",PanelNumberText(lot),PanelNumberText(MathAbs(csmPlannedEntry-plannedStopLoss)/_Point),loss,AccountInfoString(ACCOUNT_CURRENCY))):
+      StringFormat("SIN SL | lote %s | riesgo no limitado",PanelDecimalText(lot)):
+      StringFormat("Lote %s | SL %s pts | Riesgo %.2f %s",PanelDecimalText(lot),PanelNumberText(MathAbs(csmPlannedEntry-plannedStopLoss)/_Point),loss,AccountInfoString(ACCOUNT_CURRENCY))):
       (orderPrepared?(stopDistancePoints==0?"SIN SL | lote/niveles invalidos":"Niveles/riesgo invalidos; revisa o confirma ajuste"):"Prepara la orden y ajusta los niveles");
    DrawPanelButton("preview",x,y,444,draftCaption,orderPrepared && stopDistancePoints==0?highlightColor:CSM_PANEL_NAVY);
    y+=29;
@@ -412,4 +412,15 @@ void RenderPanel()
    RenderBrokerPendingLines();
    lastPanelRefresh=GetTickCount64();panelDirty=false;
    ChartRedraw();
+}
+
+// Editing a number is not an acknowledgement of an unresolved broker result.
+// A zero stop still has its own persistent, highlighted risk banner.
+void RenderAfterPanelEdit(const string previousStatus)
+{
+   if(StringFind(previousStatus,"ALERTA:")==0 || StringFind(previousStatus,"Guardian:")==0 ||
+      StringFind(previousStatus,"Cierre enviado;")==0 || StringFind(previousStatus,"no verificad")>=0 ||
+      StringFind(previousStatus,"revisa broker")>=0)
+      csmPanelStatus=previousStatus;
+   RenderPanel();
 }

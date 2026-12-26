@@ -8,6 +8,10 @@ Drag the header to move the panel or the corner to resize it. Minimize to show q
 - **Quick BUY/SELL** uses the configured stop distance, R:B and risk. It leaves the draft untouched. Check the side, size and protection before clicking.
 - New panels default to 1% of balance per entry. Grupo adds no group risk or position cap. Broker volume and margin limits apply.
 
+### Numeric fields
+
+Enter a nonnegative decimal with a point or comma. Editable fields and the quick summary show the entered precision without rounding a lot to another tradable size. For example, on a 0.01 lot step, 0.015 remains visible and invalid. Enter 0.02 to correct it. An unchanged field preserves its value. A positive stop too small for the saved decimal format is rejected. Only an explicit zero requests no initial SL.
+
 ### Broker checks
 
 Manager checks Bid/Ask, stop distance and tick size during preparation, edits and confirmation. A changed manual projection needs fresh confirmation. Quick orders adapt automatically and send once after `OrderCheck`. Money and percentage sizing use the effective stop. Fixed lots are preserved or rejected.
@@ -42,7 +46,7 @@ Overlapping captions move apart or into temporary footer rows. Apply reflects cu
 
 ### Check canceled previews
 
-Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. The script tests the displayed message and tooltip when BE or TP is canceled, the scope changes or positions disappear. It uses temporary chart objects and sends no orders. Expect zero failures. Confirm actual drags and cancellations with positions separately.
+Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. The script tests the displayed message and tooltip when BE or TP is canceled, the scope changes or positions disappear. It also checks numeric precision, corrections and alert priority. It uses temporary chart objects and sends no orders. Expect zero failures. Confirm actual drags and cancellations with positions separately.
 
 ### Trailing at 1R
 

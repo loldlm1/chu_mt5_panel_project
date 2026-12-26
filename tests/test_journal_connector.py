@@ -56,6 +56,11 @@ class ConnectorSourceTests(unittest.TestCase):
             self.assertEqual(ea.count(line + '\n'), 1)
             ea = ea.replace(line + '\n', '')
         ea = ea.replace('#property version "0.202"', '#property version "0.180"')
+        previous = '      string previousStatus=csmPanelStatus;\n'
+        repaint = 'RenderAfterPanelEdit(previousStatus);return;'
+        self.assertEqual(ea.count(previous), 1)
+        self.assertEqual(ea.count(repaint), 3)
+        ea = ea.replace(previous, '').replace(repaint, 'RenderPanel();return;')
         for tag, tp in [('BE', 'false'), ('TP', 'true')]:
             hint = f'csmPanelStatus=PendingProjectionStatus({tp});'
             self.assertEqual(ea.count(hint), 1)
