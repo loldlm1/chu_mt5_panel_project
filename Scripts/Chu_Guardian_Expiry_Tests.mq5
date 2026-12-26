@@ -211,6 +211,8 @@ int FixtureHttp(const string origin,const string endpoint,const string token,con
    {
       auditCalls++;
       reply="{\"protocol\":1,\"ack\":[\"guardian-1\"]}";
+      if(fixtureCase=="audit-capacity")
+         reply="{\"protocol\":1,\"ack\":[\"guardian-"+IntegerToString(auditCalls)+"\"]}";
    }
    if(badReply)reply="{}";
    return replyCode;
@@ -232,6 +234,8 @@ string FixtureTerminal(const ENUM_TERMINAL_INFO_STRING key){return "fixture-term
 #define GuardianAccountRoot FixtureRoot
 #define PositionsTotal FixturePositions
 #define TimeGMT FixtureNow
+// Same queue boundary with a small, isolated file set in this script only.
+#define GUARDIAN_OUTBOX_LIMIT 16
 #include "../Experts/ChuSniper/LicenseRuntime.mqh"
 #include "../Experts/ChuSniper/GuardianOrders.mqh"
 #undef TimeGMT
@@ -713,6 +717,36 @@ void CheckPublication()
    if(publishDuringRead)FileMove(path+".tmp",0,path,FILE_REWRITE);
    publishDuringRead=false;
    Check(setup && stopped && FileIsExist(path) && GuardianLoad(lease)<0,"temporary to final rename cannot hide continuous denial");
+   EndSender();
+}
+void CheckAuditCapacity()
+{
+   StartSender("audit-capacity");
+   GuardianLease lease={};
+   string body=FixtureLease(1,true),root=GuardianDeviceRoot(testDevice),value;
+   bool setup=journalLock!=INVALID_HANDLE && root!="" &&
+      GuardianParseLease(body,testAccount,testDevice,guardianInstance,1,GetTickCount64(),(ulong)FixtureNow(),lease) &&
+      SeedLease(lease,body) && GuardianLoad(lease)==1;
+   for(int i=0;i<GUARDIAN_OUTBOX_LIMIT;i++)
+      setup=setup && GuardianAppend(testDevice,1,"blocked","stop");
+   int budget=GUARDIAN_OBSERVE_BUDGET;
+   bool held=setup && GuardianObserveOnce(lease,"order-42-external","external","external",42,budget) &&
+      GuardianObserveOnce(lease,"order-42-missing-stop","violation","stop",42,budget) &&
+      GuardianAuditWaiting(root) && !FileIsExist(root+"audit-error") && GuardianLoad(lease)<0;
+   Check(held,"full audit queue preserves external evidence and blocks increases");
+   if(held)
+   {
+      ulong now=GetTickCount64();
+      bool drained=GuardianFlushAudit(now) && GuardianFlushAudit(now+5000) && GuardianFlushAudit(now+10000);
+      string names[],first,second;
+      Check(drained && auditCalls==3 && !GuardianAuditWaiting(root) && GuardianLoad(lease)==1 &&
+         GuardianAuditFiles(root,names) && ArraySize(names)==GUARDIAN_OUTBOX_LIMIT-1 &&
+         GuardianReadRecord(root+"event-sequence",value) && value=="18" &&
+         GuardianReadRecord(root+"event-00000000000000000017.json",first) && StringFind(first,"\"kind\":\"external\"")>=0 &&
+         GuardianReadRecord(root+"event-00000000000000000018.json",second) && StringFind(second,"\"kind\":\"violation\"")>=0 &&
+         GuardianReadRecord(root+"seen-"+JournalHash("order-42-missing-stop"),value) && value=="order-42-missing-stop",
+         "matching ACKs recover capacity without dropping a vanished order or its stop violation");
+   }
    EndSender();
 }
 void CheckLegacyChain(const string fault)
@@ -1308,6 +1342,7 @@ void OnStart()
    CheckLostGrant("lease-stricter",true,false);
    CheckLostGrant("lease-wrong-account",true,true);
    CheckPublication();
+   CheckAuditCapacity();
    CheckLegacyChain("complete");
    CheckLegacyChain("paged");
    CheckLegacyChain("missing-head");

@@ -4,6 +4,7 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Keep delivering a full Guardian audit queue while preserving external observations and their original reasons. Block protected increases until the waiting batch can be recorded.
 - Keep the first Guardian refusal on the BE status row alongside the number of covered tickets. The tooltip shows how many changes Guardian blocked.
 - Fit Guardian warnings and broker outcomes to narrow status rows. Use spare spacing around the status and Journal rows to prevent clipped text, switching to Arial when the Pandora font is too tall. Keep the full message and pending reservation reference in the tooltip, subject to the terminal's text limit.
 - Preserve confirmed classic access when a healthy Journal sender shuts down. Record blocked requests against the verified local device when a refusal arrives before the lease loads.

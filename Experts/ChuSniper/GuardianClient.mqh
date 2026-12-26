@@ -344,6 +344,10 @@ bool GuardianCurrentDevice(string &device)
       fields[0]!=JournalHash(StringSubstr(record,65)) || !JournalUuidValid(fields[1]))return false;
    device=fields[1];return true;
 }
+bool GuardianAuditWaiting(const string root)
+{
+   return root!="" && (FileIsExist(root+"external-waiting.tmp") || FileIsExist(root+"external-waiting"));
+}
 // Caller holds GuardianLock. 0 classic, 1 protected, -1 blocked.
 int GuardianLoad(GuardianLease &lease)
 {
@@ -362,7 +366,7 @@ int GuardianLoad(GuardianLease &lease)
    string currentDevice;
    if(!JournalUuidValid(device) || !GuardianCurrentDevice(currentDevice) || currentDevice!=device ||
       FileIsExist(root+device+"\\audit-error") || FileIsExist(root+device+"\\audit-error.tmp") ||
-      !GuardianReadRecord(root+"account-"+device,account))return -1;
+      GuardianAuditWaiting(root+device+"\\") || !GuardianReadRecord(root+"account-"+device,account))return -1;
    string instance=JournalHash(TerminalInfoString(TERMINAL_DATA_PATH)+"|"+JournalIdentity());
    if(!GuardianParseLease(fields[3],account,device,instance,seq,tick,wall,lease))return -1;
    if(mode!=(lease.enabled?"protected":"classic"))return -1;

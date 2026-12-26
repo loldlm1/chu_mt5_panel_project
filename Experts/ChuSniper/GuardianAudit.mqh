@@ -3,7 +3,10 @@
 #include "GuardianFacts.mqh"
 // Account/device-scoped immutable outbox, independent of MT5 v1 fact packets.
 // All writes occur under GuardianLock; network work occurs only in the timer.
+#ifndef GUARDIAN_OUTBOX_LIMIT
 #define GUARDIAN_OUTBOX_LIMIT 4096
+#endif
+#define GUARDIAN_OBSERVE_BUDGET 32
 ulong guardianNextAudit=0;
 string GuardianDeviceRoot(const string device)
 {
@@ -27,19 +30,76 @@ bool GuardianAuditFiles(const string root,string &names[])
    }while(FileFindNext(f,name));FileFindClose(f);
    return ok;
 }
+bool GuardianAuditEventMatches(const string name,const string id,const string body)
+{
+   ulong sequence=0;
+   string items[];
+   return JournalParseUInt(StringSubstr(name,6,20),sequence) && sequence>0 &&
+      id==JournalQuote("guardian-"+JournalUInt(sequence)) && JournalField(body,"protocol")=="1" &&
+      GuardianArray(JournalField(body,"events"),items) && ArraySize(items)==1 &&
+      JournalField(items[0],"event_id")==id && JournalField(items[0],"sequence")==JournalUInt(sequence);
+}
+// A manual position or pending order can disappear before the next timer.
+// Keep at most the current observation pass past capacity, with original
+// evidence and seen keys. Only the normal outbox can send or acknowledge it.
+bool GuardianReadWaiting(const string root,string &record,string &fields[],ulong &first)
+{
+   if(!GuardianReadRecord(root+"external-waiting",record))return false;
+   int n=StringSplit(record,10,fields);
+   if(n<6 || n>3+3*GUARDIAN_OBSERVE_BUDGET || n%3!=0 || StringLen(fields[0])!=64 ||
+      fields[0]!=JournalHash(root) || !JournalParseUInt(fields[1],first) || first<=GUARDIAN_OUTBOX_LIMIT ||
+      first>(ulong)LONG_MAX-(ulong)(n/3-2) || (fields[2]!="waiting" && fields[2]!="acked"))return false;
+   for(int i=3;i<n;i+=3)
+   {
+      string name=StringFormat("event-%020I64u.json",first+(ulong)((i-3)/3));
+      if(fields[i]=="" || !GuardianAuditEventMatches(name,fields[i+1],fields[i+2]))return false;
+   }
+   return true;
+}
 bool GuardianAppend(const string device,const ulong policy,const string kind,const string reason,
                     const string reservation="",const string state="",const string idea="",const ulong ticket=0,const double risk=-1,
-                    const double limit=-1,const double observed=-1,const ulong leaseSequence=0,const string metrics="",const string occurred="")
+                    const double limit=-1,const double observed=-1,const ulong leaseSequence=0,const string metrics="",const string occurred="",
+                    const string observationKey="")
 {
    string root=GuardianDeviceRoot(device),names[],value;
    if(root=="" || FileIsExist(root+"audit-error") || FileIsExist(root+"audit-error.tmp") ||
-      !GuardianAuditFiles(root,names) || ArraySize(names)>=GUARDIAN_OUTBOX_LIMIT)return false;
+      (observationKey=="" && GuardianAuditWaiting(root)) || !GuardianAuditFiles(root,names))return false;
+   bool full=ArraySize(names)==GUARDIAN_OUTBOX_LIMIT;
+   if(full && observationKey=="")return false;
    ulong sequence=0;string path=root+"event-sequence";
    if(FileIsExist(path) || FileIsExist(path+".tmp"))
       if(!GuardianReadRecord(path,value) || !JournalParseUInt(value,sequence))return false;
+   if(sequence<(ulong)ArraySize(names))return false;
+   string pending="";
+   if(full)
+   {
+      if(sequence>=(ulong)LONG_MAX)return false;
+      if(GuardianAuditWaiting(root))
+      {
+         string waiting[];ulong first=0;
+         if(!GuardianReadWaiting(root,pending,waiting,first) || first!=sequence+1 || waiting[2]!="waiting")return false;
+         int count=ArraySize(waiting)/3-1;
+         if(count>=GUARDIAN_OBSERVE_BUDGET)return false;
+         sequence+=(ulong)count;
+      }
+      else
+      {
+         pending=JournalHash(root);
+         if(StringLen(pending)!=64)return false;
+         pending+="\n"+JournalUInt(sequence+1)+"\nwaiting";
+         // Anchor the first history scan even if live objects consume the
+         // entire budget and this batch waits longer than the lookback.
+         string cursor=root+"external-cursor";
+         if(!FileIsExist(cursor))
+         {
+            ulong now=(ulong)TimeTradeServer();
+            if(now<=900 || FileIsExist(cursor+".tmp") || !GuardianWriteRecord(cursor,JournalUInt(now-900)))return false;
+         }
+      }
+   }
+   else if(GuardianAuditWaiting(root))return false;
    if(sequence>=(ulong)LONG_MAX)return false;
    sequence++;
-   if(!GuardianWriteRecord(path,JournalUInt(sequence)))return false;
    string eventId="guardian-"+JournalUInt(sequence),at=occurred==""?JournalIso((long)TimeGMT()*1000):occurred;
    if(at=="null" || (risk>=0 && JournalDecimal(risk)=="null"))return false;
    string event="{\"event_id\":"+JournalQuote(eventId)+",\"sequence\":"+JournalUInt(sequence)+",\"occurred_at\":"+at+
@@ -50,7 +110,16 @@ bool GuardianAppend(const string device,const ulong policy,const string kind,con
    if(kind=="observation")event+=",\"lease_sequence\":"+JournalUInt(leaseSequence)+",\"metrics\":"+metrics;
    event+="}";
    string body="{\"protocol\":1,\"events\":["+event+"]}";
-   return GuardianWriteRecord(root+StringFormat("event-%020I64u.json",sequence),JournalQuote(eventId)+"\n"+body);
+   string record=JournalQuote(eventId)+"\n"+body;
+   if(full)
+   {
+      pending+="\n"+observationKey+"\n"+record;
+      // All external fields are ASCII. Include the checksum and newline.
+      return StringLen(pending)+65<=128*1024 && GuardianWriteRecord(root+"external-waiting",pending);
+   }
+   string destination=root+StringFormat("event-%020I64u.json",sequence);
+   return !FileIsExist(destination) && !FileIsExist(destination+".tmp") &&
+          GuardianWriteRecord(path,JournalUInt(sequence)) && GuardianWriteRecord(destination,record);
 }
 // If storage or the mutex is temporarily unavailable, preserve the failure in
 // the Experts log and retry a discrepancy on the same account/device. A hard
@@ -104,7 +173,8 @@ bool GuardianObservationStorageFailure(const GuardianLease &lease)
 {
    GuardianDeferAudit("storage",lease.device,lease.policy);
    string root=GuardianDeviceRoot(lease.device);
-   if(root!="")GuardianWriteRecord(root+"audit-error","external-observation-storage");
+   if(root!="" && !FileIsExist(root+"audit-error") && !FileIsExist(root+"audit-error.tmp"))
+      GuardianWriteRecord(root+"audit-error","external-observation-storage");
    GuardianInvalidate();return false;
 }
 bool GuardianObserveOnce(const GuardianLease &lease,const string key,const string kind,const string reason,
@@ -119,7 +189,8 @@ bool GuardianObserveOnce(const GuardianLease &lease,const string key,const strin
       return true;
    }
    if(budget<=0)return true;
-   if(!GuardianAppend(lease.device,lease.policy,kind,reason,"","","",ticket,-1,limit,observed) || !GuardianWriteRecord(marker,key))return GuardianObservationStorageFailure(lease);
+   if(!GuardianAppend(lease.device,lease.policy,kind,reason,"","","",ticket,-1,limit,observed,0,"","",key) ||
+      (!GuardianAuditWaiting(root) && !GuardianWriteRecord(marker,key)))return GuardianObservationStorageFailure(lease);
    budget--;return true;
 }
 // Attribute only directly evidenced entry violations during the exact grant
@@ -188,6 +259,7 @@ bool GuardianObserveHistory(const GuardianLease &lease,int &budget,const bool un
       {if(!GuardianObserveOnce(lease,key+"-unknown","discrepancy","external",t,budget))return false;}
    }
    if(budget<=0 || unresolved)return true; // do not lose unclassified evidence
+   if(GuardianAuditWaiting(root))return true;
    if(!GuardianWriteRecord(path,JournalUInt(end)))return GuardianObservationStorageFailure(lease);
    return true;
 }
@@ -202,7 +274,7 @@ void GuardianObserveExternal(const ulong now)
    string root=GuardianAccountRoot();
    if(root==""){FileClose(lock);return;}
    bool unresolved=FileIsExist(root+"reservation") || FileIsExist(root+"reservation.tmp");
-   int np=PositionsTotal(),no=OrdersTotal(),budget=32;bool ok=np>=0 && no>=0 && np+no<=GUARDIAN_MAX_INVENTORY;
+   int np=PositionsTotal(),no=OrdersTotal(),budget=GUARDIAN_OBSERVE_BUDGET;bool ok=np>=0 && no>=0 && np+no<=GUARDIAN_MAX_INVENTORY;
    for(int i=0;ok && i<np && budget>0;i++)
    {
       ulong t=PositionGetTicket(i);if(t==0){ok=false;break;}
@@ -231,15 +303,6 @@ void GuardianObserveExternal(const ulong now)
    if(!ok)Print("Guardian: external observation incomplete; retrying");
    FileClose(lock);
 }
-bool GuardianLegacyEvent(const string name,const string id,const string body)
-{
-   ulong sequence=0;
-   string items[];
-   return JournalParseUInt(StringSubstr(name,6,20),sequence) && sequence>0 &&
-      id==JournalQuote("guardian-"+JournalUInt(sequence)) && JournalField(body,"protocol")=="1" &&
-      GuardianArray(JournalField(body,"events"),items) && ArraySize(items)==1 &&
-      JournalField(items[0],"event_id")==id && JournalField(items[0],"sequence")==JournalUInt(sequence);
-}
 // A legacy server-401 marker did not retain the denied event ID. There is
 // no local ACK cursor. Require every immutable event starting at 1 before
 // replaying the head. Validate at most one page per timer under the mutex.
@@ -257,10 +320,60 @@ int GuardianLegacyChain(const string root,const int count)
    {
       string name=StringFormat("event-%020I64u.json",(ulong)guardianScanNext),fields[];
       if(!GuardianReadRecord(root+name,record) || StringSplit(record,10,fields)!=2 ||
-         !GuardianLegacyEvent(name,fields[0],fields[1]))return -1;
+         !GuardianAuditEventMatches(name,fields[0],fields[1]))return -1;
    }
    if(guardianScanNext<=count)return 0;
    guardianScanNext=1;return 1;
+}
+// A missing head is not evidence of delivery. Persist the exact ACK before
+// deletion. After a crash the same immutable head can be sent again.
+bool GuardianRememberExternalAck(const string root,const string id)
+{
+   if(!GuardianAuditWaiting(root))return true;
+   string pending,fields[],value;
+   ulong first=0;
+   if(!GuardianReadWaiting(root,pending,fields,first) ||
+      id!=JournalQuote("guardian-"+JournalUInt(first-GUARDIAN_OUTBOX_LIMIT)))return false;
+   if(fields[2]=="acked")return true;
+   value=fields[0]+"\n"+fields[1]+"\nacked";
+   for(int i=3;i<ArraySize(fields);i++)value+="\n"+fields[i];
+   return GuardianWriteRecord(root+"external-waiting",value);
+}
+// Under the account lock, use at most one freed slot. A crash can leave
+// the same event in both records. Never overwrite conflicting evidence.
+// -1 damaged evidence, 0 retry a write, 1 safe to continue normal delivery.
+int GuardianResumeExternal(const string root,const string &names[])
+{
+   string pending,fields[],value;
+   ulong first=0,last=0;
+   if(!GuardianReadWaiting(root,pending,fields,first) ||
+      !GuardianReadRecord(root+"event-sequence",value) || !JournalParseUInt(value,last) ||
+      (last!=first-1 && last!=first))return -1;
+   string destination=root+StringFormat("event-%020I64u.json",first);
+   string record=fields[4]+"\n"+fields[5];
+   bool copied=FileIsExist(destination);
+   if(FileIsExist(destination+".tmp") || (copied && (!GuardianReadRecord(destination,value) || value!=record)) ||
+      (!copied && last==first))return -1;
+   int n=ArraySize(names);
+   ulong tail=copied?first:first-1;
+   if(n<GUARDIAN_OUTBOX_LIMIT-1 || tail<(ulong)n)return -1;
+   for(int i=0;i<n;i++)
+   {
+      ulong seq=0;
+      if(!JournalParseUInt(StringSubstr(names[i],6,20),seq) || seq>tail || seq<=tail-(ulong)n)return -1;
+   }
+   string digest=JournalHash(fields[3]),seen=root+"seen-"+digest;
+   if(StringLen(digest)!=64 || FileIsExist(seen+".tmp") ||
+      (FileIsExist(seen) && (!copied || !GuardianReadRecord(seen,value) || value!=fields[3])))return -1;
+   if(!copied && n==GUARDIAN_OUTBOX_LIMIT)return 1;
+   if(fields[2]!="acked")return -1;
+   if(!copied && !GuardianWriteRecord(destination,record))return 0;
+   if(last!=first && !GuardianWriteRecord(root+"event-sequence",JournalUInt(first)))return 0;
+   if(!FileIsExist(seen) && !GuardianWriteRecord(seen,fields[3]))return 0;
+   if(ArraySize(fields)==6)return FileDelete(root+"external-waiting")?1:0;
+   string remaining=fields[0]+"\n"+JournalUInt(first+1)+"\nwaiting";
+   for(int i=6;i<ArraySize(fields);i++)remaining+="\n"+fields[i];
+   return GuardianWriteRecord(root+"external-waiting",remaining)?1:0;
 }
 bool GuardianFlushAudit(const ulong now)
 {
@@ -287,12 +400,18 @@ bool GuardianFlushAudit(const ulong now)
       if(chain<0){journalAuditIncomplete=true;guardianScanNext=1;}
       if(chain!=1){FileClose(lock);return false;}
    }
+   else if(GuardianAuditWaiting(root))
+   {
+      int resume=GuardianResumeExternal(root,names);
+      if(resume<0){GuardianWriteRecord(marker,"external-waiting");GuardianInvalidate();}
+      if(resume!=1){FileClose(lock);return false;}
+   }
    if(ArraySize(names)==0){FileClose(lock);return false;}
    int oldest=0;for(int i=1;i<ArraySize(names);i++)if(StringCompare(names[i],names[oldest])<0)oldest=i;
    string path=root+names[oldest];
-   if(!GuardianReadRecord(path,record) || StringSplit(record,10,fields)!=2)
+   if(!GuardianReadRecord(path,record) || StringSplit(record,10,fields)!=2 ||
+      !GuardianAuditEventMatches(names[oldest],fields[0],fields[1]))
    {if(!legacy)GuardianWriteRecord(marker,"checksum");GuardianInvalidate();FileClose(lock);return false;}
-   if(legacy && !GuardianLegacyEvent(names[oldest],fields[0],fields[1])){FileClose(lock);return false;}
    FileClose(lock);
    string reply;int status=JournalHttp(JournalOrigin,"guardian/events",journalToken,fields[1],reply);
    bool denied=status==401 || status==409 || status==422 || status==413;
@@ -310,7 +429,7 @@ bool GuardianFlushAudit(const ulong now)
    else if(status==200 && JournalField(reply,"protocol")=="1" && JournalField(reply,"ack")=="["+fields[0]+"]")
    {
       string current;
-      if(!GuardianReadRecord(path,current) || current!=record ||
+      if(!GuardianReadRecord(path,current) || current!=record || !GuardianRememberExternalAck(root,fields[0]) ||
          (legacy && (!GuardianReadRecord(marker,error) || error!="server-401" || !FileDelete(marker))) ||
          !FileDelete(path))
       {
