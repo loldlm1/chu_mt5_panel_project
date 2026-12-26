@@ -16,6 +16,12 @@ Older versions could save an inferred order ID before confirming the fills. For 
 
 ## Identity and inventory
 
+A healthy sender keeps the account's confirmed classic mode when you
+turn off Journal. A real refusal still blocks increases after shutdown.
+If an entry is blocked before the lease loads, Manager checks for a
+verified local device before recording the event. An unreadable device
+identity cannot be used to assign an audit event.
+
 A received access denial blocks new exposure across the account's charts
 even if another chart is using the Guardian mutex. See [sender recovery](journal-connector.md#identify-the-sender)
 for archived accounts and revoked devices. A fresh authorized response is

@@ -184,10 +184,11 @@ void GuardianClientInit()
 }
 void GuardianClientShutdown()
 {
-   if(guardianPending.root!="" && guardianPending.root==guardianRoot && journalLock!=INVALID_HANDLE)
+   // Fresh and zeroed MQL5 string members can be NULL with length zero.
+   if(StringLen(guardianPending.root)>0 && guardianPending.root==guardianRoot && journalLock!=INVALID_HANDLE)
       GuardianPersistDenial();
    GuardianReleaseModeGuard();
-   if(guardianPending.root=="")return;
+   if(StringLen(guardianPending.root)==0)return;
    // Last resort on unload. Do not retain a handle beyond this instance.
    ZeroMemory(guardianPending);
    Print("Guardian: bloqueo sin persistir. Revisa el almacenamiento antes de operar.");

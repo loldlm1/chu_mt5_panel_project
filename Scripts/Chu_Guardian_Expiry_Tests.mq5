@@ -123,6 +123,7 @@ const string testAccount="00000000-0000-0000-0000-000000000002";
 const string newerDevice="00000000-0000-0000-0000-000000000003";
 int peer=INVALID_HANDLE,replyCode=200;
 bool holdMutex=false,badReply=false,rotateDuringHttp=false;
+bool offerClassic=false;
 bool failDenialWrite=false;
 bool failModeWrite=false,failLeaseWrite=false;
 bool interruptedState=false;
@@ -205,7 +206,7 @@ int FixtureHttp(const string origin,const string endpoint,const string token,con
 {
    if(holdMutex)peer=FileOpen(FixtureRoot()+"mutex",FILE_READ|FILE_WRITE|FILE_BIN);
    if(rotateDuringHttp)fixtureDevice=newerDevice;
-   if(endpoint=="guardian/lease")reply=FixtureLease((ulong)StringToInteger(JournalField(body,"sequence")),true);
+   if(endpoint=="guardian/lease")reply=FixtureLease((ulong)StringToInteger(JournalField(body,"sequence")),!offerClassic);
    else
    {
       auditCalls++;
@@ -1165,6 +1166,77 @@ void CheckIncompletePeer(const bool complete)
          complete?"healthy peer can prepare under a shared grant":"incomplete peer cannot borrow a grant without idea storage");
    journalLock=sender;EndSender();fakeIdentity="fixture-account";
 }
+// Match the EA's shutdown and disabled restart sequence. Never submit.
+void DisableReporting()
+{
+   GuardianClientShutdown();
+   JournalShutdown();
+   fixtureEnabled=false;
+   JournalInit();
+   GuardianClientInit();
+}
+void CheckClassicShutdown(const bool restored)
+{
+   StartSender(restored?"lease-restored-shutdown":"lease-clean-shutdown");
+   // Existing classic sender, followed by a fresh successful lease response.
+   bool seeded=GuardianWriteRecord(CaseFolder()+"mode","classic");
+   GuardianClientInit();
+   GuardianLease lease={};
+   offerClassic=true;
+   bool ready=seeded && GuardianRefresh(0) && GuardianLoad(lease)==0;
+   if(restored)
+   {
+      replyCode=401;guardianNextRequest=0;
+      bool denied=ready && GuardianRefresh(0) && journalRevoked && PeerClassic(false);
+      Check(denied,"received refusal blocks a previously classic account");
+      journalRevoked=false;replyCode=200;guardianNextRequest=0;
+      ready=denied && GuardianRefresh(0) && GuardianLoad(lease)==0;
+   }
+   offerClassic=false;
+   Check(ready,fixtureCase+" sender confirms classic before shutdown");
+   DisableReporting();
+   Check(ready && PeerClassic(true),fixtureCase+" disabling reporting preserves classic");
+   fixtureEnabled=true;
+}
+void CheckDeniedAudit()
+{
+   StartSender("audit-denied-entry");
+   bool granted=GuardianRefresh(0);
+   replyCode=401;guardianNextRequest=0;
+   bool denied=granted && GuardianRefresh(0) && journalRevoked;
+   MqlTradeRequest increase={};GuardianAttempt attempt={};
+   increase.action=TRADE_ACTION_DEAL;increase.symbol=_Symbol;
+   bool refused=!GuardianBegin(increase,attempt);
+   if(!refused)GuardianRelease(attempt);
+   Check(denied && refused && GuardianStopReduces(1,100,101),"refusal blocks entry and preserves a tighter stop");
+   GuardianFlushDeferredAudit();
+   string path=CaseFolder()+testDevice+"\\",event;
+   Check(GuardianReadRecord(path+"event-00000000000000000001.json",event) &&
+         StringFind(event,"\"kind\":\"blocked\"")>=0 && StringFind(event,"\"reason\":\"configuration\"")>=0 &&
+         !FileIsExist(path+"event-00000000000000000002.json"),"blocked audit reaches the current device once");
+   interruptedState=true;
+   bool blocked=!GuardianBegin(increase,attempt);
+   if(!blocked)GuardianRelease(attempt);
+   interruptedState=false;
+   GuardianFlushDeferredAudit();
+   Check(blocked && !FileIsExist(path+"event-00000000000000000002.json"),
+         "interrupted device evidence cannot receive a guessed audit");
+   DisableReporting();
+   Check(PeerClassic(false) && AuditExists(),"turning off a denied sender keeps the veto and audit");
+   fixtureEnabled=true;
+}
+void CheckShutdownRetry()
+{
+   StartSender("lease-shutdown-retry");
+   bool granted=GuardianRefresh(0);
+   failDenialWrite=true;replyCode=401;guardianNextRequest=0;
+   bool pending=granted && GuardianRefresh(0) && journalStorageFailed && !FileIsExist(CaseFolder()+"denied");
+   failDenialWrite=false;
+   DisableReporting();
+   Check(pending && FileIsExist(CaseFolder()+"denied") && PeerClassic(false),
+         "shutdown publishes the refusal when storage recovers and keeps exposure blocked");
+   fixtureEnabled=true;
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -1180,6 +1252,12 @@ void OnStart()
          !OwnFixturePath(runFolder+"../mode") && OwnFixturePath(runFolder+"test\\mode");
    Check(isolated,"only paths below this fixture are eligible");
    if(!isolated)return;
+   // Exercise the first shutdown before any fixture has published a denial.
+   chuVerified=CHU_LICENSE_VALID;chuClaims.account=0;chuClaims.issued=1;chuClaims.expires=0;
+   CheckClassicShutdown(false);
+   CheckClassicShutdown(true);
+   CheckDeniedAudit();
+   CheckShutdownRetry();
    journalIdentity=FixtureIdentity();journalIdeaRoot=runFolder+"ideas\\";
    CheckGate("classic-valid",false,expirySecond,0,false,true);
    CheckGate("classic-expired",false,expirySecond-1,0,false,false);

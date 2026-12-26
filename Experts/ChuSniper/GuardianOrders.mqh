@@ -276,8 +276,9 @@ void GuardianRelease(GuardianAttempt &a)
 bool GuardianBlock(GuardianAttempt &a,const string reason,const double risk=-1,const double limit=-1,const double observed=-1)
 {
    string device=a.lease.device;
-   if(device=="")GuardianCurrentDevice(device);
-   if(device!="" && !GuardianAppend(device,a.lease.policy,"blocked",reason,"","","",0,risk,limit,observed))
+   // A refusal can precede lease loading, leaving a zeroed device member.
+   if(StringLen(device)==0)GuardianCurrentDevice(device);
+   if(StringLen(device)>0 && !GuardianAppend(device,a.lease.policy,"blocked",reason,"","","",0,risk,limit,observed))
       GuardianDeferAudit(reason,device,a.lease.policy,"blocked",risk,limit,observed);
    csmPanelStatus="Guardian: "+reason;panelDirty=true;GuardianRelease(a);return false;
 }
