@@ -23,9 +23,9 @@ The [CHU1 contract](licensing-crypto.md) defines account limits and UTC validity
 Independent review of the verifier and order paths is required. Keep its evidence separate from script results.
 
 1. Compile the EA and [license tests](../Scripts/Chu_License_Tests.mq5) in MetaEditor with zero errors. Run the script and retain the full result for all 62 assertions.
-2. Check missing, invalid, expired, account-bound, universal and lifetime keys. Include renewal, account switching and expiry without ticks.
-3. Exercise both conversion expiry cases above in a hedging demo terminal. Record the original order state and alert. The script alone cannot verify broker execution.
-4. Follow the [joint QA handoff](ROADMAP.md) for panel and execution checks. Include manual, quick and pending orders, partial closes, BE, TP, trailing, zero SL, symbol and magic filters, minimized layout and persistence. Verify any service rollout separately on an authorized test host using the bot guide.
+2. Check missing, invalid, future, expired, mismatched, account-bound, universal and lifetime keys. Include account switching and observe one actual expiry without ticks and renewal on the unmodified demo EA.
+3. Run the [pending script](panel.md#check-canceled-previews) with its synthetic clock and broker. Check the calls, ticket state and exact message. Before issuance the original stays intact. At issuance and in the last valid second, one replacement succeeds. Expiry before deletion leaves #42 intact and reports **License Expired**. Expiry after deletion, including during reconciliation, leaves both tickets absent and reports **ALERTA: #42 eliminada; licencia no valida; nueva NO creada**. Neither expiry case may submit a replacement.
+4. Follow the [joint QA handoff](ROADMAP.md) for three connected demo sessions. Keep simulated results separate from observed executions. Include manual, quick and pending orders, partial closes, BE, TP, trailing, zero SL, symbol and magic filters, minimized layout and persistence. Verify any service rollout separately on an authorized test host using the bot guide.
 
 ### Check expiry during a submission
 

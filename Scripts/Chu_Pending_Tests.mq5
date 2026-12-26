@@ -1,7 +1,40 @@
 #property strict
-#include <Trade/Trade.mqh>
+// In-memory classic account. No trade library, HTTP or terminal file access.
+int unexpectedCalls=0;
+bool NoFile(const string path){return false;}
+long NoMatch(const string path,string &name){return INVALID_HANDLE;}
+int NoOpen(const string path,const int flags){unexpectedCalls++;return INVALID_HANDLE;}
+bool NoMove(const string src,const int common,const string dest,const int flags){unexpectedCalls++;return false;}
+bool NoDelete(const string path){unexpectedCalls++;return false;}
+int NoHttp(const string method,const string url,const string headers,const int timeout,
+           const char &data[],char &reply[],string &response){unexpectedCalls++;return -1;}
+#define FileIsExist NoFile
+#define FileFindFirst NoMatch
+#define FileOpen NoOpen
+#define FileMove NoMove
+#define FileDelete NoDelete
+#define WebRequest NoHttp
+class FixtureTrade
+{
+public:
+   bool OrderDelete(const ulong ticket);
+   uint ResultRetcode(){return TRADE_RETCODE_DONE;}
+   void Result(MqlTradeResult &result){result.retcode=TRADE_RETCODE_REJECT;}
+   bool PositionClose(const ulong ticket){unexpectedCalls++;return false;}
+   bool PositionClosePartial(const ulong ticket,const double amount){unexpectedCalls++;return false;}
+   bool PositionModify(const ulong ticket,const double stop,const double target){unexpectedCalls++;return false;}
+   ulong ResultOrder(){return 0;}
+   ulong ResultDeal(){return 0;}
+   string ResultRetcodeDescription(){return "";}
+};
+#define CTrade FixtureTrade
 #include "../Experts/ChuSniper/State.mqh"
+#undef CTrade
+datetime fixtureUTC=100;
+datetime FixtureTime(){return fixtureUTC;}
+#define TimeGMT FixtureTime
 #include "../Experts/ChuSniper/LicenseRuntime.mqh"
+#undef TimeGMT
 #include "../Experts/ChuSniper/ChartStyle.mqh"
 #include "../Experts/ChuSniper/ChartObjects.mqh"
 #include "../Experts/ChuSniper/Positions.mqh"
@@ -12,12 +45,16 @@ string pendingRoot="";
 string FixtureRoot(){return pendingRoot;}
 #define GuardianAccountRoot FixtureRoot
 #include "../Experts/ChuSniper/GuardianAudit.mqh"
-bool converting=false,deleted=false;
+enum ConversionClock { STEADY, AT_CHECK, AT_DELETE, AT_HISTORY };
+ConversionClock rollover=STEADY;
+bool converting=false,deleted=false,acceptReplacement=false,replacementLive=false;
+string calls="";
 int editSide=1;
 double fixtureBefore=0,afterDelete=0;
-bool Active(const ulong ticket){return ticket==42 && converting && !deleted;}
+bool Active(const ulong ticket){return converting && ((ticket==42 && !deleted) || (ticket==43 && replacementLive));}
 long OrderValue(const ENUM_ORDER_PROPERTY_INTEGER key)
 {
+   if(key==ORDER_TYPE && replacementLive)return ORDER_TYPE_BUY_LIMIT;
    if(key==ORDER_TYPE)return editSide>0?ORDER_TYPE_BUY_STOP:ORDER_TYPE_SELL_STOP;
    if(key==ORDER_MAGIC)return (long)Magic;
    return 0;
@@ -25,12 +62,23 @@ long OrderValue(const ENUM_ORDER_PROPERTY_INTEGER key)
 string OrderText(const ENUM_ORDER_PROPERTY_STRING key){return key==ORDER_SYMBOL?_Symbol:"";}
 double OrderAmount(const ENUM_ORDER_PROPERTY_DOUBLE key)
 {
+   if(replacementLive)
+   {
+      if(key==ORDER_PRICE_OPEN)return 99;
+      if(key==ORDER_SL)return 98;
+      if(key==ORDER_TP)return 101;
+   }
    if(key==ORDER_PRICE_OPEN)return 100+editSide;
    if(key==ORDER_SL)return 100;
    if(key==ORDER_TP)return 100+3*editSide;
    return fixtureBefore;
 }
-bool HistoryAvailable(const ulong ticket){return ticket==42 && deleted && afterDelete>=0;}
+bool HistoryAvailable(const ulong ticket)
+{
+   calls+="H";
+   if(rollover==AT_HISTORY)fixtureUTC=(datetime)chuClaims.expires;
+   return ticket==42 && deleted && afterDelete>=0;
+}
 long HistoryValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key)
 {return key==ORDER_STATE?ORDER_STATE_CANCELED:0;}
 double HistoryAmount(const ulong ticket,const ENUM_ORDER_PROPERTY_DOUBLE key)
@@ -65,18 +113,26 @@ bool FixtureRules(BrokerRules &b)
 }
 bool FixturePermissions(){return true;}
 bool FixtureCheck(const MqlTradeRequest &request,MqlTradeCheckResult &check)
-{checks++;recorded=request;return true;}
-bool FixtureSend(const MqlTradeRequest &request,MqlTradeResult &result)
-{attempts++;recorded=request;result.retcode=TRADE_RETCODE_REJECT;return false;}
-class FixtureTrade
 {
-public:
-   bool OrderDelete(const ulong ticket){deleted=Active(ticket);return deleted;}
-   uint ResultRetcode(){return TRADE_RETCODE_DONE;}
-   void Result(MqlTradeResult &result){result.retcode=TRADE_RETCODE_REJECT;}
-};
-FixtureTrade paper;
-#define trade paper
+   calls+="C";checks++;recorded=request;
+   if(rollover==AT_CHECK)fixtureUTC=(datetime)chuClaims.expires;
+   return true;
+}
+bool FixtureSend(const MqlTradeRequest &request,MqlTradeResult &result)
+{
+   calls+="S";attempts++;recorded=request;
+   if(!acceptReplacement){result.retcode=TRADE_RETCODE_REJECT;return false;}
+   replacementLive=true;result.order=43;result.retcode=TRADE_RETCODE_PLACED;
+   return true;
+}
+bool FixtureTrade::OrderDelete(const ulong ticket)
+{
+   calls+="D";
+   if(ticket!=42 || !Active(ticket))return false;
+   deleted=true;
+   if(rollover==AT_DELETE)fixtureUTC=(datetime)chuClaims.expires;
+   return true;
+}
 #define OrderCheck FixtureCheck
 #define OrderSend FixtureSend
 #define TradePermissionsAllowed FixturePermissions
@@ -90,7 +146,6 @@ FixtureTrade paper;
 #undef HistoryOrderSelect
 #undef HistoryOrderGetInteger
 #undef HistoryOrderGetDouble
-#undef trade
 #undef OrderCheck
 #undef OrderSend
 #undef TradePermissionsAllowed
@@ -158,6 +213,28 @@ void CheckConversion(const double remaining,const double cancelled,const bool re
    Check(ok,StringFormat("classic conversion %.8f cancelled %.8f",remaining,cancelled));
    converting=false;
 }
+// C check, D delete #42, H select canceled history, S send replacement.
+// The paper broker would accept every replacement, even an unauthorized one.
+void CheckLicenseWindow(const string label,const datetime start,const ConversionClock moment,
+                        const string expectedCalls,const string expectedStatus)
+{
+   converting=acceptReplacement=true;deleted=replacementLive=false;
+   checks=attempts=0;calls="";bid=100;fixtureBefore=afterDelete=0.03;
+   chuClaims.issued=100;chuClaims.expires=200;
+   fixtureUTC=start;rollover=moment;csmPanelStatus="";
+   AdjustBrokerPendingOrder("Pending_42",99,101,100,103);
+   bool removed=StringFind(expectedCalls,"D")>=0,replaced=StringFind(expectedCalls,"S")>=0;
+   bool ok=calls==expectedCalls && checks==(expectedCalls==""?0:1) && attempts==(replaced?1:0) &&
+      deleted==removed && Active(42)==!removed && Active(43)==replaced && csmPanelStatus==expectedStatus;
+   if(checks>0)
+      ok=ok && recorded.action==TRADE_ACTION_PENDING && recorded.type==ORDER_TYPE_BUY_LIMIT &&
+         recorded.magic==Magic && recorded.symbol==_Symbol && recorded.volume==0.03 &&
+         recorded.price==99 && recorded.sl==98 && recorded.tp==101 && recorded.type_filling==ORDER_FILLING_RETURN;
+   Check(ok,StringFormat("simulated %s calls=[%s] #42=%s #43=%s sends=%d | %s",label,calls,
+         Active(42)?"intact":"deleted",Active(43)?"placed":"absent",attempts,csmPanelStatus));
+   converting=acceptReplacement=replacementLive=false;rollover=STEADY;
+   chuClaims.issued=1;chuClaims.expires=0;ChuRefreshLicense();
+}
 void CheckSameTypeEdit(const int side)
 {
    converting=true;deleted=false;checks=0;attempts=0;bid=100;editSide=side;fixtureBefore=0.02;
@@ -205,14 +282,16 @@ void CheckMissingIdentity()
 }
 void OnStart()
 {
+   string expert;
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
       AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING ||
       !TerminalInfoInteger(TERMINAL_CONNECTED) || PositionsTotal()!=0 || OrdersTotal()!=0 ||
-      StringLen(ChartGetString(0,CHART_EXPERT_NAME))>0 || JournalEnabled ||
+      !ChartGetString(0,CHART_EXPERT_NAME,expert) || StringLen(expert)>0 || JournalEnabled ||
+      StringLen(LicenseKey)>0 || StringLen(JournalOrigin)>0 || StringLen(JournalPairingCode)>0 ||
       SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE)!=0.01 || _Point!=0.01)
    {Print("SKIP pending fixture: use a free chart on a flat hedging demo with tick and point 0.01");return;}
    panelObjectPrefix=StringFormat("CSM_QA_%I64u_",GetMicrosecondCount());
-   pendingRoot=StringFormat("SJ007_T02_Pending_%I64u_%I64u\\",GetTickCount64(),GetMicrosecondCount());
+   pendingRoot="synthetic\\";
    ResetPanelOperationalState();
    chuVerified=CHU_LICENSE_VALID;chuClaims.account=0;chuClaims.issued=1;chuClaims.expires=0;
    ChuRefreshLicense();
@@ -228,6 +307,14 @@ void OnStart()
    CheckConversion(0.03,0.02,false);
    CheckConversion(0.03,-1,false);
    CheckConversion(0.03,0.02999999,false);
+   string success="Pendiente #42 sustituida por #43";
+   string warning="ALERTA: #42 eliminada; licencia no valida; nueva NO creada";
+   CheckLicenseWindow("before issue",99,STEADY,"","License Not Yet Valid");
+   CheckLicenseWindow("at issue",100,STEADY,"CDHS",success);
+   CheckLicenseWindow("last valid second",199,STEADY,"CDHS",success);
+   CheckLicenseWindow("expiry before delete",199,AT_CHECK,"C","License Expired");
+   CheckLicenseWindow("expiry after delete",199,AT_DELETE,"CD",warning);
+   CheckLicenseWindow("expiry during reconciliation",199,AT_HISTORY,"CDH",warning);
    CheckSameTypeEdit(1);CheckSameTypeEdit(-1);
    ChuLicenseStatus captions[]={CHU_LICENSE_MISSING,CHU_LICENSE_UNCONFIGURED,CHU_LICENSE_ACCOUNT,
       CHU_LICENSE_EXPIRED,CHU_LICENSE_NOT_YET,CHU_LICENSE_INVALID};
@@ -252,5 +339,6 @@ void OnStart()
       CheckFixed("0.009999999999",i==1,false);
    }
    ObjectsDeleteAll(0,panelObjectPrefix);
+   Check(unexpectedCalls==0,"no file opens, writes, HTTP or position changes requested");
    Print("Pending fixture failures: ",fixtureFailures);
 }
