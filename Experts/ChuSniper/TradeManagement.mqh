@@ -303,7 +303,8 @@ bool VerifiedCloseNet(const PositionRow &row,const ulong identifier,const double
    if(!identifier || !row.costKnown || row.vol<=0 || trade.ResultRetcode()!=TRADE_RETCODE_DONE)return false;
    if(!order && result && HistoryDealSelect(result))order=(ulong)HistoryDealGetInteger(result,DEAL_ORDER);
    if(!order || !HistorySelectByPosition(identifier) || HistoryOrderGetInteger(order,ORDER_STATE)!=ORDER_STATE_FILLED)return false;
-   double filled=0,correction=0,total=0;
+   double filled=0,correction=0;
+   ProfitTotal total={};
    bool found=result==0;
    for(int i=0;i<HistoryDealsTotal();i++)
    {
@@ -318,16 +319,29 @@ bool VerifiedCloseNet(const PositionRow &row,const ulong identifier,const double
          !HistoryDealGetDouble(deal,DEAL_PROFIT,profit) || !HistoryDealGetDouble(deal,DEAL_SWAP,swap) ||
          !HistoryDealGetDouble(deal,DEAL_COMMISSION,commission) || !HistoryDealGetDouble(deal,DEAL_FEE,fee))return false;
       AddBrokerVolume(volume,filled,correction);
-      total+=profit+swap+commission+fee;
+      total.Add(profit);total.Add(swap);total.Add(commission);total.Add(fee);
       if(deal==result)found=true;
    }
    if(!found || !SameBrokerVolume(filled,requested))return false;
-   net=total+row.cost*filled/row.vol;
+   total.Add(row.cost*(filled/row.vol));
+   net=total.Net();
    return MathIsValidNumber(net);
 }
-double TargetCloseVolume(const double volume,const double estimate,const double remaining,const double minimum)
+// Use the same inclusive 0.005 boundary for a full lot and for stopping.
+// Comparing rounded remainders can reject 0.05 against a target of 0.045.
+bool ExceedsCloseAllowance(const double amount,const double target)
 {
-   if(estimate<=remaining+0.005)return volume;
+   // Only the two rounded operands and the allowance meet here. Do not
+   // reuse the wider accumulated-profit tolerance for a single comparison.
+   const double allowance=0.005;
+   double roundoff=0.5*DBL_EPSILON*(MathAbs(amount)+MathAbs(target)+allowance);
+   return amount-target-allowance>roundoff;
+}
+double TargetCloseVolume(const double volume,const double estimate,const double target,
+                         const double realized,const double minimum)
+{
+   if(!ExceedsCloseAllowance(realized+estimate,target))return volume;
+   double remaining=target-realized;
    double amount=RoundVolumeDown(volume*remaining/estimate);
    if(volume-amount<minimum-1e-9)amount=RoundVolumeDown(volume-minimum);
    return amount>=minimum-1e-9?amount:0;
@@ -337,10 +351,10 @@ double TargetCloseVolume(const double volume,const double estimate,const double 
 bool CanRealizeProfit(const PositionRow &rows[],const double target,const double minimum)
 {
    ProfitTotal projected={};
-   for(int i=0;i<ArraySize(rows) && projected.Net()<target-0.005;i++)
+   for(int i=0;i<ArraySize(rows) && ExceedsCloseAllowance(target,projected.Net());i++)
    {
       if(!rows[i].costKnown || !MathIsValidNumber(rows[i].floatPL) || rows[i].vol<=0)return false;
-      double amount=TargetCloseVolume(rows[i].vol,rows[i].floatPL,target-projected.Net(),minimum);
+      double amount=TargetCloseVolume(rows[i].vol,rows[i].floatPL,target,projected.Net(),minimum);
       if(amount<=0)break;
       projected.Add(rows[i],rows[i].floatPL,amount/rows[i].vol);
    }
@@ -351,26 +365,28 @@ void CloseManagedPositions(bool all)
    if(!TradePermissionsAllowed()){csmPanelStatus="Cierre: trading no permitido";return;}
    PositionRow rows[];
    int n=CollectManagedPositions(rows);
-   double floating=0;
-   for(int i=0;i<n;i++) floating+=rows[i].floatPL;
+   ProfitTotal available={};
+   for(int i=0;i<n;i++) available.Add(rows[i],rows[i].floatPL);
+   double floating=available.Net();
    double target=percentTargetMode?floating*PanelInputNumber("amount")/100:PanelInputNumber("amount");
    if(n==0 || (!all && (target<=0 || target>floating+0.000001 || (percentTargetMode && PanelInputNumber("amount")>100))))
    {csmPanelStatus="Selecciona posiciones y un monto valido";return;}
-   double executed=0, min=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+   ProfitTotal executed={};
+   double min=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
    if(!all && !CanRealizeProfit(rows,target,min))
    {csmPanelStatus="Sin ganancia verificable: revisa monto, lote y costes";return;}
    int changes=0, failures=0;
    bool incomplete=false;
    for(int i=0;i<n;i++)
    {
-      if(!all && executed>=target-0.005) break;
+      if(!all && !ExceedsCloseAllowance(target,executed.Net())) break;
       if(!TradePermissionsAllowed() || !SelectManagedTicket(rows[i].id) ||
          PositionGetInteger(POSITION_TYPE)!=(tradeSide>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL))
       {failures++;continue;}
       double vol=PositionGetDouble(POSITION_VOLUME);
       ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
       double estimated=PositionGetDouble(POSITION_PROFIT)+PositionGetDouble(POSITION_SWAP)+rows[i].cost;
-      double amount=all?vol:TargetCloseVolume(vol,estimated,target-executed,min);
+      double amount=all?vol:TargetCloseVolume(vol,estimated,target,executed.Net(),min);
       if(amount<=0)break;
       bool full=amount>=vol-1e-9;
       if(!full && AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
@@ -383,14 +399,14 @@ void CloseManagedPositions(bool all)
          if(!all) break;
          continue;
       }
-      executed+=net;
+      executed.Add(rows[i],net);
       changes++;
    }
    if(incomplete){csmPanelStatus="ALERTA: neto sin confirmar; revisa historial";return;}
    int remaining=CollectManagedPositions(rows);
-   if(!all && executed<target-0.005)
-   {csmPanelStatus=StringFormat("Neto %.2f | objetivo pendiente | revisa monto y lote",executed);return;}
-   csmPanelStatus=StringFormat("Neto %.2f | cierres %d | abiertas %d | incidencias %d",executed,changes,remaining,failures);
+   if(!all && ExceedsCloseAllowance(target,executed.Net()))
+   {csmPanelStatus=StringFormat("Neto %.2f | objetivo pendiente | revisa monto y lote",executed.Net());return;}
+   csmPanelStatus=StringFormat("Neto %.2f | cierres %d | abiertas %d | incidencias %d",executed.Net(),changes,remaining,failures);
 }
 // Read opening deals from the stable position identifier, not from today's SL.
 // The opening order must be terminal; never trail a partially filled live order

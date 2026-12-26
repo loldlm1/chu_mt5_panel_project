@@ -77,7 +77,9 @@ Before starting, Manager checks whether the planned lot sizes and known costs al
 
 Both **Aplicar TP** and **Realizar ganancia** require a positive estimated net result. A tiny remainder from floating-point rounding cannot turn a zero result into a profit. Allocated fees can include fractions of a cent, so a valid small profit can display as 0.00.
 
-Run [Chu_Exit_Tests](../Scripts/Chu_Exit_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off, minimum lot 0.01 and step, tick and point 0.01. Expect 32 passes and zero failures. The script records simulated closes and protection changes, including zero-net plans, fractional fees and a rejected group contributor. It uses isolated `SJ007_T02_Stop_*` folders for the cancellation audit. Verify broker fills, costs and concurrent changes separately.
+The profit target allows a difference of 0.005 in account currency. For example, a final gain of 0.25 fits a target of 0.245. A verified total of 0.03 already meets a target of 0.035. Manager applies the same rule before the first close and after each verified order.
+
+Run [Chu_Exit_Tests](../Scripts/Chu_Exit_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off, minimum lot 0.01 and step, tick and point 0.01. Expect 50 passes and zero failures. The script records simulated closes and protection changes, including split fills, fractional fees, zero-net plans, target boundaries and a rejected group contributor. It uses isolated `SJ007_T02_Stop_*` folders for the cancellation audit. Verify broker fills, costs and concurrent changes separately.
 
 ### Trailing at 1R
 

@@ -14,6 +14,18 @@ bool EstimateOrderProfit(double open,double end,double lots,double &result)
    return OrderCalcProfit(SelectedOrderDirection(),_Symbol,lots,open,end,result);
 }
 struct PositionRow {ulong id; double open,vol,stop,target,swap,cost,floatPL; bool costKnown;};
+// Keep low bits through split fills, including credits offsetting charges.
+struct CompensatedSum
+{
+   double sum,correction;
+   void Add(const double amount)
+   {
+      double next=sum+amount;
+      correction+=MathAbs(sum)>=MathAbs(amount)?(sum-next)+amount:(amount-next)+sum;
+      sum=next;
+   }
+   double Value() const {return sum+correction;}
+};
 // Only preview/accounting displays reuse fee history; trade actions read it fresh.
 struct PositionFeeCache
 {
@@ -84,7 +96,8 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
          }
       }
       if(!HistorySelectByPosition(identifier)) continue;
-      double inVolume=0,fees=0;bool feeKnown=true;
+      CompensatedSum volume={},fees={};
+      bool feeKnown=true;
       for(int j=0;j<HistoryDealsTotal();j++)
       {
          ulong deal=HistoryDealGetTicket(j);
@@ -96,10 +109,12 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
          if(!HistoryDealGetDouble(deal,DEAL_VOLUME,v) || !HistoryDealGetDouble(deal,DEAL_COMMISSION,commission) ||
             !HistoryDealGetDouble(deal,DEAL_FEE,fee) || !MathIsValidNumber(v) || v<=0 ||
             !MathIsValidNumber(commission) || !MathIsValidNumber(fee)){feeKnown=false;continue;}
-         inVolume+=v;fees+=commission+fee;
+         volume.Add(v);fees.Add(commission);fees.Add(fee);
       }
-      rows[i].costKnown=feeKnown && inVolume>0 && inVolume+1e-8>=rows[i].vol;
-      if(inVolume>0) rows[i].cost=fees*rows[i].vol/inVolume;
+      double inVolume=volume.Value();
+      if(inVolume>0) rows[i].cost=fees.Value()*(rows[i].vol/inVolume);
+      rows[i].costKnown=feeKnown && inVolume>0 && inVolume+1e-8>=rows[i].vol &&
+         MathIsValidNumber(inVolume) && MathIsValidNumber(rows[i].cost);
       rows[i].floatPL+=rows[i].cost;
       if(useUiCache && rows[i].costKnown)
       {
@@ -125,17 +140,20 @@ double NetAfterRoundoff(const double net,const double magnitude)
 }
 struct ProfitTotal
 {
-   double sum,correction,magnitude;
+   CompensatedSum balance;
+   double magnitude;
+   void Add(const double amount)
+   {
+      magnitude+=MathAbs(amount);
+      balance.Add(amount);
+   }
    void Add(const PositionRow &row,const double net,const double fraction=1)
    {
       // Include costs in the error scale even when they nearly cancel a gain.
-      magnitude+=(MathAbs(net)+MathAbs(row.swap)+MathAbs(row.cost))*fraction;
-      double adjusted=net*fraction-correction;
-      double next=sum+adjusted;
-      correction=(next-sum)-adjusted;
-      sum=next;
+      magnitude+=(MathAbs(row.swap)+MathAbs(row.cost))*fraction;
+      Add(net*fraction);
    }
-   double Net() const {return NetAfterRoundoff(sum,magnitude);}
+   double Net() const {return NetAfterRoundoff(balance.Value(),magnitude);}
 };
 double PositionProfitAtLevel(const PositionRow &row,const double level,const int direction,const bool requireKnownCost=false)
 {
