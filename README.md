@@ -27,6 +27,6 @@ For command-line builds on Windows, run `MetaEditor64.exe /compile:"<full path>/
 
 Run `python -m unittest discover -s tests -v` from the repository root for structural and shared contract checks. For the optional [license service](license-bot/README.md), install its test dependencies and run `python -m pytest -q` in `license-bot/`. Both suites run without production credentials.
 
-Run the [native expiry regression](docs/licensing.md#check-expiry-during-a-submission) alongside the existing license and Guardian scripts before opening any demo positions.
+Run the [native expiry regression](docs/licensing.md#check-expiry-during-a-submission) and [panel checks](docs/panel.md#check-canceled-previews) alongside the existing license and Guardian scripts before opening any demo positions.
 
 **Joint QA remains open.** See the [handoff](docs/ROADMAP.md) for native MetaEditor, demo and Strategy Tester checks.

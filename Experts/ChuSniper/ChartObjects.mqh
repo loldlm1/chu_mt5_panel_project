@@ -127,7 +127,9 @@ bool ParseNonnegativePanelDecimal(string text,double &value)
    }
    if(!digit) return false;
    value=StringToDouble(text);
-   return MathIsValidNumber(value) && value>=0 && value!=EMPTY_VALUE && (!nonzero || value>0);
+   // A saved or typed positive decimal must survive the state round trip.
+   return MathIsValidNumber(value) && value>=0 && value!=EMPTY_VALUE &&
+          (!nonzero || StringToDouble(DoubleToString(value,16))>0);
 }
 string TrimPanelDecimal(string text)
 {
@@ -191,16 +193,13 @@ bool ReadPanelDecimal(const string key,double &value)
    double precise=0;
    if(raw!="" && ParseNonnegativePanelDecimal(raw,precise) && caption==PanelDecimalText(precise))
    {value=precise;return true;}
-   if(!ParseNonnegativePanelDecimal(caption,value)) return false;
-   // A positive input too small for the saved decimal format is not zero.
-   return value==0 || StringToDouble(DoubleToString(value,16))>0;
+   return ParseNonnegativePanelDecimal(caption,value);
 }
 double PanelInputNumber(string k)
 {
-   string text=PanelInputText(k),raw=PanelInputRaw(k);
-   double precise=ParsePanelNumber(raw);
-   if(raw!="" && text==PanelDecimalText(precise)) return precise;
-   return ParsePanelNumber(text);
+   // Only ENDEDIT validates the native edit buffer. A timer, action or
+   // reinitialization may run while the user is still typing.
+   return ParsePanelNumber(PanelInputRaw(k));
 }
 void SetPanelInputText(string k,string s)
 {

@@ -52,15 +52,40 @@ void CheckGate(const string label,const bool protect,const ulong expiry,
    a.lease.device=testDevice;a.lease.policy=1;a.lease.rules="[]";a.lease.ttl=600;
    a.lease.issuedTick=GetTickCount64();a.lease.issuedWall=(ulong)FixtureNow();
    a.reservation.state="prepared";a.reservation.device=testDevice;a.reservation.policy=1;
+   a.reservation.id="synthetic-reservation";
    a.reservation.risk=1000000;a.reservation.symbol=_Symbol;a.reservation.stop=candidate.sl;
    a.reservation.price=candidate.price;a.reservation.volume=candidate.volume;a.reservation.idea="synthetic";
 
-   if(label=="after-intent-clock")a.lease.ttl=1;
+   bool leaseExpired=label=="lease-expired" || label=="both-expired";
+   if(label=="after-intent-clock" || leaseExpired)a.lease.ttl=1;
+   csmPanelStatus="Pendiente sin cambios";
+   if(label=="storage")
+   {
+      // Deny the atomic write in this isolated case only.
+      int locked=FileOpen(GuardianReservationPath()+".tmp",FILE_WRITE|FILE_BIN);
+      if(locked==INVALID_HANDLE){Check(false,"fixture storage lock");return;}
+      bool blocked=!GuardianReadyToSend(candidate,a);
+      FileClose(locked);
+      Check(blocked && !AuditExists() && chuLicenseStatus==CHU_LICENSE_VALID &&
+            csmPanelStatus=="Guardian: storage",label);
+      return;
+   }
    bool allowed=GuardianReadyToSend(candidate,a,replaced,deleted);
    if(label=="after-intent-clock")Check(allowed && boundaryReads==1,"one post-intent clock sample");
-   bool ok=allowed==expected && AuditExists()==protect && (expected || chuLicenseStatus==CHU_LICENSE_EXPIRED);
+   bool ok=allowed==expected && AuditExists()==protect;
+   if(!expected)
+      ok=ok && (label=="lease-expired"?
+         (chuLicenseStatus==CHU_LICENSE_VALID && csmPanelStatus=="Guardian: expired"):
+         (chuLicenseStatus==CHU_LICENSE_EXPIRED && csmPanelStatus==ChuLicenseCaption(CHU_LICENSE_EXPIRED)));
    if(protect)
       ok=ok && a.reservation.state==(expected?"uncertain":"cancelled") && FileIsExist(GuardianReservationPath())==expected;
+   if(protect && !expected)
+   {
+      string event,reason=label=="lease-expired"?"expired":"configuration";
+      Check(GuardianReadRecord(GuardianDeviceRoot(testDevice)+"event-00000000000000000002.json",event) &&
+            StringFind(event,"\"reservation_state\":\"cancelled\"")>=0 &&
+            StringFind(event,"\"reason\":\""+reason+"\"")>=0,label+" audit reason");
+   }
    Check(ok,label);
 }
 void OnStart()
@@ -79,9 +104,12 @@ void OnStart()
    CheckGate("protected-valid",true,expirySecond+1,0,false,true);
    CheckGate("protected-expiry",true,expirySecond,0,false,false);
    CheckGate("protected-replacement",true,expirySecond,1,true,false);
+   CheckGate("lease-expired",true,expirySecond+20,0,false,false);
+   CheckGate("both-expired",true,expirySecond,0,false,false);
    Check(ChuRequireProtectiveStop(1,100,101) && GuardianStopReduces(1,100,101),"expired-improve-buy");
    Check(ChuRequireProtectiveStop(-1,100,99) && GuardianStopReduces(-1,100,99),"expired-improve-sell");
    Check(!ChuRequireProtectiveStop(1,100,99) && !GuardianStopReduces(1,100,99),"expired-block-retreat");
+   CheckGate("storage",true,expirySecond+20,0,false,false);
    CheckGate("after-intent-clock",true,expirySecond+20,0,false,true);
    fixtureCase="before-delete-clock";boundaryReads=0;
    GuardianLease lease={};lease.issuedTick=GetTickCount64();lease.issuedWall=expirySecond-1;lease.ttl=600;

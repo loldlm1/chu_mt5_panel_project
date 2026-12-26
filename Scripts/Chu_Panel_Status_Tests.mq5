@@ -46,6 +46,20 @@ void CheckDismissal(const bool tp,const string action,const bool warning)
    Check(status==expected && tooltip==expected && !breakEvenShown && !takeProfitShown,
          tag+" "+action+(warning?" keeps warning":" removes pending status"));
 }
+void CheckOtherProjection(const bool cancelTP)
+{
+   // After an Apply the line can remain visible, even for adapted levels.
+   // Draw only the footer so the flat fixture need not invent live holdings.
+   breakEvenShown=cancelTP;takeProfitShown=!cancelTP;
+   string tag=cancelTP?"TP":"BE";
+   csmPanelStatus=tag+" SELL proyectado: pendiente de aplicar";
+   RefreshProjectionStatus();
+   DrawPanelStatus(8,400,"");
+   Check(PanelInputText("status")=="Proyeccion "+tag+" cancelada" &&
+         ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)==PanelInputText("status"),
+         tag+" dismissal does not assume the remaining line is unapplied");
+   breakEvenShown=false;takeProfitShown=false;
+}
 void EditField(const string key,const string text)
 {
    string name=PanelObjectName(key);
@@ -103,6 +117,96 @@ void CheckNumericFields()
    Check(StringFind(PanelInputText("quickInfo"),"SIN SL")==0 && PanelInputText("status")=="Guardian: reserva pendiente",
          "no-SL banner remains alongside Guardian notice");
 }
+void CheckUncommittedEdits()
+{
+   riskMode=2;
+   EditField("points","5000");EditField("riskval","0.02");EditField("amount","50");
+   // Native edit text is observable before ENDEDIT. An interrupted edit
+   // must not change the summary, the saved preferences or the next action.
+   ObjectSetString(0,PanelObjectName("riskval"),OBJPROP_TEXT,"0.03");
+   ObjectSetString(0,PanelObjectName("amount"),OBJPROP_TEXT,"5");
+   RenderPanel();
+   Check(StringFind(PanelInputText("quickInfo"),"0.02 lotes")>=0 &&
+         PanelInputNumber("amount")==50,"unfinished fields preserve committed sizing and exit target");
+   panelStateFile=StringFormat("SJ007_T02_Panel_%I64u_%I64u.txt",GetTickCount64(),GetMicrosecondCount());
+   if(FileIsExist(panelStateFile) || FileIsExist(panelStateFile+".tmp"))
+   {Check(false,"existing state fixture");return;}
+   Print("Panel status fixture file: ",panelStateFile);
+   activePanelScope=CurrentPanelScope();panelStateReady=true;
+   SavePanelState();
+   int handle=FileOpen(panelStateFile,FILE_READ|FILE_TXT|FILE_ANSI);
+   string fields[];
+   int count=handle==INVALID_HANDLE?0:StringSplit(FileReadString(handle),'|',fields);
+   if(handle!=INVALID_HANDLE)FileClose(handle);
+   Check(count>=24 && StringToDouble(fields[21])==0.02 && StringToDouble(fields[22])==50,
+         "periodic save ignores unfinished edits");
+   ObjectSetString(0,PanelObjectName("riskval"),OBJPROP_TEXT,"-");
+   ObjectSetString(0,PanelObjectName("amount"),OBJPROP_TEXT,"");
+   CapturePanelInputs();
+   ObjectsDeleteAll(0,panelObjectPrefix);ArrayResize(panelObjects,0);
+   LoadPanelState();RenderPanel();
+   Check(PanelInputText("riskval")=="0.02" && PanelInputText("amount")=="50",
+         "same-scope reinit ignores invalid edit buffers");
+   EditField("riskval","0.03");EditField("amount","5");
+   Check(StringFind(PanelInputText("quickInfo"),"0.03 lotes")>=0 && PanelInputNumber("amount")==5,
+         "completed edits update sizing and exit target");
+   panelStateReady=false;
+}
+void CheckZeroStopSize()
+{
+   riskMode=2;
+   double minimum=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN),lot=0,loss=0;
+   EditField("riskval",DoubleToString(minimum,8));
+   MqlTick quote;
+   if(!SymbolInfoTick(_Symbol,quote)){Check(false,"quote needed for sizing");return;}
+   double entry=NormalizeTradePrice(quote.ask);
+   Check(CalculateOrderSize(1,false,quote,entry,0,0,lot,loss,true) && lot==minimum,
+         "zero-stop preview uses committed minimum fixed size");
+   ObjectSetString(0,PanelObjectName("riskval"),OBJPROP_TEXT,"-");
+   Check(CalculateOrderSize(1,false,quote,entry,0,0,lot,loss,true) && lot==minimum,
+         "zero-stop preview ignores unfinished fixed size");
+   EditField("riskval","0");
+   Check(!CalculateOrderSize(1,false,quote,entry,0,0,lot,loss,true),
+         "zero-stop preview rejects committed zero fixed size");
+}
+void CheckRestoredNumbers(const string points,const string risk,const string amount,const bool valid,
+                          const string ratio="2")
+{
+   ResetPanelOperationalState();
+   string record="CSM170|12|20|1|0|1|2|0|1|0|0|0|1|0|0|"+points+"|"+ratio+"|0|0|0|0|"+risk+"|"+amount+"|0|1|1|0|0";
+   RestorePanelRecord(record);
+   bool restored=riskMode==2 && stopDistancePoints==StringToDouble(points) &&
+      PanelInputNumber("riskval")==0.02 && PanelInputNumber("amount")==50;
+   Check(valid?restored:(riskMode==0 && stopDistancePoints==250 && !orderPrepared),
+         "saved fields "+points+" / "+ratio+" / "+risk+" / "+amount);
+}
+void CheckResponse(const string action,const uint code,const ulong order,const ulong deal,
+                   const bool rejected,const ulong replaced=0)
+{
+   MqlTradeResult response={};
+   response.retcode=code;response.order=order;response.deal=deal;
+   response.comment="Synthetic broker response with additional detail";
+   csmPanelStatus=BrokerFailureStatus(action,response,replaced);
+   RenderPanel();
+   string status=PanelInputText("status");
+   string tooltip=ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP);
+   bool unknown=StringFind(status,"sin confirmar")>=0 && StringFind(status,"revisa broker")>=0;
+   bool refusal=StringFind(status,"rechazo")>=0 || StringFind(status,"NO creada")>=0;
+   Check(StringFind(tooltip,status)==0 && StringFind(tooltip,response.comment)>=0 &&
+         StringFind(status,action)>=0 && unknown==!rejected && refusal==rejected &&
+         (replaced==0 || (StringFind(status,"eliminada")>=0 && StringFind(tooltip,"#42")>=0)) &&
+         (rejected || StringFind(status,"NO creada")<0),
+         StringFormat("%s %u %s",action,code,rejected?"rejected":"unconfirmed"));
+   if(replaced>0 && code==TRADE_RETCODE_TIMEOUT)
+   {
+      string guardian="Guardian: reserva pendiente CSG-01234567890123456789012345";
+      DrawPanelStatus(8,400,guardian);
+      string alert=PanelInputText("status");
+      string detail=ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP);
+      Check(StringFind(alert,"reemplazo sin confirmar")>=0 && StringFind(detail,guardian)>=0 &&
+            StringFind(detail,"#42")>=0,"uncertainty visible alongside pending reservation details");
+   }
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -120,8 +224,27 @@ void OnStart()
       CheckDismissal(i==1,"refresh",false);
       CheckDismissal(i==1,"cancel",true);
       CheckDismissal(i==1,"refresh",true);
+      CheckOtherProjection(i==1);
    }
    CheckNumericFields();
+   CheckUncommittedEdits();
+   CheckZeroStopSize();
+   CheckRestoredNumbers("5000","0.02","50",true);
+   CheckRestoredNumbers("0","0.02","50",true);
+   CheckRestoredNumbers("0.00000000000000001","0.02","50",false);
+   CheckRestoredNumbers("5000","0.02x","50",false);
+   CheckRestoredNumbers("5000","0.02","50x",false);
+   CheckRestoredNumbers("5000","0.02","50",false,"2x");
+   CheckRestoredNumbers("5000","0.02","50",false,"0.00000000000000001");
+   CheckResponse("reemplazo",TRADE_RETCODE_TIMEOUT,0,0,false,42);
+   CheckResponse("reemplazo",0,0,0,false,42);
+   CheckResponse("reemplazo",TRADE_RETCODE_REJECT,0,0,true,42);
+   CheckResponse("reemplazo",TRADE_RETCODE_REJECT,7,0,false,42);
+   CheckResponse("reemplazo",TRADE_RETCODE_REJECT,0,7,false,42);
+   CheckResponse("cancelacion",TRADE_RETCODE_CONNECTION,0,0,false);
+   CheckResponse("cambio",TRADE_RETCODE_TIMEOUT,0,0,false);
+   CheckResponse("BUY",TRADE_RETCODE_TIMEOUT,0,0,false);
+   CheckResponse("BUY",TRADE_RETCODE_INVALID_STOPS,0,0,true);
    ObjectsDeleteAll(0,panelObjectPrefix);
    Print("Panel status fixture failures: ",statusFailures);
 }

@@ -58,8 +58,10 @@ bool GuardianFinalizeReservation(GuardianReservation &r,const string state,const
    {GuardianDeferAudit("storage",r.device,r.policy);return false;}
    return FileDelete(GuardianReservationPath());
 }
-bool GuardianDefiniteReject(const uint code)
+bool GuardianDefiniteReject(const MqlTradeResult &result)
 {
+   if(result.order!=0 || result.deal!=0)return false;
+   uint code=result.retcode;
    return code==TRADE_RETCODE_REJECT || code==TRADE_RETCODE_INVALID || code==TRADE_RETCODE_INVALID_VOLUME ||
       code==TRADE_RETCODE_INVALID_PRICE || code==TRADE_RETCODE_INVALID_STOPS || code==TRADE_RETCODE_TRADE_DISABLED ||
       code==TRADE_RETCODE_MARKET_CLOSED || code==TRADE_RETCODE_NO_MONEY || code==TRADE_RETCODE_PRICE_CHANGED ||
@@ -337,14 +339,17 @@ bool GuardianMarkSending(GuardianAttempt &a)
 {
    a.reservation.state="uncertain";
    Print("Guardian: broker reconciliation reference ",GuardianReservationTag(a.reservation));
-   return GuardianSaveReservation(a.reservation) && GuardianReservationEvent(a.reservation,"uncertain","reconciliation");
+   if(GuardianSaveReservation(a.reservation) && GuardianReservationEvent(a.reservation,"uncertain","reconciliation"))return true;
+   csmPanelStatus="Guardian: storage";panelDirty=true;return false;
 }
 // A rollover between independent clock reads must not authorize one check
 // using an older second than the other. The lease also has a monotonic limit.
 bool GuardianSubmissionCurrent(const GuardianLease &lease)
 {
    long now=(long)TimeGMT();
-   return ChuRequireEntryLicenseAt(now) && GuardianLeaseFresh(lease,GetTickCount64(),(ulong)now);
+   if(!ChuRequireEntryLicenseAt(now))return false;
+   if(GuardianLeaseFresh(lease,GetTickCount64(),(ulong)now))return true;
+   csmPanelStatus="Guardian: expired";panelDirty=true;return false;
 }
 // Final revalidation after the reservation/audit disk writes, immediately before send.
 // A larger projection requires a new deliberate attempt; no silent risk increase.
@@ -372,9 +377,14 @@ bool GuardianReadyToSend(const MqlTradeRequest &request,GuardianAttempt &a,const
       // Recheck after history reads and again after persisting send intent.
       // Before deleting the original pending order there is no send intent yet.
       bool beforeDelete=replacement>0 && !afterCancellation && request.action!=TRADE_ACTION_MODIFY;
-      if(GuardianSubmissionCurrent(a.lease) &&
-         (beforeDelete || (GuardianMarkSending(a) && GuardianSubmissionCurrent(a.lease))))return true;
-      GuardianFinalizeReservation(a.reservation,"cancelled","configuration");GuardianRelease(a);return false;
+      if(GuardianSubmissionCurrent(a.lease))
+      {
+         if(beforeDelete)return true;
+         if(!GuardianMarkSending(a))reason="storage";
+         else if(GuardianSubmissionCurrent(a.lease))return true;
+      }
+      if(reason=="allowed")reason=chuLicenseStatus==CHU_LICENSE_VALID?"expired":"configuration";
+      GuardianFinalizeReservation(a.reservation,"cancelled",reason);GuardianRelease(a);return false;
    }
    GuardianFinalizeReservation(a.reservation,"cancelled","reconciliation");
    return GuardianBlock(a,reason=="allowed"?"expired":reason,risk,limit,observed);
@@ -400,7 +410,7 @@ void GuardianFinish(GuardianAttempt &a,const bool sent,const MqlTradeResult &res
          GuardianRecoverReservation(a.lease.device);
       else GuardianDeferAudit("storage",a.lease.device,a.lease.policy);
    }
-   else if(result.order==0 && result.deal==0 && GuardianDefiniteReject(result.retcode))
+   else if(GuardianDefiniteReject(result))
    {
       GuardianAppend(a.lease.device,a.lease.policy,"broker_rejected","broker",a.reservation.id,"",a.reservation.idea,0,a.reservation.risk);
       GuardianFinalizeReservation(a.reservation,"rejected","broker");

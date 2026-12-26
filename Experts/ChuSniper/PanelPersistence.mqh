@@ -83,21 +83,25 @@ void LoadPanelState()
    int h=FileOpen(panelStateFile,FILE_READ|FILE_TXT|FILE_ANSI);
    if(h==INVALID_HANDLE) return;
    string record=FileReadString(h);FileClose(h);
+   RestorePanelRecord(record);
+}
+void RestorePanelRecord(const string record)
+{
    string a[];
    int n=StringSplit(record,'|',a);
    if(n<24 || (a[0]!="CSM140" && a[0]!="CSM160" && a[0]!="CSM170")){Print("CSM: invalid saved state");return;}
    bool hasTP=a[0]=="CSM170",hasBESide=a[0]!="CSM140";
    int side=(int)StringToInteger(a[5]),risk=(int)StringToInteger(a[6]),trail=(int)StringToInteger(a[7]);
-   double scale=StringToDouble(a[3]),points=StringToDouble(a[15]),ratio=StringToDouble(a[16]);
+   double scale=StringToDouble(a[3]),points=0,ratio=0;
    double entry=StringToDouble(a[17]),sl=StringToDouble(a[18]),tp=StringToDouble(a[19]),be=StringToDouble(a[20]);
-   double riskValue=StringToDouble(a[21]),amount=StringToDouble(a[22]);
+   double riskValue=0,amount=0;
    int count=(int)StringToInteger(a[23]);
    bool pointsValid=ParseNonnegativePanelDecimal(a[15],points) && (hasTP || points>0);
    bool valid=(side==1 || side==-1) && risk>=0 && risk<=2 && trail>=0 && trail<=1 &&
-              scale>=0.65 && scale<=2.0 && pointsValid && ratio>0 &&
+              scale>=0.65 && scale<=2.0 && pointsValid && ParseNonnegativePanelDecimal(a[16],ratio) && ratio>0 &&
               ValidStateNumber(entry) && ValidStateNumber(sl) && ValidStateNumber(tp) && ValidStateNumber(be) &&
-              MathIsValidNumber(points) && MathIsValidNumber(ratio) && count>=0 && count<=10000 && n==24+count*2+(hasTP?4:hasBESide?1:0) &&
-              ValidStateNumber(riskValue) && ValidStateNumber(amount);
+              count>=0 && count<=10000 && n==24+count*2+(hasTP?4:hasBESide?1:0) &&
+              ParseNonnegativePanelDecimal(a[21],riskValue) && ParseNonnegativePanelDecimal(a[22],amount);
    for(int i=8;i<=14;i++) if(a[i]!="0" && a[i]!="1") valid=false;
    if(a[4]!="0" && a[4]!="1") valid=false;
    int beSide=side,tpSide=side;double tpLevel=0;bool tpShown=false;

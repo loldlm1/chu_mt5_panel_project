@@ -12,11 +12,15 @@ Drag the header to move the panel or the corner to resize it. Minimize to show q
 
 Enter a nonnegative decimal with a point or comma. Editable fields and the quick summary show the entered precision without rounding a lot to another tradable size. For example, on a 0.01 lot step, 0.015 remains visible and invalid. Enter 0.02 to correct it. An unchanged field preserves its value. A positive stop too small for the saved decimal format is rejected. Only an explicit zero requests no initial SL.
 
+Finish editing before acting. Until the edit completes, the preview, order size, partial close target and saved settings use the last committed values. Check the preview after editing and after restoring a chart.
+
 ### Broker checks
 
 Manager checks Bid/Ask, stop distance and tick size during preparation, edits and confirmation. A changed manual projection needs fresh confirmation. Quick orders adapt automatically and send once after `OrderCheck`. Money and percentage sizing use the effective stop. Fixed lots are preserved or rejected.
 
 Pending edits, break-even and trailing respect freeze levels. Automatic adjustments never weaken existing protection. A rejected positive stop cannot silently become an unprotected order. Manager does not retry failed orders automatically. Check actual fills and protection at the broker. Acceptance alone cannot guarantee a fill or a loss amount.
+
+If a request says **sin confirmar**, check orders, positions and broker history before acting again. During a Stop/Limit conversion the original order can be deleted while the replacement remains unconfirmed. Hover over the alert for details, including any pending Guardian reference.
 
 ### Orders without an initial stop
 
@@ -46,7 +50,7 @@ Overlapping captions move apart or into temporary footer rows. Apply reflects cu
 
 ### Check canceled previews
 
-Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. The script tests the displayed message and tooltip when BE or TP is canceled, the scope changes or positions disappear. It also checks numeric precision, corrections and alert priority. It uses temporary chart objects and sends no orders. Expect zero failures. Confirm actual drags and cancellations with positions separately.
+Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart with a valid quote and minimum lot on a connected, flat hedging demo with Journal off. The script checks canceled projections, numeric edits, interrupted saves, restoration and synthetic broker response messages. It uses temporary chart objects, prints the name of its isolated `SJ007_T02_Panel_*.txt` fixture and sends no orders. Expect 52 passes and zero failures. Confirm actual drags, cancellations with positions and broker outcomes separately.
 
 ### Trailing at 1R
 

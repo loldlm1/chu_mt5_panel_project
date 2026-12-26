@@ -36,7 +36,7 @@ bool CalculateOrderSize(const int direction,const bool pending,const MqlTick &q,
    {
       // A percentage/cash budget cannot size an unprotected position.
       double desired=b.minVolume;
-      if(riskMode==2 && !ReadPanelDecimal("riskval",desired)) return false;
+      if(riskMode==2 && !ParseNonnegativePanelDecimal(PanelInputRaw("riskval"),desired)) return false;
       double max=RemainingDirectionalVolume(direction,b);
       if(!MathIsValidNumber(desired) || desired<=0) return false;
       lot=NormalizeDouble(MathFloor(desired/b.stepVolume+1e-9)*b.stepVolume,8);
@@ -156,7 +156,7 @@ bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const doub
                           result.retcode==TRADE_RETCODE_PLACED);
    if(!accepted)
    {
-      csmPanelStatus=StringFormat("%s: %u %s; revisa broker",caption,result.retcode,result.comment);
+      csmPanelStatus=BrokerFailureStatus(caption,result);
       Print("CSM: ",csmPanelStatus);return false;
    }
    int protection=VerifyEntryProtection(request,result);
@@ -417,7 +417,7 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
          csmPanelStatus=verified?StringFormat("Pendiente #%I64u modificada",ticket):
             "Pendiente aceptada: niveles no verificados; revisar";
       }
-      else csmPanelStatus="No se pudo modificar: "+result.comment;
+      else csmPanelStatus=BrokerFailureStatus("cambio",result);
       return;
    }
 
@@ -466,7 +466,8 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
    if(!trade.OrderDelete(ticket) || trade.ResultRetcode()!=TRADE_RETCODE_DONE)
    {
       GuardianCancelUnsent(replacementGuard);
-      csmPanelStatus="Pendiente original no eliminada: "+trade.ResultRetcodeDescription();
+      MqlTradeResult deletion={};trade.Result(deletion);
+      csmPanelStatus=BrokerFailureStatus("cancelacion",deletion);
       return;
    }
    // Send exactly the request that passed OrderCheck, preserving magic/expiry/comment.
@@ -501,9 +502,8 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
    }
    else
    {
-      // Never auto-retry: cancellation succeeded, replacement did not.
-      csmPanelStatus=StringFormat("ALERTA: #%I64u eliminada; nueva orden NO creada (%u): %s",
-                                   ticket,result.retcode,result.comment);
+      // Cancellation succeeded. Never retry an unconfirmed replacement.
+      csmPanelStatus=BrokerFailureStatus("reemplazo",result,ticket);
       Print("Chu Sniper Manager: ",csmPanelStatus);
    }
 }

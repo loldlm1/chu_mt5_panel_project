@@ -67,6 +67,26 @@ class ConnectorSourceTests(unittest.TestCase):
             ea = ea.replace(hint, f'csmPanelStatus="{tag} "+{tag}SideCaption()+" proyectado: pendiente de aplicar";')
         self.assertEqual(git_blob(ea), 'd7b84ce43ebce6a7b09b10cdabd02aaf377488eb')
         orders = (MODULES / 'Orders.mqh').read_text()
+        # Normalize only the reviewed 0.20.2 edits. Keep the original trade
+        # path digest so this still catches new sends or reordered checks.
+        panel_hooks = [
+            ('ParseNonnegativePanelDecimal(PanelInputRaw("riskval"),desired)',
+             'ReadPanelDecimal("riskval",desired)'),
+            ('BrokerFailureStatus(caption,result)',
+             'StringFormat("%s: %u %s; revisa broker",caption,result.retcode,result.comment)'),
+            ('BrokerFailureStatus("cambio",result)', '"No se pudo modificar: "+result.comment'),
+            ('MqlTradeResult deletion={};trade.Result(deletion);\n'
+             '      csmPanelStatus=BrokerFailureStatus("cancelacion",deletion)',
+             'csmPanelStatus="Pendiente original no eliminada: "+trade.ResultRetcodeDescription()'),
+            ('// Cancellation succeeded. Never retry an unconfirmed replacement.\n'
+             '      csmPanelStatus=BrokerFailureStatus("reemplazo",result,ticket)',
+             '// Never auto-retry: cancellation succeeded, replacement did not.\n'
+             '      csmPanelStatus=StringFormat("ALERTA: #%I64u eliminada; nueva orden NO creada (%u): %s",\n'
+             '                                   ticket,result.retcode,result.comment)'),
+        ]
+        for updated, previous in panel_hooks:
+            self.assertEqual(orders.count(updated), 1)
+            orders = orders.replace(updated, previous)
         guardian_hooks = [
             ('   GuardianAttempt guard;\n   if(!GuardianBegin(request,guard)) return false;\n', ''),
             ('   GuardianTagRequest(request,guard);\n   if(!GuardianReadyToSend(request,guard)) return false;\n', ''),

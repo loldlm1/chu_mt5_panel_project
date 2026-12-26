@@ -255,6 +255,24 @@ void RefreshManagementProjectionDuringDrag(const bool force=false)
    }
    ChartRedraw();
 }
+// A missing response cannot prove that the broker rejected a request.
+// Keep the same evidence threshold as the durable Guardian reservation.
+string BrokerFailureStatus(const string action,const MqlTradeResult &result,const ulong replaced=0)
+{
+   string prefix=replaced>0?"ALERTA: eliminada; ":"ALERTA: ";
+   string status=GuardianDefiniteReject(result)?"rechazo de "+action:action+" sin confirmar; revisa broker";
+   if(replaced>0)status+=StringFormat(" (#%I64u)",replaced);
+   return prefix+status+StringFormat(" (%u)",result.retcode)+(StringLen(result.comment)>0?" "+result.comment:"");
+}
+void DrawPanelStatus(const int x,const int y,const string guardianCaption)
+{
+   // MT5 can truncate button text before the end of a reservation reference.
+   // Keep the new alert visible and both complete messages in the tooltip.
+   string detail=guardianCaption==""?csmPanelStatus:guardianCaption+" | "+csmPanelStatus;
+   bool alert=StringFind(csmPanelStatus,"ALERTA:")==0;
+   DrawPanelButton("status",x,y,panelMinimized?444:415,alert?csmPanelStatus:detail);
+   ObjectSetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP,detail);
+}
 string PendingProjectionStatus(const bool tp)
 {
    return (tp?"TP "+TPSideCaption():"BE "+BESideCaption())+" proyectado: pendiente de aplicar";
@@ -264,9 +282,9 @@ string PendingProjectionStatus(const bool tp)
 void RefreshProjectionStatus()
 {
    if(!breakEvenShown && csmPanelStatus==PendingProjectionStatus(false))
-      csmPanelStatus=takeProfitShown?PendingProjectionStatus(true):"Proyeccion BE cancelada";
+      csmPanelStatus="Proyeccion BE cancelada";
    else if(!takeProfitShown && csmPanelStatus==PendingProjectionStatus(true))
-      csmPanelStatus=breakEvenShown?PendingProjectionStatus(false):"Proyeccion TP cancelada";
+      csmPanelStatus="Proyeccion TP cancelada";
 }
 void RenderPanel()
 {
@@ -379,10 +397,7 @@ void RenderPanel()
    DrawPanelButton("close",x+222,y,222,closeConfirmationDeadline>GetTickCount64()?"Confirmar cerrar todo":"Cerrar todo",sellColor);
    y+=29;
    RefreshProjectionStatus();
-   string guardianCaption=GuardianStatusCaption();
-   string status=guardianCaption==""?csmPanelStatus:guardianCaption+" | "+csmPanelStatus;
-   DrawPanelButton("status",x,y,panelMinimized?444:415,status);
-   ObjectSetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP,status);
+   DrawPanelStatus(x,y,GuardianStatusCaption());
    DrawPanelButton("resize",428,y,24,"//");
    if(breakEvenShown)
    {
