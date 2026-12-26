@@ -117,24 +117,44 @@ int CollectManagedPositions(PositionRow &rows[],bool useUiCache=false)
 }
 string BESideCaption(){return breakEvenSide>0?"BUY":"SELL";}
 string TPSideCaption(){return takeProfitSide>0?"BUY":"SELL";}
+// Ignore only roundoff at the scale of the amounts being offset. A fixed
+// currency increment would discard real fractional fees after a partial exit.
+double NetAfterRoundoff(const double net,const double magnitude)
+{
+   return MathAbs(net)<=8*DBL_EPSILON*magnitude?0:net;
+}
+struct ProfitTotal
+{
+   double sum,correction,magnitude;
+   void Add(const PositionRow &row,const double net,const double fraction=1)
+   {
+      // Include costs in the error scale even when they nearly cancel a gain.
+      magnitude+=(MathAbs(net)+MathAbs(row.swap)+MathAbs(row.cost))*fraction;
+      double adjusted=net*fraction-correction;
+      double next=sum+adjusted;
+      correction=(next-sum)-adjusted;
+      sum=next;
+   }
+   double Net() const {return NetAfterRoundoff(sum,magnitude);}
+};
 double PositionProfitAtLevel(const PositionRow &row,const double level,const int direction,const bool requireKnownCost=false)
 {
    double value=0;
    if((requireKnownCost && !row.costKnown) ||
       !OrderCalcProfit(direction>0?ORDER_TYPE_BUY:ORDER_TYPE_SELL,_Symbol,row.vol,row.open,level,value) ||
       !MathIsValidNumber(value+row.swap+row.cost)) return EMPTY_VALUE;
-   return value+row.swap+row.cost;
+   return NetAfterRoundoff(value+row.swap+row.cost,MathAbs(value)+MathAbs(row.swap)+MathAbs(row.cost));
 }
 double ProfitAtPriceLevel(PositionRow &rows[],double level,const int direction,const bool requireKnownCost=false)
 {
-   double total=0;
+   ProfitTotal total={};
    for(int i=0;i<ArraySize(rows);i++)
    {
       double value=PositionProfitAtLevel(rows[i],level,direction,requireKnownCost);
       if(value==EMPTY_VALUE) return EMPTY_VALUE;
-      total+=value;
+      total.Add(rows[i],value);
    }
-   return MathIsValidNumber(total)?total:EMPTY_VALUE;
+   return MathIsValidNumber(total.Net())?total.Net():EMPTY_VALUE;
 }
 double CalculateBreakEvenPrice(PositionRow &rows[],const int direction,const bool requireKnownCost=false)
 {

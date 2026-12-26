@@ -143,12 +143,21 @@ void ExcludeTPPlan(TPApplyPlan &plan,const int decision,int &blocked,int &skippe
    else if(decision<0) unknown++;
    else skipped++;
 }
+// Rebuild from current participants, including verified matches. Subtracting
+// the previous quote from a rounded total can leave a spurious positive net.
+bool ProfitableTPBasket(const PositionRow &rows[],const TPApplyPlan &plans[],double &total)
+{
+   ProfitTotal profit={};
+   for(int i=0;i<ArraySize(rows);i++)
+      if(plans[i].state!=2) profit.Add(rows[i],plans[i].net);
+   total=profit.Net();
+   return MathIsValidNumber(total) && total>0;
+}
 // Recheck verified participants and all still-executable candidates before
 // each request. Closed/changed verified positions make the outcome uncertain.
 bool RevalidateTPBasket(PositionRow &rows[],TPApplyPlan &plans[],const int direction,const double wanted,
                         double &total,int &blocked,int &skipped,int &unknown)
 {
-   total=0;int participants=0;
    for(int i=0;i<ArraySize(rows);i++)
    {
       if(plans[i].state==2) continue;
@@ -165,9 +174,8 @@ bool RevalidateTPBasket(PositionRow &rows[],TPApplyPlan &plans[],const int direc
          if(decision<1 || decision>3){ExcludeTPPlan(plans[i],decision,blocked,skipped,unknown);continue;}
          plans[i].decision=decision;
       }
-      total+=plans[i].net;participants++;
    }
-   return participants>0 && MathIsValidNumber(total) && total>0;
+   return ProfitableTPBasket(rows,plans,total);
 }
 // Read-only view of the current scope. Exact coverage is distinct from
 // broker-valid participation (an equal but frozen ticket cannot fund a TP plan).
@@ -189,7 +197,7 @@ void BuildManagementPreview(PositionRow &rows[],const bool active,const bool isT
    if(!active || view.total==0 || !MathIsValidNumber(wanted) || wanted<=0 || !rulesKnown) return;
    bool quoteKnown=ValidBrokerQuote(q);
    view.requested=isTP?ProfitAtPriceLevel(rows,wanted,direction,true):0;
-   double sum=0;
+   ProfitTotal profit={};
    bool unknownProfit=false;
    for(int i=0;i<view.total;i++)
    {
@@ -211,12 +219,13 @@ void BuildManagementPreview(PositionRow &rows[],const bool active,const bool isT
          view.valid++;
          if(decision==3 && !exact) view.adapted++;
          if(decision==1 || decision==2) view.changes++;
-         if(isTP) sum+=net;
+         if(isTP) profit.Add(rows[i],net);
       }
       else if(decision==4) view.frozen++;
       else if(decision<0){view.unknown++;unknownProfit=true;}
       else view.invalid++;
    }
+   double sum=profit.Net();
    view.known=quoteKnown && permitted && (!isTP || (view.requested!=EMPTY_VALUE && !unknownProfit && MathIsValidNumber(sum)));
    if(isTP && view.known && view.valid>0) view.subset=sum;
    view.canApply=view.known && view.changes>0 &&
@@ -253,10 +262,9 @@ void ApplyTakeProfitTargets()
       for(int j=0;j<n;j++)
          if(plans[j].state==0 && (i<0 || plans[j].net>plans[i].net)) i=j;
       if(i<0) break;
-      double priorNet=plans[i].net;
       int decision=ReadTPPlan(rows[i],direction,wanted,plans[i]);
       if(decision<1 || decision>3){ExcludeTPPlan(plans[i],decision,blocked,skipped,unknown);continue;}
-      if(!MathIsValidNumber(total-priorNet+plans[i].net) || total-priorNet+plans[i].net<=0) break;
+      if(!ProfitableTPBasket(rows,plans,total)) break;
       if(decision==3){plans[i].state=1;same++;continue;}
       // Never replace a counterpart protection changed after the last snapshot.
       if(!UnchangedProtection(rows[i].id,direction,rows[i].vol,plans[i].sl,plans[i].oldTP))
@@ -328,15 +336,15 @@ double TargetCloseVolume(const double volume,const double estimate,const double 
 // before closing a loss that the planned profitable exits cannot cover.
 bool CanRealizeProfit(const PositionRow &rows[],const double target,const double minimum)
 {
-   double projected=0;
-   for(int i=0;i<ArraySize(rows) && projected<target-0.005;i++)
+   ProfitTotal projected={};
+   for(int i=0;i<ArraySize(rows) && projected.Net()<target-0.005;i++)
    {
       if(!rows[i].costKnown || !MathIsValidNumber(rows[i].floatPL) || rows[i].vol<=0)return false;
-      double amount=TargetCloseVolume(rows[i].vol,rows[i].floatPL,target-projected,minimum);
+      double amount=TargetCloseVolume(rows[i].vol,rows[i].floatPL,target-projected.Net(),minimum);
       if(amount<=0)break;
-      projected+=rows[i].floatPL*amount/rows[i].vol;
+      projected.Add(rows[i],rows[i].floatPL,amount/rows[i].vol);
    }
-   return MathIsValidNumber(projected) && projected>0;
+   return MathIsValidNumber(projected.Net()) && projected.Net()>0;
 }
 void CloseManagedPositions(bool all)
 {

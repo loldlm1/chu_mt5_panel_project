@@ -4,6 +4,7 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Block zero-net take-profit and profit-taking plans when floating-point rounding leaves a tiny positive remainder. Preserve positive fractional amounts after fee allocation.
 - Remember the chosen panel position when switching chart tabs. Temporary size constraints and projection footers no longer overwrite untouched offsets.
 - Keep the panel readable when trade history appears over it. Preserve chart preferences for trade history, open levels and object descriptions.
 - Check that the selected lot steps can produce a profit before a target starts closing positions. Report unmet targets without changing the order of the positions.

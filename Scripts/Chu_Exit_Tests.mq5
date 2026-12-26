@@ -4,7 +4,17 @@
 #include "../Experts/ChuSniper/LicenseRuntime.mqh"
 #include "../Experts/ChuSniper/ChartStyle.mqh"
 #include "../Experts/ChuSniper/ChartObjects.mqh"
+// Unit USD contract for the cent-boundary fixtures, regardless of chart symbol.
+bool unitContract=false;
+bool ProjectedProfit(ENUM_ORDER_TYPE side,string symbol,double volume,double entry,double level,double &value)
+{
+   if(!unitContract)return OrderCalcProfit(side,symbol,volume,entry,level,value);
+   value=NormalizeDouble((side==ORDER_TYPE_BUY?level-entry:entry-level)*volume,2);
+   return true;
+}
+#define OrderCalcProfit ProjectedProfit
 #include "../Experts/ChuSniper/Positions.mqh"
+#undef OrderCalcProfit
 #include "../Experts/ChuSniper/BrokerConstraints.mqh"
 #include "../Experts/ChuSniper/JournalConnector.mqh"
 #include "../Experts/ChuSniper/GuardianLease.mqh"
@@ -15,13 +25,17 @@ string FixtureRoot(){return exitFolder;}
 #undef GuardianAccountRoot
 #include "../Experts/ChuSniper/Orders.mqh"
 
-// A two-position basket and a recording adapter. The management module
+// Synthetic baskets and a recording adapter. The management module
 // has no broker transport in this script.
 int requests=0,exitFailures=0;
-ulong currentPosition=0;
+ulong currentPosition=0,lastModified=0;
 double secondVolume=0;
 string scenario="";
 double currentStop=101,currentTarget=110;
+double currentSwap=0,currentCost=0;
+double targetEntries[]={111,107,106,88};
+double stepProfits[]={-0.30,0.10,0.20,10.00};
+int targetCount=0;
 const string deviceId="00000000-0000-0000-0000-000000000001";
 bool First(){return currentPosition==1;}
 bool Mixed(){return StringFind(scenario,"basket")==0;}
@@ -36,22 +50,43 @@ public:
       return true;
    }
    bool PositionClose(const ulong ticket){return PositionClosePartial(ticket,Mixed()?0.01:ticket==1?0.10:1);}
-   uint ResultRetcode(){return First() && scenario=="partial"?TRADE_RETCODE_DONE_PARTIAL:TRADE_RETCODE_DONE;}
-   ulong ResultDeal(){return First()?(scenario=="wrong deal"?13:scenario=="order only"?0:11):21;}
+   uint ResultRetcode()
+   {
+      if(unitContract)return TRADE_RETCODE_REJECT;
+      return First() && scenario=="partial"?TRADE_RETCODE_DONE_PARTIAL:TRADE_RETCODE_DONE;
+   }
+   ulong ResultDeal(){return First()?(scenario=="wrong deal"?13:scenario=="order only"?0:11):currentPosition*10+1;}
    ulong ResultOrder(){return First() && scenario=="deal only"?0:currentPosition*100;}
-   bool PositionModify(const ulong ticket,const double stop,const double target){requests++;return false;}
+   bool PositionModify(const ulong ticket,const double stop,const double target){requests++;lastModified=ticket;return false;}
    string ResultRetcodeDescription(){return "";}
    void Result(MqlTradeResult &result){ZeroMemory(result);result.retcode=TRADE_RETCODE_REJECT;}
 };
 RecordingTrade recorder;
 bool SimulatedPermissions(){return true;}
 bool SimulatedCompletion(){return true;}
-bool SelectTicket(const ulong ticket){currentPosition=ticket;return ticket==1 || ticket==2;}
+bool SelectTicket(const ulong ticket)
+{
+   currentPosition=ticket;
+   if(scenario=="basket zero steps")return ticket>=1 && ticket<=4;
+   return ticket>=1 && ticket<=(ulong)(targetCount>0?targetCount:2);
+}
 int Basket(PositionRow &rows[],bool cached=false)
 {
+   if(scenario=="basket zero steps")
+   {
+      // The final minimum lot cannot be split to meet the 1.00 target.
+      ArrayResize(rows,4);
+      for(int i=0;i<4;i++)
+      {
+         ZeroMemory(rows[i]);rows[i].id=i+1;rows[i].vol=0.01;
+         rows[i].floatPL=stepProfits[i];rows[i].costKnown=true;
+      }
+      return 4;
+   }
    ArrayResize(rows,2);
    for(int i=0;i<2;i++)
    {
+      ZeroMemory(rows[i]);
       rows[i].id=i+1;rows[i].vol=i==0?0.1:1;
       rows[i].floatPL=i==0?30:100;rows[i].costKnown=scenario!="unknown cost";rows[i].cost=scenario=="fees"?-2:0;
       if(Mixed())
@@ -70,10 +105,14 @@ long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 }
 double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
 {
+   if(key==POSITION_SWAP)return currentSwap;
+   if(scenario=="basket zero steps" && key==POSITION_PROFIT)return stepProfits[currentPosition-1];
    if(Mixed() && key==POSITION_VOLUME)return !First() && scenario=="basket rounded"?0.02:0.01;
    if(Mixed() && key==POSITION_PROFIT)return First()?-5:15;
    if(key==POSITION_SL)return currentStop;
    if(key==POSITION_TP)return currentTarget;
+   if(targetCount>0 && key==POSITION_PRICE_OPEN)return targetEntries[currentPosition-1];
+   if(targetCount>0 && key==POSITION_VOLUME)return 0.1;
    if(key==POSITION_PRICE_OPEN)return 100;
    if(key==POSITION_VOLUME)return First()?0.10:1;
    if(key==POSITION_PROFIT)return (First()?30:100)+(scenario=="fees"?2:0);
@@ -83,7 +122,7 @@ string PositionText(const ENUM_POSITION_PROPERTY_STRING key){return _Symbol;}
 bool SelectPositionHistory(const ulong key){return key==currentPosition+500;}
 bool SelectDeal(const ulong ticket){return ticket==recorder.ResultDeal();}
 int DealCount(){return !Split() || scenario=="short"?1:2;}
-ulong DealAt(const int i){return (First()?11:21)+i;}
+ulong DealAt(const int i){return currentPosition*10+1+i;}
 long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
 {
    if(key==DEAL_ORDER)return ticket==12 && scenario=="unrelated order"?77:(long)currentPosition*100;
@@ -94,6 +133,7 @@ long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
 string DealText(const ulong ticket,const ENUM_DEAL_PROPERTY_STRING key){return _Symbol;}
 double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
 {
+   if(scenario=="basket zero steps" && key==DEAL_PROFIT)return stepProfits[currentPosition-1];
    if(Mixed() && key==DEAL_VOLUME)return 0.01;
    if(Mixed() && key==DEAL_PROFIT)return First()?-5:scenario=="basket rounded"?7.5:15;
    if(key==DEAL_VOLUME)return First()?(Split()?(ticket==11?0.02:0.08):0.10):secondVolume;
@@ -125,10 +165,15 @@ bool Quote(const string symbol,MqlTick &q)
 }
 int PositionsForSide(PositionRow &rows[],const int direction,const bool cached=false)
 {
-   ArrayResize(rows,1);
-   rows[0].id=1;rows[0].open=100;rows[0].vol=0.1;rows[0].stop=currentStop;rows[0].target=currentTarget;
-   rows[0].cost=0;rows[0].swap=0;rows[0].costKnown=true;
-   return 1;
+   int n=targetCount>0?targetCount:1;
+   ArrayResize(rows,n);
+   for(int i=0;i<n;i++)
+   {
+      rows[i].id=i+1;rows[i].open=targetCount>0?targetEntries[i]:100;rows[i].vol=0.1;
+      rows[i].stop=currentStop;rows[i].target=currentTarget;
+      rows[i].cost=currentCost;rows[i].swap=currentSwap;rows[i].costKnown=true;
+   }
+   return n;
 }
 bool Begin(const MqlTradeRequest &request,GuardianAttempt &a)
 {
@@ -232,6 +277,24 @@ void CheckTarget(const bool changed)
    Print(ok?"PASS ":"FAIL ",scenario," during TP update");
    takeProfitShown=false;
 }
+void CheckNetTarget(const string label,const double cost,const bool positive,const int count=0)
+{
+   // 0.1 lot from 100 to 108 earns 0.80 before costs. In a group the first
+   // three results are -0.30, +0.10, +0.20. The recorder rejects the +2 first.
+   scenario=label;requests=0;lastModified=0;tradeSide=takeProfitSide=1;takeProfitShown=true;
+   currentStop=101;currentTarget=110;takeProfitPrice=108;currentSwap=count?0:-0.70;currentCost=cost;
+   unitContract=true;targetCount=count;
+   PositionRow rows[];PositionsForSide(rows,1);
+   BrokerRules rules;MqlTick quote;ManagementPreview view;
+   bool ready=ReadBrokerRules(rules) && Quote(_Symbol,quote);
+   BuildManagementPreview(rows,true,true,1,takeProfitPrice,quote,rules,ready,true,view);
+   ApplyTakeProfitTargets();
+   bool ok=ready && view.known && view.canApply==positive && requests==(positive?1:0) &&
+      (!positive || lastModified==(count?4:1));
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",label," preview and Apply");
+   takeProfitShown=false;unitContract=false;currentSwap=currentCost=0;targetCount=0;
+}
 void CheckMixed(const string label,const string amount,const bool all,const int expected,const string message)
 {
    scenario=label;requests=0;currentPosition=0;tradeSide=1;savedAmountText=amount;
@@ -253,6 +316,11 @@ void OnStart()
    CheckProtection("changed TP",true);
    CheckProtection("changed SL",true);
    CheckTarget(false);CheckTarget(true);
+   CheckNetTarget("zero after swap and fee",-0.10,false);
+   CheckNetTarget("negative after swap and fee",-0.105,false);
+   CheckNetTarget("positive half cent after allocated fee",-0.095,true);
+   CheckNetTarget("zero grouped target",0,false,3);
+   CheckNetTarget("zero subset after rejection",0,true,4);
    CheckExit("split",true);
    CheckExit("short",false);
    CheckExit("cancelled",false);
@@ -273,6 +341,7 @@ void OnStart()
    CheckMixed("basket unknown","10",false,0,"revisa");
    CheckMixed("basket","10",false,2,"Neto 10.00");
    CheckMixed("basket rounded","5",false,2,"objetivo pendiente");
+   CheckMixed("basket zero steps","1",false,0,"revisa");
    CheckMixed("basket","5",true,2,"Neto 10.00");
    Print("Exit fixture failures: ",exitFailures);
 }

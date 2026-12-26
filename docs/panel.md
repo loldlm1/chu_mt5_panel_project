@@ -75,7 +75,9 @@ Run [Chu_Pending_Tests](../Scripts/Chu_Pending_Tests.mq5) under the same conditi
 
 Before starting, Manager checks whether the planned lot sizes and known costs allow a positive net. If the target cannot be reached exactly, lot rounding may leave a positive result below the target. Check the actual net when you see **objetivo pendiente**. Prices and position eligibility may change during execution.
 
-Run [Chu_Exit_Tests](../Scripts/Chu_Exit_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off, minimum lot 0.01 and step, tick and point 0.01. Expect 26 passes and zero failures. The script records simulated closes and protection changes, using isolated `SJ007_T02_Stop_*` folders for the cancellation audit. Verify broker fills, costs and concurrent changes separately.
+Both **Aplicar TP** and **Realizar ganancia** require a positive estimated net result. A tiny remainder from floating-point rounding cannot turn a zero result into a profit. Allocated fees can include fractions of a cent, so a valid small profit can display as 0.00.
+
+Run [Chu_Exit_Tests](../Scripts/Chu_Exit_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off, minimum lot 0.01 and step, tick and point 0.01. Expect 32 passes and zero failures. The script records simulated closes and protection changes, including zero-net plans, fractional fees and a rejected group contributor. It uses isolated `SJ007_T02_Stop_*` folders for the cancellation audit. Verify broker fills, costs and concurrent changes separately.
 
 ### Trailing at 1R
 
