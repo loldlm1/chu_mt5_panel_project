@@ -42,6 +42,22 @@ void ForgetPanelObject(const string key)
          return;
       }
 }
+// At the six-point floor a resize can change row height without changing
+// point size. Use the same face for measuring and drawing the status.
+string PanelMessageFont(const int points,const int height)
+{
+   if(PanelTheme!=PANEL_PANDORA)return "Arial";
+   static int measuredPoints=0;
+   static uint lineHeight=0;
+   if(measuredPoints!=points)
+   {
+      uint width=0,measured=0;
+      if(!TextSetFont("Trebuchet MS",-10*points) || !TextGetSize("Ag",width,measured) || !measured)return "Arial";
+      lineHeight=measured;
+      measuredPoints=points;
+   }
+   return (int)lineHeight<=height?"Trebuchet MS":"Arial";
+}
 void DrawPanelObjectRaw(string key,ENUM_OBJECT type,int x,int y,int w,int h,string label,color bg,color fg,int font=10,bool visible=true)
 {
    string n=PanelObjectName(key);
@@ -55,11 +71,16 @@ void DrawPanelObjectRaw(string key,ENUM_OBJECT type,int x,int y,int w,int h,stri
       slot=ArraySize(panelObjects);ArrayResize(panelObjects,slot+1);
       panelObjects[slot].key=key;
       ObjectSetInteger(0,n,OBJPROP_CORNER,CORNER_LEFT_UPPER);
-      if(type!=OBJ_RECTANGLE_LABEL && PanelTheme==PANEL_PANDORA) ObjectSetString(0,n,OBJPROP_FONT,"Trebuchet MS");
       ObjectSetInteger(0,n,OBJPROP_ZORDER,type==OBJ_RECTANGLE_LABEL?10:100);
       ObjectSetInteger(0,n,OBJPROP_BACK,false);
       ObjectSetInteger(0,n,OBJPROP_HIDDEN,true);
       ObjectSetInteger(0,n,OBJPROP_SELECTABLE,false);
+   }
+   if(type!=OBJ_RECTANGLE_LABEL && PanelTheme==PANEL_PANDORA)
+   {
+      bool message=key=="status" || key=="journal";
+      if(fresh || (message && (panelObjects[slot].h!=h || panelObjects[slot].font!=font)))
+         ObjectSetString(0,n,OBJPROP_FONT,message?PanelMessageFont(font,h):"Trebuchet MS");
    }
    if(type!=OBJ_RECTANGLE_LABEL && (fresh || panelObjects[slot].font!=font)) ObjectSetInteger(0,n,OBJPROP_FONTSIZE,font);
    if(fresh || panelObjects[slot].visible!=visible) ObjectSetInteger(0,n,OBJPROP_TIMEFRAMES,visible?OBJ_ALL_PERIODS:OBJ_NO_PERIODS);
@@ -120,17 +141,22 @@ int PanelButtonFont(const bool quick=false)
 {
    return (int)MathMax(6,MathMin(quick?34:22,MathRound((quick?16:10)*panelDrawScale)));
 }
+int PanelObjectHeight(const string key,const int h)
+{
+   int height=(int)MathMax(1,MathRound(h*panelDrawScale));
+   // At the six-point floor the status text needs nine pixels. Use only
+   // spare space in its existing 29-unit row, without moving any control.
+   if(key=="status" && height<9)
+      height=(int)MathMax(height,MathMin(9,MathFloor(29*panelDrawScale)));
+   return height;
+}
 void DrawPanelObject(string key,ENUM_OBJECT type,int x,int y,int w,int h,string label,color bg,color fg)
 {
    bool visible=!panelMinimized || CompactPanelControl(key);
    if(key=="status" && panelMinimized) y=94+CSM_QUICK_EXTRA;
    bool quick=(key=="quickBuy" || key=="quickSell");
    int font=PanelButtonFont(quick);
-   int height=(int)MathMax(1,MathRound(h*panelDrawScale));
-   // At the six-point floor the status text needs nine pixels. Use only
-   // spare space in its existing 29-unit row, without moving any control.
-   if(key=="status" && height<9)
-      height=(int)MathMax(height,MathMin(9,MathFloor(29*panelDrawScale)));
+   int height=PanelObjectHeight(key,h);
    DrawPanelObjectRaw(key,type,panelX+(int)MathRound(x*panelDrawScale),panelY+(int)MathRound(y*panelDrawScale),
       (int)MathMax(1,MathRound(w*panelDrawScale)),height,
       label,key=="bg"?PanelBackground():PanelAccent(bg),PanelInk(bg,fg),font,visible);

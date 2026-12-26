@@ -642,6 +642,36 @@ void CheckActionStatus(const string role,const string action,const string result
          ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)==role+" | "+action,
          "action status "+result+" "+required);
 }
+void CheckStatusResize()
+{
+   // Keep the same native control throughout. At the six-point floor a
+   // resize can change the available height without changing point size.
+   string title=ObjectGetString(0,PanelObjectName("title"),OBJPROP_FONT);
+   string status=PanelObjectName("status");
+   string standby="Journal: no envia | revisa emisor";
+   double scales[]={179.0/442.0,179.0/471.0,0.48,0.60,1.0,179.0/471.0};
+   for(int i=0;i<ArraySize(scales);i++)
+   {
+      panelDrawScale=scales[i];
+      csmPanelStatus="DEMO: selecciona Comprar o Vender";
+      DrawPanelStatus(8,JournalRowY()-29,"Guardian: bloqueado");
+      DrawPanelButton("journal",8,JournalRowY(),444,standby);
+      int points=(int)ObjectGetInteger(0,status,OBJPROP_FONTSIZE);
+      uint w=0,h=0;
+      bool measured=TextSetFont("Trebuchet MS",-10*points) && TextGetSize("Guardian: bloqueado",w,h);
+      bool themeFits=measured && (int)h<=(int)ControlPosition("status",OBJPROP_YSIZE);
+      string expected=PanelTheme==PANEL_PANDORA && themeFits?"Trebuchet MS":"Arial";
+      Check(StatusFits() && ObjectGetString(0,status,OBJPROP_FONT)==expected &&
+            ObjectGetString(0,PanelObjectName("title"),OBJPROP_FONT)==title &&
+            StringFind(PanelInputText("status"),"Guardian: bloqueado")==0 &&
+            ObjectGetString(0,status,OBJPROP_TOOLTIP)=="Guardian: bloqueado | "+csmPanelStatus,
+            StringFormat("resize font theme %d step %d expects %s",(int)PanelTheme,i,expected));
+      Check(StatusFits("journal") && ObjectGetString(0,PanelObjectName("journal"),OBJPROP_FONT)==expected &&
+            PanelInputText("journal")==standby && ControlPosition("journal",OBJPROP_YDISTANCE)>=
+            ControlPosition("status",OBJPROP_YDISTANCE)+ControlPosition("status",OBJPROP_YSIZE),
+            StringFormat("resize Journal theme %d step %d expects %s",(int)PanelTheme,i,expected));
+   }
+}
 void CheckStatusWidth()
 {
    ResetPanelOperationalState();
@@ -744,6 +774,7 @@ void CheckStatusWidth()
    CheckNarrowAlert(BrokerFailureStatus("compra a mercado",response),"sin confirmar","compra");
    CheckNarrowAlert("ALERTA: cancelacion no reconciliada; nueva NO creada","NO creada","incierta");
    panelMinimized=false;journalShowRole=false;
+   CheckStatusResize();
    panelGuardianRoot=known;fixtureWidth=fixtureHeight=0;
 }
 void OnStart()

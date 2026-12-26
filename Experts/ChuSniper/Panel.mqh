@@ -279,8 +279,9 @@ string BrokerFailureStatus(const string action,const MqlTradeResult &result,cons
 bool PanelStatusFits(const string text,const int width)
 {
    uint pixels=0,height=0;
-   string font=PanelTheme==PANEL_PANDORA?"Trebuchet MS":"Arial";
-   return TextSetFont(font,-10*PanelButtonFont()) && TextGetSize(text,pixels,height) &&
+   int points=PanelButtonFont();
+   string font=PanelMessageFont(points,PanelObjectHeight("status",25));
+   return TextSetFont(font,-10*points) && TextGetSize(text,pixels,height) &&
           (int)pixels+6<=(int)MathRound(width*panelDrawScale);
 }
 string PanelAlertCaption(const string alert,const int width)
