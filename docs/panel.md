@@ -21,6 +21,12 @@ Enter a nonnegative decimal with a point or comma. Editable fields and the quick
 
 Finish editing before acting. Until the edit completes, the preview, order size, partial close target and saved settings use the last committed values. Check the preview after editing and after restoring a chart.
 
+### Visual Tester on build 6416
+
+In one visual Strategy Tester run with Manager 0.20.2 (`9f1ec8e`), typing **0** and pressing Return left **Stop (puntos)** blank. The quick summary still showed **250**. A separate plain MT5 `OBJ_EDIT` field reproduced the symptom without Manager. With playback advancing, both **0** and **350** disappeared after Return or a click away. The timer and a working button still read **250**. The control reported no `CHARTEVENT_OBJECT_ENDEDIT` events.
+
+This observation is specific to the tested environment. A blank field does not mean zero. Verify edits on an isolated native hedging demo chart with trading disabled for the EA instance. After finishing an edit, check the field, quick summary and draft preview. Reinitialize Manager on the same chart, account, symbol and Magic, then check the saved value. If the values disagree, stop before confirming or using Quick BUY/SELL. Keep license keys and other secrets out of Tester preset files.
+
 ### Broker checks
 
 Manager checks Bid/Ask, stop distance and tick size during preparation, edits and confirmation. A changed manual projection needs fresh confirmation. Quick orders adapt automatically and send once after `OrderCheck`. Money and percentage sizing use the effective stop. Fixed lots are preserved or rejected.
