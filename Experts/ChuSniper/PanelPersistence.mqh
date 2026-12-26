@@ -61,7 +61,7 @@ void ResetPanelOperationalState()
    orderPrepared=false;fixedStopMode=false;riskRewardMode=true;percentTargetMode=false;breakEvenShown=false;takeProfitShown=false;
    csmPlannedEntry=0;plannedStopLoss=0;plannedTakeProfit=0;breakEvenPrice=0;takeProfitPrice=0;
    stopDistancePoints=250;rewardRiskRatio=2;
-   panelX=12;panelY=20;panelScale=1.0;panelMinimized=false;
+   preferredPanelX=12;preferredPanelY=20;panelScale=1.0;panelMinimized=false;
    savedRiskText="1";savedPointsText="250";savedRatioText="2";savedAmountText="100";
    ArrayResize(trailingPositionTickets,0);ArrayResize(favorablePrices,0);
    ArrayResize(initialRiskCache,0);trailingNoSL=0;trailingUnknown=0;
@@ -118,8 +118,8 @@ void RestorePanelRecord(const string record)
       }
    }
    if(!valid){Print("CSM: rejected saved state");return;}
-   panelX=(int)MathMax(0,MathMin(100000,StringToInteger(a[1])));
-   panelY=(int)MathMax(0,MathMin(100000,StringToInteger(a[2])));
+   preferredPanelX=(int)MathMax(0,MathMin(100000,StringToInteger(a[1])));
+   preferredPanelY=(int)MathMax(0,MathMin(100000,StringToInteger(a[2])));
    panelScale=scale;
    panelMinimized=a[4]=="1";tradeSide=side;breakEvenSide=beSide;takeProfitSide=tpSide;takeProfitShown=tpShown;takeProfitPrice=tpLevel;riskMode=risk;trailingMode=trail;
    groupMode=a[8]=="1";pendingOrderMode=a[9]=="1";
@@ -161,7 +161,7 @@ void SavePanelState()
       pairs+="|"+StringFormat("%I64u",trailingPositionTickets[i])+"|"+StateNumber(favorablePrices[i]);count++;
    }
    string record=StringFormat("CSM170|%d|%d|%s|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d",
-      panelX,panelY,StateNumber(panelScale),(int)panelMinimized,tradeSide,riskMode,trailingMode,
+      preferredPanelX,preferredPanelY,StateNumber(panelScale),(int)panelMinimized,tradeSide,riskMode,trailingMode,
       (int)groupMode,(int)pendingOrderMode,(int)orderPrepared,(int)fixedStopMode,(int)riskRewardMode,(int)percentTargetMode,(int)breakEvenShown);
    record+="|"+StateNumber(stopDistancePoints)+"|"+StateNumber(rewardRiskRatio)+"|"+StateNumber(csmPlannedEntry)+
       "|"+StateNumber(plannedStopLoss)+"|"+StateNumber(plannedTakeProfit)+"|"+StateNumber(breakEvenPrice)+

@@ -4,6 +4,7 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Remember the chosen panel position when switching chart tabs. Temporary size constraints no longer overwrite saved offsets.
 - Keep the panel readable when trade history appears over it. Preserve chart preferences for trade history, open levels and object descriptions.
 - Check that the selected lot steps can produce a profit before a target starts closing positions. Report unmet targets without changing the order of the positions.
 - Require a visible matching confirmation when a license activates. Use the pending return filling policy on same-type edits.

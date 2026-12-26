@@ -148,6 +148,13 @@ void FinishChartDrag()
 void FinishPanelGesture()
 {
    if(panelGesture==0) return;
+   // Only a deliberate move can change the stored offset. Preserve the
+   // preference on any axis pinned in place by the viewport.
+   if(panelGesture==1)
+   {
+      if(panelX!=panelGestureStartX)preferredPanelX=panelX;
+      if(panelY!=panelGestureStartY)preferredPanelY=panelY;
+   }
    panelGesture=0;
    ObjectSetInteger(0,PanelObjectName("title"),OBJPROP_STATE,false);
    ObjectSetInteger(0,PanelObjectName("resize"),OBJPROP_STATE,false);

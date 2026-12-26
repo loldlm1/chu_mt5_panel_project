@@ -4,6 +4,13 @@
 // never installs the EA's event handlers or submits a broker action.
 int timerCase=0,fastCalls=0,slowCalls=0,kills=0,settingCalls=0;
 bool layersChanged=false;
+int fixtureWidth=0,fixtureHeight=0;
+long FixtureChart(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const int window=0)
+{
+   if(key==CHART_WIDTH_IN_PIXELS && fixtureWidth>0)return fixtureWidth;
+   if(key==CHART_HEIGHT_IN_PIXELS && fixtureHeight>0)return fixtureHeight;
+   return ChartGetInteger(chart,key,window);
+}
 string timerAlert="";
 bool FixtureFast(const int ms){fastCalls++;return ms==250 && timerCase==0;}
 bool FixtureSlow(const int seconds){slowCalls++;return seconds==1 && timerCase==1;}
@@ -22,6 +29,7 @@ bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const
 #define EventKillTimer FixtureKill
 #define Alert FixtureAlert
 #define ChartSetInteger FixtureSetting
+#define ChartGetInteger FixtureChart
 #define OnInit PanelFixtureInit
 #define OnDeinit PanelFixtureDeinit
 #define OnTick PanelFixtureTick
@@ -34,6 +42,7 @@ bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const
 #undef EventKillTimer
 #undef Alert
 #undef ChartSetInteger
+#undef ChartGetInteger
 #undef OnInit
 #undef OnDeinit
 #undef OnTick
@@ -294,6 +303,62 @@ void CheckStartup(const int mode)
    PanelFixtureDeinit(REASON_CHARTCHANGE);
    Check(ok && kills==1,mode==1?"visible one second fallback":"normal timer only");
 }
+long ControlPosition(const string key,const ENUM_OBJECT_PROPERTY_INTEGER property)
+{return ObjectGetInteger(0,PanelObjectName(key),property);}
+void DragControl(const string key,const int dx,const int dy)
+{
+   int x=(int)ControlPosition(key,OBJPROP_XDISTANCE)+3;
+   int y=(int)ControlPosition(key,OBJPROP_YDISTANCE)+3;
+   HandleChartMouseMove(x,y,"1");
+   HandleChartMouseMove(x+dx,y+dy,"1");
+   HandleChartMouseMove(x+dx,y+dy,"0");
+}
+void CheckLayout()
+{
+   ResetPanelOperationalState();
+   ArrayResize(panelObjects,0);ArrayResize(priceLevels,0);
+   fixtureWidth=678;fixtureHeight=472;
+   RenderPanel();
+   DragControl("title",62,4);
+   Check(ControlPosition("bg",OBJPROP_XDISTANCE)==74 && ControlPosition("bg",OBJPROP_YDISTANCE)==24,
+         "deliberate move changes the visible panel position");
+   fixtureHeight=148;RenderPanel();
+   Check(ControlPosition("bg",OBJPROP_YDISTANCE)==0 && ControlPosition("bg",OBJPROP_YSIZE)<=148,
+         "small inactive viewport still fits the panel");
+   panelStateFile=StringFormat("SJ007_T02_Panel_%I64u_%I64u.txt",GetTickCount64(),GetMicrosecondCount());
+   if(FileIsExist(panelStateFile) || FileIsExist(panelStateFile+".tmp"))
+   {Check(false,"existing layout fixture");return;}
+   Print("Panel status fixture file: ",panelStateFile);
+   panelStateReady=true;SavePanelState();panelStateReady=false;
+   int f=FileOpen(panelStateFile,FILE_READ|FILE_TXT|FILE_ANSI);
+   string record=f==INVALID_HANDLE?"":FileReadString(f);
+   if(f!=INVALID_HANDLE)FileClose(f);
+   Check(StringFind(record,"CSM170|74|24|")==0,"inactive save retains the chosen offset");
+   fixtureHeight=472;RenderPanel();
+   Check(ControlPosition("bg",OBJPROP_YDISTANCE)==24,"reactivation restores the chosen offset");
+   ResetPanelOperationalState();RestorePanelRecord(record);RenderPanel();
+   Check(ControlPosition("bg",OBJPROP_YDISTANCE)==24,"disk recovery restores the chosen offset");
+   fixtureHeight=148;RenderPanel();
+   DragControl("title",20,0);
+   fixtureHeight=472;RenderPanel();
+   Check(ControlPosition("bg",OBJPROP_XDISTANCE)==94 && ControlPosition("bg",OBJPROP_YDISTANCE)==24,
+         "horizontal move preserves a temporarily constrained vertical offset");
+   fixtureWidth=150;RenderPanel();
+   Check(ControlPosition("bg",OBJPROP_XDISTANCE)==0 && ControlPosition("bg",OBJPROP_XSIZE)<=150,
+         "preferred horizontal offset never pushes the panel offscreen");
+   fixtureWidth=678;RenderPanel();
+   DragControl("resize",46,44);
+   Check(ControlPosition("bg",OBJPROP_YDISTANCE)==0 && ControlPosition("bg",OBJPROP_YSIZE)<=472,
+         "deliberate enlargement remains visible");
+   panelMinimized=true;RenderPanel();
+   Check(ControlPosition("bg",OBJPROP_YDISTANCE)==24 && ControlPosition("bg",OBJPROP_XDISTANCE)==94,
+         "compact view uses preferred coordinates when they fit");
+   panelMinimized=false;RenderPanel();
+   DragControl("resize",-46,-44);
+   Check(ControlPosition("bg",OBJPROP_YDISTANCE)==24 && ControlPosition("bg",OBJPROP_XDISTANCE)==94,
+         "shrinking an expanded panel recovers both offsets");
+   fixtureWidth=0;fixtureHeight=0;
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -339,6 +404,7 @@ void OnStart()
    ResetPanelOperationalState();
    CheckStartup(0);CheckStartup(1);CheckStartup(2);CheckStartup(0);
    Check(!layersChanged,"startup preserves history, description and trade level preferences");
+   CheckLayout();
    ObjectsDeleteAll(0,panelObjectPrefix);
    Print("Panel status fixture failures: ",statusFailures);
 }

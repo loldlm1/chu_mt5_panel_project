@@ -71,6 +71,9 @@ void ClampPanelGeometry()
 {
    int cw=(int)ChartGetInteger(0,CHART_WIDTH_IN_PIXELS),ch=(int)ChartGetInteger(0,CHART_HEIGHT_IN_PIXELS,0);
    panelScale=MathMax(0.65,MathMin(2.0,panelScale));
+   // MT5 can report a much smaller viewport while this chart is inactive.
+   int wantedX=panelGesture==1?panelX:preferredPanelX;
+   int wantedY=panelGesture==1?panelY:preferredPanelY;
    int active=(breakEvenShown?1:0)|(takeProfitShown?2:0);
    for(int mask=0;mask<=3;mask++)
    {
@@ -82,8 +85,8 @@ void ClampPanelGeometry()
       ProjectionRect panel,be,tp;
       ZeroMemory(be);ZeroMemory(tp);
       panel.w=(int)MathRound(460*scale);panel.h=(int)MathRound(height*scale);
-      panel.x=(int)MathMax(0,MathMin(panelX,cw>0?MathMax(0,cw-panel.w):panelX));
-      panel.y=(int)MathMax(0,MathMin(panelY,ch>0?MathMax(0,ch-panel.h):panelY));
+      panel.x=(int)MathMax(0,MathMin(wantedX,cw>0?MathMax(0,cw-panel.w):wantedX));
+      panel.y=(int)MathMax(0,MathMin(wantedY,ch>0?MathMax(0,ch-panel.h):wantedY));
       bool beInside=(mask&1)!=0,tpInside=(mask&2)!=0;
       if(beInside) ProjectionFallback(0,panel,scale,be);
       if(tpInside) ProjectionFallback(beInside?1:0,panel,scale,tp);
