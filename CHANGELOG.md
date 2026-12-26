@@ -4,7 +4,7 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
-- Fit Guardian warnings and broker outcomes to narrow status rows. Switch to Arial when the Pandora font is too tall for the status or Journal row. Keep the full message and pending reservation reference in the tooltip, subject to the terminal's text limit.
+- Fit Guardian warnings and broker outcomes to narrow status rows. Use spare spacing around the status and Journal rows to prevent clipped text, switching to Arial when the Pandora font is too tall. Keep the full message and pending reservation reference in the tooltip, subject to the terminal's text limit.
 - Preserve confirmed classic access when a healthy Journal sender shuts down. Record blocked requests against the verified local device when a refusal arrives before the lease loads.
 - Require Journal-enabled charts to initialize idea storage before using a shared Guardian grant. Restrict the expiry script's file operations to a fresh test folder.
 - Block new exposure if Manager cannot identify the account, even with Journal off. Keep in-flight reservations and audit records tied to their original account across sender and peer charts. Retry interrupted Guardian setup and preserve access refusals during recovery.

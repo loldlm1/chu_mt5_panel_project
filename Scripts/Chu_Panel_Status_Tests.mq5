@@ -620,6 +620,9 @@ bool StatusFits(const string key="status")
    uint width=0,height=0;
    bool measured=TextSetFont(font,-10*points) && TextGetSize(PanelInputText(key),width,height);
    PrintFormat("Status pixels %dx%d button %dx%d font %s %d",width,height,w,h,font,points);
+   // Pixel comparisons against taller buttons showed ink loss even with a
+   // nine-pixel Arial line box inside a ten-pixel native button.
+   if(points==6 && h<(font=="Trebuchet MS"?13:11))return false;
    return measured && points>=6 && width>0 && (int)width+4<=w && (int)height<=h;
 }
 void CheckNarrowAlert(const string message,const string outcome,const string context)
@@ -649,7 +652,8 @@ void CheckStatusResize()
    string title=ObjectGetString(0,PanelObjectName("title"),OBJPROP_FONT);
    string status=PanelObjectName("status");
    string standby="Journal: no envia | revisa emisor";
-   double scales[]={179.0/442.0,179.0/471.0,0.48,0.60,1.0,179.0/471.0};
+   double scales[]={179.0/442.0,179.0/471.0,0.44,0.48,0.52,0.60,1.0,179.0/471.0};
+   journalShowRole=true;
    for(int i=0;i<ArraySize(scales);i++)
    {
       panelDrawScale=scales[i];
@@ -659,7 +663,7 @@ void CheckStatusResize()
       int points=(int)ObjectGetInteger(0,status,OBJPROP_FONTSIZE);
       uint w=0,h=0;
       bool measured=TextSetFont("Trebuchet MS",-10*points) && TextGetSize("Guardian: bloqueado",w,h);
-      bool themeFits=measured && (int)h<=(int)ControlPosition("status",OBJPROP_YSIZE);
+      bool themeFits=measured && MathMax(13,h)<=ControlPosition("status",OBJPROP_YSIZE);
       string expected=PanelTheme==PANEL_PANDORA && themeFits?"Trebuchet MS":"Arial";
       Check(StatusFits() && ObjectGetString(0,status,OBJPROP_FONT)==expected &&
             ObjectGetString(0,PanelObjectName("title"),OBJPROP_FONT)==title &&
@@ -671,6 +675,48 @@ void CheckStatusResize()
             ControlPosition("status",OBJPROP_YDISTANCE)+ControlPosition("status",OBJPROP_YSIZE),
             StringFormat("resize Journal theme %d step %d expects %s",(int)PanelTheme,i,expected));
    }
+   journalShowRole=false;
+}
+long ControlBottom(const string key)
+{
+   return ControlPosition(key,OBJPROP_YDISTANCE)+ControlPosition(key,OBJPROP_YSIZE);
+}
+void CheckMessageLayout(const bool role,const int mask,const bool compact,const int width)
+{
+   fixtureHolding=mask!=0;fixtureWidth=width;fixtureHeight=179;
+   panelMinimized=compact;journalShowRole=role;
+   breakEvenShown=(mask&1)!=0;takeProfitShown=(mask&2)!=0;
+   breakEvenPrice=100;takeProfitPrice=102;
+   csmPanelStatus="License Required";
+   RenderPanel();
+   string previous=compact?"quickInfo":"close";
+   int base=(int)MathRound(25*panelDrawScale);
+   long top=ControlPosition("status",OBJPROP_YDISTANCE);
+   bool ok=projectionFallbackMask==mask && StatusFits() && ControlBottom(previous)<=top &&
+      ControlPosition(previous,OBJPROP_YSIZE)==base &&
+      ControlPosition(previous,OBJPROP_YDISTANCE)==panelY+(int)MathRound((compact?90:380)*panelDrawScale) &&
+      PanelControlVisible("journal")==role && StringFind(PanelInputText("status"),"Guardian: bloqueado")==0;
+   if(!compact)
+      ok=ok && ControlPosition("resize",OBJPROP_YSIZE)==base &&
+         ControlPosition("resize",OBJPROP_YDISTANCE)==panelY+(int)MathRound(409*panelDrawScale) &&
+         ControlPosition("resize",OBJPROP_XDISTANCE)>=ControlPosition("status",OBJPROP_XDISTANCE)+ControlPosition("status",OBJPROP_XSIZE);
+   if(role)
+      ok=ok && StatusFits("journal") && ControlPosition("journal",OBJPROP_YDISTANCE)>=ControlBottom("status") &&
+         (compact || ControlPosition("journal",OBJPROP_YDISTANCE)>=ControlBottom("resize"));
+   long bottom=ControlBottom(role?"journal":"status");
+   for(int i=0;i<2;i++)
+   {
+      if(!(mask&(1<<i)))continue;
+      string key=i?"tpinfo":"beinfo";
+      int x=(int)ControlPosition(key,OBJPROP_XDISTANCE),y=(int)ControlPosition(key,OBJPROP_YDISTANCE);
+      ok=ok && y>=bottom && ControlPosition(key,OBJPROP_YSIZE)==base &&
+         PanelHit(key,x,y) && PanelHit(key,x,y+base-1) && !PanelHit(key,x,y-1) && !PanelHit(key,x,y+base);
+      bottom=ControlBottom(key);
+   }
+   if(!compact && mask==0)
+      ok=ok && top==(role?155:166) && (!role || ControlPosition("journal",OBJPROP_YDISTANCE)==166);
+   Check(ok && bottom<=ControlBottom("bg") && ControlBottom("bg")<=fixtureHeight,
+         StringFormat("message rows width %d compact %d role %d projections %d",width,compact,role,mask));
 }
 void CheckStatusWidth()
 {
@@ -775,6 +821,13 @@ void CheckStatusWidth()
    CheckNarrowAlert("ALERTA: cancelacion no reconciliada; nueva NO creada","NO creada","incierta");
    panelMinimized=false;journalShowRole=false;
    CheckStatusResize();
+   for(int role=0;role<2;role++)
+   {
+      for(int mask=0;mask<=3;mask++)CheckMessageLayout(role==1,mask,false,511);
+      CheckMessageLayout(role==1,0,true,511);
+      CheckMessageLayout(role==1,0,true,150);
+   }
+   panelMinimized=false;journalShowRole=false;
    panelGuardianRoot=known;fixtureWidth=fixtureHeight=0;
 }
 void OnStart()

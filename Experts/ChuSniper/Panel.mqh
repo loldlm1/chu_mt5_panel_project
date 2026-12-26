@@ -11,6 +11,33 @@ int PanelHeightForFallback(const int mask)
           ((mask&1)!=0?29:0)+((mask&2)!=0?29:0);
 }
 int PanelBaseHeight(){return PanelHeightForFallback(projectionFallbackMask);}
+// Native six-point buttons need 11 pixels for Arial and 13 for Trebuchet MS.
+// Keep the trading rows and drag target sizes fixed. Use the actual rounded
+// gaps before moving a fallback caption into its own bottom padding.
+struct MessageRows {int status,journal,height,end;};
+void LayoutMessageRows(const double scale,const int mask,MessageRows &rows)
+{
+   int base=(int)MathMax(1,MathRound(25*scale));
+   int count=journalShowRole?2:1;
+   int fallbacks=((mask&1)!=0?1:0)+((mask&2)!=0?1:0);
+   int previous=(int)MathRound((JournalRowY()-58)*scale)+base;
+   int bottom=(int)MathRound(PanelHeightForFallback(mask)*scale);
+   int available=bottom-previous-fallbacks*base;
+   int boundary=mask?(int)MathRound((JournalRowY()+JournalRowHeight())*scale):bottom;
+   rows.height=(int)MathMax(base,MathMin(11,available/count));
+   int normal=(int)MathRound((JournalRowY()-29)*scale);
+   rows.status=(int)MathMax(previous,MathMin(normal,boundary-count*rows.height));
+   rows.journal=(int)MathMax(rows.status+rows.height,
+      MathMin(MathRound(JournalRowY()*scale),boundary-rows.height));
+   rows.end=(journalShowRole?rows.journal:rows.status)+rows.height;
+}
+void PanelMessageBounds(const string key,int &top,int &height)
+{
+   MessageRows rows;
+   LayoutMessageRows(panelDrawScale,projectionFallbackMask,rows);
+   top=key=="journal"?rows.journal:rows.status;
+   height=rows.height;
+}
 string QuickQuoteCaption(const bool buy,const MqlTick &quote,const bool available)
 {
    string side=buy?"BUY":"SELL";
@@ -36,13 +63,15 @@ bool ProjectionRectsOverlap(const ProjectionRect &a,const ProjectionRect &b)
 {
    return a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y;
 }
-void ProjectionFallback(const int row,const ProjectionRect &panel,const double scale,ProjectionRect &r)
+void ProjectionFallback(const int row,const ProjectionRect &panel,const double scale,const int mask,ProjectionRect &r)
 {
    int y=JournalRowY()+JournalRowHeight()+row*29;
+   MessageRows messages;
+   LayoutMessageRows(scale,mask,messages);
    r.x=panel.x+(int)MathRound(8*scale);
-   r.y=panel.y+(int)MathRound(y*scale);
    r.w=(int)MathMax(1,MathRound(444*scale));
    r.h=(int)MathMax(1,MathRound(25*scale));
+   r.y=panel.y+(int)MathMax(MathRound(y*scale),messages.end+row*r.h);
 }
 bool PlaceChartProjection(const double level,const int cw,const int ch,const ProjectionRect &panel,
                           const ProjectionRect &other,const bool avoidOther,ProjectionRect &r)
@@ -93,8 +122,8 @@ void ClampPanelGeometry()
       panel.x=(int)MathMax(0,MathMin(wantedX,cw>0?MathMax(0,cw-panel.w):wantedX));
       panel.y=(int)MathMax(0,MathMin(wantedY,ch>0?MathMax(0,ch-panel.h):wantedY));
       bool beInside=(mask&1)!=0,tpInside=(mask&2)!=0;
-      if(beInside) ProjectionFallback(0,panel,scale,be);
-      if(tpInside) ProjectionFallback(beInside?1:0,panel,scale,tp);
+      if(beInside) ProjectionFallback(0,panel,scale,mask,be);
+      if(tpInside) ProjectionFallback(beInside?1:0,panel,scale,mask,tp);
       if(breakEvenShown && !beInside &&
          !PlaceChartProjection(breakEvenPrice,cw,ch,panel,tp,tpInside,be)) continue;
       if(takeProfitShown && !tpInside &&
@@ -231,7 +260,8 @@ void RefreshManagementProjectionDuringDrag(const bool force=false)
    int oldMask=projectionFallbackMask,oldX=panelX,oldY=panelY;
    double oldScale=panelDrawScale;
    ClampPanelGeometry();
-   if(oldX!=panelX || oldY!=panelY || MathAbs(oldScale-panelDrawScale)>1e-10)
+   if(oldX!=panelX || oldY!=panelY || MathAbs(oldScale-panelDrawScale)>1e-10 ||
+      (oldMask!=projectionFallbackMask && MathRound(25*panelDrawScale)<11))
    {
       RenderPanel();
       return;
@@ -279,8 +309,9 @@ string BrokerFailureStatus(const string action,const MqlTradeResult &result,cons
 bool PanelStatusFits(const string text,const int width)
 {
    uint pixels=0,height=0;
-   int points=PanelButtonFont();
-   string font=PanelMessageFont(points,PanelObjectHeight("status",25));
+   int points=PanelButtonFont(),top=0,rowHeight=0;
+   PanelMessageBounds("status",top,rowHeight);
+   string font=PanelMessageFont(points,rowHeight);
    return TextSetFont(font,-10*points) && TextGetSize(text,pixels,height) &&
           (int)pixels+6<=(int)MathRound(width*panelDrawScale);
 }

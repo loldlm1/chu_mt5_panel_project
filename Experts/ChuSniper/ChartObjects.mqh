@@ -46,7 +46,7 @@ void ForgetPanelObject(const string key)
 // point size. Use the same face for measuring and drawing the status.
 string PanelMessageFont(const int points,const int height)
 {
-   if(PanelTheme!=PANEL_PANDORA)return "Arial";
+   if(PanelTheme!=PANEL_PANDORA || height<13)return "Arial";
    static int measuredPoints=0;
    static uint lineHeight=0;
    if(measuredPoints!=points)
@@ -141,23 +141,14 @@ int PanelButtonFont(const bool quick=false)
 {
    return (int)MathMax(6,MathMin(quick?34:22,MathRound((quick?16:10)*panelDrawScale)));
 }
-int PanelObjectHeight(const string key,const int h)
-{
-   int height=(int)MathMax(1,MathRound(h*panelDrawScale));
-   // At the six-point floor the status text needs nine pixels. Use only
-   // spare space in its existing 29-unit row, without moving any control.
-   if(key=="status" && height<9)
-      height=(int)MathMax(height,MathMin(9,MathFloor(29*panelDrawScale)));
-   return height;
-}
 void DrawPanelObject(string key,ENUM_OBJECT type,int x,int y,int w,int h,string label,color bg,color fg)
 {
    bool visible=!panelMinimized || CompactPanelControl(key);
-   if(key=="status" && panelMinimized) y=94+CSM_QUICK_EXTRA;
    bool quick=(key=="quickBuy" || key=="quickSell");
    int font=PanelButtonFont(quick);
-   int height=PanelObjectHeight(key,h);
-   DrawPanelObjectRaw(key,type,panelX+(int)MathRound(x*panelDrawScale),panelY+(int)MathRound(y*panelDrawScale),
+   int top=(int)MathRound(y*panelDrawScale),height=(int)MathMax(1,MathRound(h*panelDrawScale));
+   if(key=="status" || key=="journal")PanelMessageBounds(key,top,height);
+   DrawPanelObjectRaw(key,type,panelX+(int)MathRound(x*panelDrawScale),panelY+top,
       (int)MathMax(1,MathRound(w*panelDrawScale)),height,
       label,key=="bg"?PanelBackground():PanelAccent(bg),PanelInk(bg,fg),font,visible);
 }
