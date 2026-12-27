@@ -52,7 +52,7 @@ string calls="";
 int editSide=1;
 bool missingOrderStop=false,missingPositionStop=false;
 enum EditReply { REJECT_EDIT, CLEAN_EDIT, UNEXPLAINED_EDIT, FILL_DURING_EDIT, STOP_GONE_EDIT, WRONG_EDIT,
-                 PARTIAL_EDIT, PARTIAL_SL_EDIT, PARTIAL_LINK_EDIT };
+                 PARTIAL_EDIT, PARTIAL_SL_EDIT, PARTIAL_LINK_EDIT, REPORTED_EDIT, SHORT_EDIT, INVALID_EDIT };
 EditReply editReply=REJECT_EDIT;
 bool fixtureModified=false;
 double fixtureBefore=0,afterDelete=0;
@@ -62,12 +62,12 @@ enum PartialReply { NONE_PARTIAL, VERIFIED_FILL, MISSING_STOP, NO_FILL_ID, WRONG
                     MARKET_HISTORY, UNRELATED_HISTORY, PENDING_HISTORY, REJECTED_HISTORY,
                     WRONG_LINK, NO_LINK, EXCESS_POSITION, REDUCED_POSITION, MISSING_EXIT, DONE_LINK,
                     LINK_CHANGES, REMAINDER_VANISHES, STOP_REMOVED, PLACED_LINK, PLACED_NEW_LINK, DONE_REPORTED_SHORT,
-                    PARTIAL_FULL, PLACED_FULL, PARTIAL_ON_READ, LATE_STOP_LINK, CANCELLED_PARTIAL, OVER_REPORTED };
+                    PARTIAL_FULL, PLACED_FULL, PARTIAL_ON_READ, LATE_STOP_LINK, CANCELLED_PARTIAL, OVER_REPORTED, PLACED_VOLUME, SHORT_VOLUME };
 PartialReply partialReply=NONE_PARTIAL;
 bool Unfilled()
 {
    return partialReply==NONE_PARTIAL || partialReply==PLACED_LINK || partialReply==PLACED_NEW_LINK ||
-      partialReply==PARTIAL_ON_READ || partialReply==OVER_REPORTED;
+      partialReply==PARTIAL_ON_READ || partialReply==OVER_REPORTED || partialReply==PLACED_VOLUME || partialReply==SHORT_VOLUME;
 }
 bool EditingRemainder()
 {return editReply==PARTIAL_EDIT || editReply==PARTIAL_SL_EDIT || editReply==PARTIAL_LINK_EDIT;}
@@ -244,11 +244,16 @@ bool FixtureSend(const MqlTradeRequest &request,MqlTradeResult &result)
    calls+="S";attempts++;recorded=request;
    if(request.action==TRADE_ACTION_MODIFY && editReply!=REJECT_EDIT)
    {
+      if(editReply==REPORTED_EDIT)result.volume=0.02;
+      if(editReply==SHORT_EDIT)result.volume=0.01;
+      if(editReply==INVALID_EDIT)result.volume=-0.01;
       fixtureModified=true;result.order=editReply==WRONG_EDIT?43:42;result.retcode=TRADE_RETCODE_DONE;
       return true;
    }
    if(!acceptReplacement){result.retcode=TRADE_RETCODE_REJECT;return false;}
    remainderReads=0;replacementLive=true;result.order=43;result.retcode=TRADE_RETCODE_PLACED;
+   if(partialReply==PLACED_VOLUME)result.volume=0.03;
+   if(partialReply==SHORT_VOLUME)result.volume=0.01;
    if(partialReply==OVER_REPORTED)result.volume=0.04;
    if(!Unfilled())
    {
@@ -598,6 +603,9 @@ void OnStart()
       CheckPendingReply(LATE_STOP_LINK,"ALERTA: parcial",replace,true);
       CheckPendingReply(WRONG_SIZE,"ALERTA: parcial",replace,true,true);
       CheckPendingReply(CANCELLED_PARTIAL,"parcial: SL/TP no verificado",replace,true);
+      CheckPendingReply(PLACED_VOLUME,"SL/TP no verificado",replace);
+      CheckPendingReply(SHORT_VOLUME,"parcial: SL/TP no verificado",replace,true);
+      CheckPendingReply(PLACED_VOLUME,"ALERTA:",replace,true,true);
       CheckPendingReply(OVER_REPORTED,"SL/TP no verificado",replace);
    }
    CheckMarketReply(DONE_DEAL,": protegida");
@@ -622,6 +630,9 @@ void OnStart()
       CheckMarketAction(true,side,UNSEEN_FILL);
    }
    CheckSameTypeEdit(1);CheckSameTypeEdit(-1);
+   CheckSameTypeEdit(1,REPORTED_EDIT,"no verificado");
+   CheckSameTypeEdit(-1,SHORT_EDIT,"parcial: SL/TP no verificado");
+   CheckSameTypeEdit(-1,INVALID_EDIT,"no verificado");
    CheckSameTypeEdit(1,CLEAN_EDIT,"modificada");
    CheckSameTypeEdit(-1,UNEXPLAINED_EDIT,"no verificados");
    CheckSameTypeEdit(1,FILL_DURING_EDIT,"parcial");

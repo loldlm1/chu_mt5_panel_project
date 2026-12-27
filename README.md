@@ -21,7 +21,7 @@ For command-line builds on Windows, run `MetaEditor64.exe /compile:"<full path>/
 | [Panel](docs/panel.md) | Drafts, partial pending results, broker limits, break-even, take profit, trailing and saved settings |
 | [Offline licensing](docs/licensing.md) | Activation, expiry, renewal and license checks |
 | [Journal connector](docs/journal-connector.md) | Optional account-wide reporting, pairing and sync recovery |
-| [Guardian](docs/guardian.md) | Optional local limits on new exposure and recovery after interruptions |
+| [Guardian](docs/guardian.md) | Optional local limits, broker receipt recovery and incomplete audit queues |
 
 ## Local checks
 

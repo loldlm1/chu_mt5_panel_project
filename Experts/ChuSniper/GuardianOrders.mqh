@@ -10,7 +10,8 @@ struct GuardianReservation
    ulong policy,magic,order,position,resultOrder,resultDeal,brokerStart,positionIdentifier;
    uint retcode;
    int action,type;
-   double risk,volume,price,stop,tp;
+   double risk,volume,price,stop,tp,reportedVolume;
+   bool missingVolume;
 };
 struct GuardianAttempt
 {
@@ -24,12 +25,21 @@ string GuardianReservationPath()
    string root=GuardianAccountRoot();
    return root==""?"":root+"reservation";
 }
+// Zero is an absent deal-volume signal. Never round a malformed report
+// to zero or to a different lot step and then treat it as broker proof.
+string EntryVolumeRecord(const double volume)
+{
+   string record=JournalDecimal(volume);
+   double saved=0;
+   return GuardianDecimal(record,saved) && SameBrokerVolume(saved,volume)?record:"invalid";
+}
 bool GuardianSaveReservation(const GuardianReservation &r)
 {
    string record=r.id+"\n"+r.idea+"\n"+r.device+"\n"+JournalQuote(r.symbol)+"\n"+r.state+"\n"+JournalUInt(r.policy)+"\n"+
       JournalUInt(r.magic)+"\n"+JournalUInt(r.order)+"\n"+JournalUInt(r.position)+"\n"+JournalUInt(r.resultOrder)+"\n"+
       JournalUInt(r.resultDeal)+"\n"+JournalUInt(r.retcode)+"\n"+IntegerToString(r.action)+"\n"+IntegerToString(r.type)+"\n"+
       JournalDecimal(r.risk)+"\n"+JournalDecimal(r.volume)+"\n"+JournalDecimal(r.price)+"\n"+JournalDecimal(r.stop)+"\n"+JournalDecimal(r.tp)+"\n"+JournalUInt(r.brokerStart)+"\n"+JournalUInt(r.positionIdentifier);
+   record+="\n"+(r.missingVolume?"unknown":EntryVolumeRecord(r.reportedVolume));
    string path=GuardianReservationPath();
    return path!="" && GuardianWriteRecord(path,record);
 }
@@ -43,15 +53,21 @@ bool GuardianReadReservation(GuardianReservation &r,bool &exists)
    ulong ret=0,action=0,type=0;
    if(!GuardianReadRecord(path,record))return false;
    int count=StringSplit(record,10,f);
-   if((count!=19 && count!=20 && count!=21) || f[0]=="" || f[1]=="" || !JournalUuidValid(f[2]) ||
+   if((count<19 || count>22) || f[0]=="" || f[1]=="" || !JournalUuidValid(f[2]) ||
       !JournalParseUInt(f[5],r.policy) || r.policy==0 || !JournalParseUInt(f[6],r.magic) || !JournalParseUInt(f[7],r.order) ||
       !JournalParseUInt(f[8],r.position) || !JournalParseUInt(f[9],r.resultOrder) || !JournalParseUInt(f[10],r.resultDeal) ||
       !JournalParseUInt(f[11],ret) || ret>4294967295 || !JournalParseUInt(f[12],action) || action>TRADE_ACTION_CLOSE_BY ||
       !JournalParseUInt(f[13],type) || type>ORDER_TYPE_CLOSE_BY || !GuardianDecimal(f[14],r.risk) || !GuardianDecimal(f[15],r.volume) ||
       !GuardianDecimal(f[16],r.price) || !GuardianDecimal(f[17],r.stop) || !GuardianDecimal(f[18],r.tp))return false;
-   r.brokerStart=0;r.positionIdentifier=0;
+   r.brokerStart=0;r.positionIdentifier=0;r.reportedVolume=0;r.missingVolume=count<22;
    if(count>=20 && !JournalParseUInt(f[19],r.brokerStart))return false;
-   if(count==21 && !JournalParseUInt(f[20],r.positionIdentifier))return false;
+   if(count>=21 && !JournalParseUInt(f[20],r.positionIdentifier))return false;
+   if(count==22)
+   {
+      if(f[21]=="unknown")r.missingVolume=true;
+      else if(f[21]=="invalid")r.reportedVolume=-1;
+      else if(!GuardianDecimal(f[21],r.reportedVolume) || f[21]!=JournalDecimal(r.reportedVolume))return false;
+   }
    r.id=f[0];r.idea=f[1];r.device=f[2];r.symbol=JournalPlain(f[3]);r.state=f[4];r.retcode=(uint)ret;r.action=(int)action;r.type=(int)type;
    return r.symbol!="" && r.volume>0 && r.stop>0;
 }
@@ -69,13 +85,30 @@ bool GuardianFinalizeReservation(GuardianReservation &r,const string state,const
 }
 bool GuardianDefiniteReject(const MqlTradeResult &result)
 {
-   if(result.order!=0 || result.deal!=0)return false;
+   if(result.order!=0 || result.deal!=0 || result.volume!=0)return false;
    uint code=result.retcode;
    return code==TRADE_RETCODE_REJECT || code==TRADE_RETCODE_INVALID || code==TRADE_RETCODE_INVALID_VOLUME ||
       code==TRADE_RETCODE_INVALID_PRICE || code==TRADE_RETCODE_INVALID_STOPS || code==TRADE_RETCODE_TRADE_DISABLED ||
       code==TRADE_RETCODE_MARKET_CLOSED || code==TRADE_RETCODE_NO_MONEY || code==TRADE_RETCODE_PRICE_CHANGED ||
       code==TRADE_RETCODE_PRICE_OFF || code==TRADE_RETCODE_INVALID_EXPIRATION || code==TRADE_RETCODE_INVALID_FILL ||
       code==TRADE_RETCODE_LIMIT_ORDERS || code==TRADE_RETCODE_LIMIT_VOLUME || code==TRADE_RETCODE_INVALID_ORDER;
+}
+bool EntryAccepted(const uint code)
+{
+   return code==TRADE_RETCODE_DONE || code==TRADE_RETCODE_DONE_PARTIAL || code==TRADE_RETCODE_PLACED;
+}
+bool EntryReportsPartial(const MqlTradeResult &result,const double requested)
+{
+   return result.retcode==TRADE_RETCODE_DONE_PARTIAL ||
+      (result.volume>0 && result.volume<requested && !SameBrokerVolume(result.volume,requested));
+}
+// Only an individual entry deal can substantiate a reported deal volume.
+// A later complete order can include that deal and additional split fills.
+bool EntryDealMatches(const double volume,const double reported,const double requested,const bool partial)
+{
+   if(!MathIsValidNumber(volume) || volume<=0 || (reported!=0 && !SameBrokerVolume(volume,reported)))return false;
+   if(SameBrokerVolume(volume,requested))return !partial;
+   return volume<requested;
 }
 bool GuardianSameLevel(const string symbol,const double a,const double b)
 {
@@ -228,7 +261,14 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
    datetime end=TimeTradeServer();
    if(end<setup || !HistorySelect((datetime)setup,end) || HistoryDealsTotal()>GUARDIAN_MAX_HISTORY)return false;
    ulong deals[];GuardianEntryPosition positions[];
-   bool responseSeen=r.resultDeal==0;
+   // A positive reported volume describes a deal, never just a placement.
+   // Match the exact response deal when known. Other fills may arrive later.
+   bool partial=r.state=="partial" || r.retcode==TRADE_RETCODE_DONE_PARTIAL;
+   // With a lost reply or legacy record an active unfilled order cannot
+   // rule out a delayed deal. A terminal cancellation can establish that
+   // nothing executed, unless a known fill claim still needs proof.
+   bool responseSeen=(!r.missingVolume || !active) && !partial && r.resultDeal==0 && r.reportedVolume==0;
+   bool reachedRemainder=r.action!=TRADE_ACTION_MODIFY || SameBrokerVolume(r.volume,initial);
    for(int i=0;i<HistoryDealsTotal();i++)
    {
       ulong t=HistoryDealGetTicket(i);if(t==0)return false;
@@ -239,7 +279,12 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
       double v=HistoryDealGetDouble(t,DEAL_VOLUME);ulong identifier=(ulong)HistoryDealGetInteger(t,DEAL_POSITION_ID);
       if(!MathIsValidNumber(v) || v<=0 || !BrokerPositionLink(linked,identifier))return false;
       int n=ArraySize(deals);if(ArrayResize(deals,n+1)!=n+1)return false;
-      deals[n]=t;AddBrokerVolume(v,filled,correction);if(t==r.resultDeal)responseSeen=true;
+      // A modify reserves the remaining volume. Fills that already
+      // account for the difference cannot corroborate a new reply.
+      if(reachedRemainder && (!r.resultDeal || t==r.resultDeal) && EntryDealMatches(v,r.reportedVolume,r.volume,partial))
+         responseSeen=true;
+      deals[n]=t;AddBrokerVolume(v,filled,correction);
+      if(!reachedRemainder && SameBrokerVolume(filled+r.volume,initial))reachedRemainder=true;
       // Split fills can share one position. Verify each total once
       // before mapping the order or its deals.
       int slot=ArraySize(positions)-1;
@@ -255,9 +300,8 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
    // A nonzero link implies a fill even on a seemingly untouched ticket.
    // Without its entry deal there is no position or closure to reconcile.
    if(linked!=0 && ArraySize(deals)==0)return false;
-   if(!responseSeen || !SameBrokerVolume(filled+remaining,initial))return false;
+   if(!reachedRemainder || !responseSeen || !SameBrokerVolume(filled+remaining,initial))return false;
    if(r.action==TRADE_ACTION_DEAL && filled<=0 && state!=ORDER_STATE_REJECTED && state!=ORDER_STATE_CANCELED && state!=ORDER_STATE_EXPIRED)return false;
-   if((r.state=="partial" || r.retcode==TRADE_RETCODE_DONE_PARTIAL) && filled<=0)return false;
    // Order state and response can synchronize separately. Neither can
    // substitute for a proved fill and a consistent remaining volume.
    if(state==ORDER_STATE_REJECTED && filled>0)return false;
@@ -348,11 +392,14 @@ bool GuardianRecoverReservation(const string device)
       observed=GuardianEntryObserved(original);
    }
    else if(r.action==TRADE_ACTION_SLTP)
+   {
+      if(r.reportedVolume!=0 || r.resultDeal!=0 || r.retcode==TRADE_RETCODE_DONE_PARTIAL)return false;
       observed=r.positionIdentifier>0?GuardianPositionObserved(r.positionIdentifier,r):
          PositionSelectByTicket(r.position) && PositionGetString(POSITION_SYMBOL)==r.symbol &&
          (ulong)PositionGetInteger(POSITION_MAGIC)==r.magic &&
          (PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY)==JournalBuyOrder((ENUM_ORDER_TYPE)r.type) &&
          GuardianSameLevel(r.symbol,PositionGetDouble(POSITION_SL),r.stop);
+   }
    else observed=GuardianEntryObserved(r,inferred);
    if(!observed)return false;
    GuardianExposure rows[];string fingerprint;
@@ -474,7 +521,7 @@ bool GuardianBegin(const MqlTradeRequest &request,GuardianAttempt &a,const ulong
 // A crash afterwards is uncertain until broker evidence reconciles the result.
 bool GuardianMarkSending(GuardianAttempt &a)
 {
-   a.reservation.state="uncertain";
+   a.reservation.state="uncertain";a.reservation.missingVolume=true;
    Print("Guardian: broker reconciliation reference ",GuardianReservationTag(a.reservation));
    if(GuardianSaveReservation(a.reservation) && GuardianReservationEvent(a.reservation,"uncertain","reconciliation"))return true;
    csmPanelStatus="Guardian: storage";panelDirty=true;return false;
@@ -561,12 +608,14 @@ bool GuardianPendingReduces(const string symbol,const bool buy,const double volu
 void GuardianFinish(GuardianAttempt &a,const bool sent,const MqlTradeResult &result)
 {
    if(!a.protectedMode){GuardianRelease(a);return;}
+   a.reservation.reportedVolume=result.volume;
    a.reservation.retcode=result.retcode;a.reservation.resultOrder=result.order;a.reservation.resultDeal=result.deal;
-   bool accepted=sent && (result.retcode==TRADE_RETCODE_DONE || result.retcode==TRADE_RETCODE_DONE_PARTIAL || result.retcode==TRADE_RETCODE_PLACED ||
+   bool accepted=sent && (EntryAccepted(result.retcode) ||
       (a.reservation.action==TRADE_ACTION_MODIFY && result.retcode==TRADE_RETCODE_NO_CHANGES));
+   a.reservation.missingVolume=!accepted && result.volume==0;
    if(accepted)
    {
-      a.reservation.state=result.retcode==TRADE_RETCODE_DONE_PARTIAL?"partial":"accepted";
+      a.reservation.state=EntryReportsPartial(result,a.reservation.volume)?"partial":"accepted";
       if(GuardianSaveReservation(a.reservation) && GuardianReservationEvent(a.reservation,a.reservation.state,"allowed"))
          GuardianRecoverReservation(a.lease.device);
       else GuardianDeferAudit("storage",a.lease.device,a.lease.policy);

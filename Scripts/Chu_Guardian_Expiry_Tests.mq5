@@ -217,7 +217,7 @@ int FixtureHttp(const string origin,const string endpoint,const string token,con
    {
       auditCalls++;
       reply="{\"protocol\":1,\"ack\":[\"guardian-1\"]}";
-      if(StringFind(fixtureCase,"audit-capacity")==0)
+      if(StringFind(fixtureCase,"audit-capacity")==0 || fixtureCase=="audit-suffix-prefix")
          reply="{\"protocol\":1,\"ack\":[\"guardian-"+IntegerToString(auditCalls)+"\"]}";
    }
    if(badReply)reply="{}";
@@ -786,6 +786,46 @@ void CheckInterruptedObservation(const bool full,const bool missingHead)
          GuardianReadRecord(seen,value) && value==key && GuardianObserveOnce(lease,key,"external","external",73,budget) &&
          GuardianReadRecord(root+"event-sequence",value) && value==(full?"17":"1") && !FileIsExist(head),
          full?"intact queue resumes at the next unacknowledged head":"interrupted external observation keeps one event ID");
+   EndSender();
+}
+// Damage an ordinary, completed queue only inside this run's test folder.
+// Its external observation has already been marked seen and cannot be rebuilt.
+void CheckAuditSuffix(const string fault)
+{
+   StartSender("audit-suffix-"+fault);
+   GuardianLease lease={};
+   string body=FixtureLease(1,true),root=GuardianDeviceRoot(testDevice);
+   string key="order-73-external",value,seen=root+"seen-"+JournalHash(key);
+   string first=root+"event-00000000000000000001.json";
+   string middle=root+"event-00000000000000000002.json";
+   string last=root+"event-00000000000000000003.json";
+   int budget=GUARDIAN_OBSERVE_BUDGET;
+   bool setup=journalLock!=INVALID_HANDLE && root!="" &&
+      GuardianParseLease(body,testAccount,testDevice,guardianInstance,1,GetTickCount64(),(ulong)FixtureNow(),lease) &&
+      SeedLease(lease,body) && GuardianLoad(lease)==1 && GuardianAppend(testDevice,1,"blocked","stop") &&
+      GuardianObserveOnce(lease,key,"external","external",73,budget) && GuardianAppend(testDevice,1,"blocked","stop") &&
+      !GuardianAuditWaiting(root) && GuardianReadRecord(seen,value) && value==key;
+   ulong now=GetTickCount64();
+   if(fault=="prefix")
+   {
+      Check(setup && GuardianFlushAudit(now) && !FileIsExist(first) && FileIsExist(middle) &&
+            GuardianFlushAudit(now+5000) && GuardianFlushAudit(now+10000) && auditCalls==3 &&
+            !FileIsExist(last) && GuardianAppend(testDevice,1,"blocked","stop") && GuardianLoad(lease)==1,
+            "a valid acknowledged prefix drains and can append again");
+   }
+   else
+   {
+      if(fault=="middle")setup=setup && FileDelete(middle);
+      if(fault=="tail")setup=setup && FileDelete(last);
+      if(fault=="head")setup=setup && FileDelete(first);
+      if(fault=="sequence")setup=setup && FileDelete(root+"event-sequence");
+      if(fault=="cursor")setup=setup && JournalWriteText(root+"event-ack","bad");
+      Check(setup && !GuardianFlushAudit(now) && auditCalls==0 && GuardianLoad(lease)<0 &&
+            journalAuditIncomplete && GuardianReadRecord(seen,value) && value==key &&
+            FileIsExist(first)==(fault!="head") && FileIsExist(middle)==(fault!="middle") &&
+            FileIsExist(last)==(fault!="tail") && !GuardianAppend(testDevice,1,"blocked","stop"),
+            "ordinary audit preserves damaged queue and stops delivery "+fault);
+   }
    EndSender();
 }
 void CheckLegacyChain(const string fault)
@@ -1385,6 +1425,8 @@ void OnStart()
    CheckInterruptedObservation(false,false);
    CheckInterruptedObservation(true,false);
    CheckInterruptedObservation(true,true);
+   CheckAuditSuffix("middle");CheckAuditSuffix("tail");CheckAuditSuffix("head");
+   CheckAuditSuffix("sequence");CheckAuditSuffix("cursor");CheckAuditSuffix("prefix");
    CheckLegacyChain("complete");
    CheckLegacyChain("paged");
    CheckLegacyChain("missing-head");

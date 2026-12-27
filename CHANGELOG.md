@@ -4,6 +4,8 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Preserve reported deal volume through Guardian recovery. Wait for matching execution evidence before linking entries or confirming fills after interruption.
+- Check the ordinary Guardian queue for missing events before sending or appending. Retain the acknowledged sequence and packet digest across restarts.
 - Keep new Guardian entries and replacements unresolved when the broker order predates the reservation, even with an explicit ticket. Use the broker quote clock to avoid excluding a genuine fill on a fast host.
 - Report partial market results independently of protection. Preserve a known SL/TP alert even if the other leg cannot be verified. For a same-ticket edit, distinguish an updated remainder from the filled position.
 - Require entry deals to explain nonzero order position IDs. Recheck live and historical order evidence before linking tickets.

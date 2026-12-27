@@ -30,6 +30,63 @@ bool GuardianAuditFiles(const string root,string &names[])
    }while(FileFindNext(f,name));FileFindClose(f);
    return ok;
 }
+// A directory cannot contain two identical names. Its n canonical names
+// must therefore occupy all n slots ending at the durable sequence.
+// Older queues have no ACK cursor. Preserve their contiguous suffix,
+// then anchor it before appending. A crash between ACK persistence and
+// deletion can leave exactly the acknowledged head for idempotent replay.
+bool GuardianAuditPrefix(const string root,const ulong retired,const bool hasHead)
+{
+   string path=root+"event-ack",value;
+   if(!FileIsExist(path) && !FileIsExist(path+".tmp"))return true;
+   string fields[];
+   if(!GuardianReadRecord(path,value))return false;
+   int count=StringSplit(value,10,fields);
+   // A bare cursor anchors an older suffix without inventing an ACK.
+   if(count==1)return value==JournalUInt(retired);
+   if(count!=2 || StringLen(fields[1])!=64)return false;
+   if(fields[0]==JournalUInt(retired))return true;
+   // The server accepted this head, but deletion may have been interrupted.
+   // Replay only the same packet, never another payload under a retired ID.
+   string head=root+StringFormat("event-%020I64u.json",retired+1);
+   return hasHead && fields[0]==JournalUInt(retired+1) && GuardianReadRecord(head,value) &&
+      fields[1]==JournalHash(value);
+}
+bool GuardianAuditSpan(const string root,const string &names[],const ulong tail)
+{
+   int n=ArraySize(names);
+   if(tail<(ulong)n || tail>(ulong)LONG_MAX)return false;
+   ulong retired=tail-(ulong)n;
+   for(int i=0;i<n;i++)
+   {
+      ulong seq=0;
+      if(!JournalParseUInt(StringSubstr(names[i],6,20),seq) || seq>tail || seq<=retired)return false;
+   }
+   return GuardianAuditPrefix(root,retired,n>0);
+}
+bool GuardianAuditSequence(const string root,const string &names[],ulong &sequence)
+{
+   string path=root+"event-sequence",value;
+   sequence=0;
+   if(FileIsExist(path) || FileIsExist(path+".tmp"))
+      if(!GuardianReadRecord(path,value) || !JournalParseUInt(value,sequence) ||
+         sequence==0 || value!=JournalUInt(sequence))return false;
+   return GuardianAuditSpan(root,names,sequence);
+}
+void GuardianHoldAudit(const string root)
+{
+   journalAuditIncomplete=true;
+   string marker=root+"audit-error";
+   if(!FileIsExist(marker) && !FileIsExist(marker+".tmp"))GuardianWriteRecord(marker,"sequence");
+}
+bool GuardianCommitAuditAck(const string root,const string name,const string record)
+{
+   ulong sequence=0;
+   string digest=JournalHash(record);
+   return StringLen(digest)==64 && JournalParseUInt(StringSubstr(name,6,20),sequence) && sequence>0 &&
+      GuardianAuditPrefix(root,sequence-1,true) &&
+      GuardianWriteRecord(root+"event-ack",JournalUInt(sequence)+"\n"+digest);
+}
 bool GuardianAuditEventMatches(const string name,const string id,const string body)
 {
    ulong sequence=0;
@@ -70,15 +127,16 @@ bool GuardianAppend(const string device,const ulong policy,const string kind,con
                     const double limit=-1,const double observed=-1,const ulong leaseSequence=0,const string metrics="",const string occurred="",
                     const string observationKey="")
 {
-   string root=GuardianDeviceRoot(device),names[],value;
+   string root=GuardianDeviceRoot(device),names[];
    if(root=="" || FileIsExist(root+"audit-error") || FileIsExist(root+"audit-error.tmp") ||
-      (observationKey=="" && GuardianAuditWaiting(root)) || !GuardianAuditFiles(root,names))return false;
+      (observationKey=="" && GuardianAuditWaiting(root)))return false;
+   ulong sequence=0;string path=root+"event-sequence";
+   if(!GuardianAuditFiles(root,names) || !GuardianAuditSequence(root,names,sequence))
+   {GuardianHoldAudit(root);return false;}
    bool full=ArraySize(names)==GUARDIAN_OUTBOX_LIMIT;
    if(full && observationKey=="")return false;
-   ulong sequence=0;string path=root+"event-sequence";
-   if(FileIsExist(path) || FileIsExist(path+".tmp"))
-      if(!GuardianReadRecord(path,value) || !JournalParseUInt(value,sequence))return false;
-   if(sequence<(ulong)ArraySize(names))return false;
+   string ack=root+"event-ack";
+   if(!FileIsExist(ack) && !GuardianWriteRecord(ack,JournalUInt(sequence-(ulong)ArraySize(names))))return false;
    string pending="";
    if(full)
    {
@@ -390,12 +448,7 @@ int GuardianResumeExternal(const string root,const string &names[])
       if(n<depth-1 || (copied && n!=depth))return -1;
    }
    else if(n!=depth+(copied?1:0))return -1;
-   if(tail<(ulong)n)return -1;
-   for(int i=0;i<n;i++)
-   {
-      ulong seq=0;
-      if(!JournalParseUInt(StringSubstr(names[i],6,20),seq) || seq>tail || seq<=tail-(ulong)n)return -1;
-   }
+   if(!GuardianAuditSpan(root,names,tail))return -1;
    string digest=JournalHash(fields[3]),seen=root+"seen-"+digest;
    if(StringLen(digest)!=64 || FileIsExist(seen+".tmp") ||
       (FileIsExist(seen) && (!copied || !GuardianReadRecord(seen,value) || value!=fields[3])))return -1;
@@ -419,6 +472,7 @@ bool GuardianFlushAudit(const ulong now)
    if(root==""){FileClose(lock);return false;}
    string marker=root+"audit-error",error,device;
    bool legacy=FileIsExist(marker) || FileIsExist(marker+".tmp");
+   if(legacy && GuardianReadRecord(marker,error) && error=="sequence")journalAuditIncomplete=true;
    if(!GuardianCurrentDevice(device) || device!=journalDevice ||
       (legacy && (guardianAuditRecovery!=device || !GuardianReadRecord(marker,error) || error!="server-401")) ||
       (!legacy && GuardianDenied(guardianRoot))){FileClose(lock);return false;}
@@ -428,9 +482,11 @@ bool GuardianFlushAudit(const ulong now)
       else GuardianWriteRecord(marker,"inventory");
       GuardianInvalidate();FileClose(lock);return false;
    }
+   ulong sequence=0;
    if(legacy)
    {
       int chain=GuardianLegacyChain(root,ArraySize(names));
+      if(chain==1 && !GuardianAuditSequence(root,names,sequence))chain=-1;
       if(chain<0){journalAuditIncomplete=true;guardianScanNext=1;}
       if(chain!=1){FileClose(lock);return false;}
    }
@@ -440,6 +496,8 @@ bool GuardianFlushAudit(const ulong now)
       if(resume<0){GuardianWriteRecord(marker,"external-waiting");GuardianInvalidate();}
       if(resume!=1){FileClose(lock);return false;}
    }
+   else if(!GuardianAuditSequence(root,names,sequence))
+   {GuardianHoldAudit(root);GuardianInvalidate();FileClose(lock);return false;}
    if(ArraySize(names)==0){FileClose(lock);return false;}
    int oldest=0;for(int i=1;i<ArraySize(names);i++)if(StringCompare(names[i],names[oldest])<0)oldest=i;
    string path=root+names[oldest];
@@ -464,6 +522,7 @@ bool GuardianFlushAudit(const ulong now)
    {
       string current;
       if(!GuardianReadRecord(path,current) || current!=record || !GuardianRememberExternalAck(root,fields[0]) ||
+         !GuardianCommitAuditAck(root,names[oldest],record) ||
          (legacy && (!GuardianReadRecord(marker,error) || error!="server-401" || !FileDelete(marker))) ||
          !FileDelete(path))
       {

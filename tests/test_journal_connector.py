@@ -105,7 +105,7 @@ class ConnectorSourceTests(unittest.TestCase):
         # Restore their original text before checking the trade path digest.
         for start, end, digest, previous in (
             ('// Judge each matched leg on its own.', 'bool SendProtectedEntry(',
-             'c2ecdb23fd7a767203a06fce05c8778c206db624', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
+             '9bc07af2018e58a037f65131a1e26a9c63504581', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
 {
    if(result.deal>0 && HistoryDealSelect(result.deal))
    {
@@ -124,6 +124,10 @@ class ConnectorSourceTests(unittest.TestCase):
       return ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),request);
    return 0;
 }
+'''),
+            ('   bool accepted=sent && EntryAccepted(', '   if(!accepted)',
+             'b050e3d0d9502185ccd8ec3a99679be4c1dcac97', '''   bool accepted=sent && (result.retcode==TRADE_RETCODE_DONE || result.retcode==TRADE_RETCODE_DONE_PARTIAL ||
+                          result.retcode==TRADE_RETCODE_PLACED);
 '''),
             ('   MqlTradeResult observed={};bool partial=false;', '   else if(protection==-2)',
              '99aac04e495fcb5c5fc93a527e3cdd415f4ecd9a', '''   int protection=VerifyEntryProtection(request,result);
@@ -145,8 +149,8 @@ class ConnectorSourceTests(unittest.TestCase):
             "Pendiente aceptada: niveles no verificados; revisar";
       }
 '''),
-            ('   if(placed && (result.retcode', '         protection<0?"ALERTA: reemplazo',
-             'a6ebf8343e499dcbc6db2c1b3d06bf17fb6509bd', '''   if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE))
+            ('   if(placed && EntryAccepted(', '         protection<0?"ALERTA: reemplazo',
+             'f79d33284238b87e7a0a742b6a83887613c4c5f5', '''   if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE))
    {
       ForgetPriceLevel(key);
       int protection=VerifyEntryProtection(request,result);

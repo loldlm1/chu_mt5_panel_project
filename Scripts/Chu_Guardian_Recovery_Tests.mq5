@@ -187,6 +187,11 @@ void CheckTag(const string state,const string scenario,const bool resolve)
    GuardianReservation r={};
    if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
    r.action=TRADE_ACTION_DEAL;r.type=ORDER_TYPE_BUY;r.position=0;r.positionIdentifier=0;r.state=state;
+   if(scenario=="split" || scenario=="different deal size" || scenario=="matching deal size")
+   {
+      availableFills=2;
+      if(scenario!="split"){r.resultDeal=101;r.reportedVolume=scenario=="different deal size"?0.02:0.01;}
+   }
    if(scenario=="missing")brokerTag="";
    if(scenario=="truncated")brokerTag="CSG-012345";
    if(scenario=="duplicate")historicalOrders=2;
@@ -381,6 +386,45 @@ void CheckClosedPending()
    Check(GuardianRecoverReservation(deviceId) && !FileIsExist(GuardianReservationPath()) &&
          JournalIdeaGet("d",101)=="idea-42" && JournalIdeaGet("d",102)=="","proved closure resolves pending fill");
 }
+// Run the reply through the actual reservation writer before replaying it.
+// A matching PLACED ticket alone cannot explain a reported deal volume.
+void CheckPendingReceipt(const bool sell,const uint code,const double reported)
+{
+   GuardianAttempt a={};
+   if(!StartCase(a.reservation)){Check(false,"unsafe fixture root");return;}
+   a.lock=INVALID_HANDLE;a.protectedMode=true;a.lease.device=deviceId;
+   a.reservation.action=TRADE_ACTION_PENDING;a.reservation.volume=0.03;
+   a.reservation.position=0;a.reservation.positionIdentifier=0;
+   a.reservation.type=sell?ORDER_TYPE_SELL_LIMIT:ORDER_TYPE_BUY_LIMIT;
+   sellPending=sell;
+   if(sell){side=POSITION_TYPE_SELL;a.reservation.price=98;visibleSL=99;}
+   activePending=pendingHistory=true;pendingState=ORDER_STATE_PLACED;availableFills=0;positionUnavailable=true;
+   remainingVolume=originalVolume=0.03;
+   string label=sell?"SELL":"BUY";
+   label+=" pending reply "+IntegerToString(code)+" volume "+DoubleToString(reported,2);
+   if(!GuardianMarkSending(a)){Check(false,label+" save intent");return;}
+   MqlTradeResult result={};result.retcode=code;result.order=42;result.volume=reported;
+   if(code!=0)GuardianFinish(a,true,result);
+   if(code!=0 && reported==0)
+   {
+      Check(!FileIsExist(GuardianReservationPath()) && JournalIdeaGet("o",42)=="idea-42",
+            label+" acknowledged placement with no fill");
+      return;
+   }
+   Check(!GuardianRecoverReservation(deviceId) && FileIsExist(GuardianReservationPath()) &&
+         JournalIdeaGet("o",42)=="",label+" no fill yet");
+   positionUnavailable=false;visibleVolume=0.01;availableFills=1;linkedPosition=88;pendingState=ORDER_STATE_PARTIAL;
+   Check(!GuardianRecoverReservation(deviceId) && JournalIdeaGet("o",42)=="",label+" inconsistent remainder");
+   remainingVolume=0.02;
+   if(reported==0.03)
+   {
+      Check(!GuardianRecoverReservation(deviceId) && JournalIdeaGet("d",101)=="",
+            label+" a short deal cannot explain a full report");
+      return;
+   }
+   Check(GuardianRecoverReservation(deviceId) && !FileIsExist(GuardianReservationPath()) &&
+         JournalIdeaGet("d",101)=="idea-42",label+" verified fill and remainder");
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -400,7 +444,10 @@ void OnStart()
    Check(GuardianSaveReservation(r) && !GuardianRecoverReservation(deviceId),"one open volume step is not closure");
    CheckTag("uncertain","unique",true);
    CheckTag("accepted","unique",true);
-   CheckTag("partial","unique",true);
+   CheckTag("partial","unique",false); // A lone full fill contradicts a partial response.
+   CheckTag("partial","split",true);
+   CheckTag("accepted","different deal size",false);
+   CheckTag("partial","matching deal size",true);
    CheckTag("accepted","missing",false);
    CheckTag("accepted","truncated",false);
    CheckTag("accepted","duplicate",false);
@@ -441,5 +488,13 @@ void OnStart()
    CheckReducedPending(true,false);CheckReducedPending(true,true);
    CheckClosedPending();
    for(int i=0;i<8;i++)CheckUnfilledLink(i<4,i%4>=2,i%2==1);
+   for(int i=0;i<4;i++)
+   {
+      uint code=i<2?TRADE_RETCODE_DONE:TRADE_RETCODE_PLACED;
+      CheckPendingReceipt(i%2==1,code,0.01);
+      CheckPendingReceipt(i%2==1,code,0.03);
+      CheckPendingReceipt(i%2==1,code,0);
+   }
+   CheckPendingReceipt(false,0,0); // interrupted before saving a response
    Print("Recovery fixture failures: ",failures);
 }

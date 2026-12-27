@@ -180,8 +180,7 @@ int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &r
 {
    bool pending=PendingEntryType(request.type);
    bool reportedPartial=result.retcode==TRADE_RETCODE_DONE_PARTIAL;
-   partial=reportedPartial || (result.volume>0 && result.volume<request.volume &&
-      !SameBrokerVolume(result.volume,request.volume));
+   partial=EntryReportsPartial(result,request.volume);
    EntryFill fill={};
    bool visible=result.deal>0 && HistoryDealSelect(result.deal);
    bool filled=visible && ReadEntryFill(request,result.deal,fill) && (!result.order || fill.order==result.order);
@@ -215,9 +214,8 @@ int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &r
       }
    }
 
-   bool validFill=filled && positionValid && MathIsValidNumber(fill.volume) &&
-      fill.volume>0 && fill.volume<=request.volume && (!partial || fill.volume<request.volume);
-   bool sizeMatches=result.volume==0 || SameBrokerVolume(result.volume,filled?fill.volume:request.volume);
+   bool validFill=filled && positionValid && EntryDealMatches(fill.volume,result.volume,request.volume,partial);
+   bool sizeMatches=result.volume==0 || validFill;
    // A deal can stand alone if the order has disappeared. Contradictory
    // observations, unlike a delayed order, cannot establish either ID.
    bool validOrder=matched && SameBrokerVolume(row.initial,request.volume) &&
@@ -251,12 +249,12 @@ string PendingEditStatus(const MqlTradeRequest &request,const MqlTradeResult &re
    BrokerEntryOrder row={};
    bool matched=OrderSelect(request.order) &&
       ReadEntryOrder(request.order,true,request.symbol,request.magic,request.type,row);
-   bool partial=result.retcode==TRADE_RETCODE_DONE_PARTIAL || result.deal!=0 ||
+   bool partial=EntryReportsPartial(result,request.volume) || result.deal!=0 ||
       OrderReportsPartial(before) || (matched && OrderReportsPartial(row));
    int protection=matched?ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),request):0;
    if(protection<0)return partial?PartialEntryStatus("Pendiente",protection,false):"ALERTA: fallo SL/TP en pendiente";
    bool verified=matched && SameEntryOrder(before,row) && protection==1 &&
-      result.deal==0 && result.retcode!=TRADE_RETCODE_DONE_PARTIAL &&
+      result.deal==0 && result.volume==0 && result.retcode!=TRADE_RETCODE_DONE_PARTIAL &&
       (!result.order || result.order==request.order) &&
       SameBrokerVolume(row.remaining,request.volume) && !PriceChanged(OrderGetDouble(ORDER_PRICE_OPEN),request.price,rules);
    if(partial)
@@ -278,8 +276,7 @@ bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const doub
    if(!GuardianReadyToSend(request,guard)) return false;
    bool sent=OrderSend(request,result);
    GuardianFinish(guard,sent,result);
-   bool accepted=sent && (result.retcode==TRADE_RETCODE_DONE || result.retcode==TRADE_RETCODE_DONE_PARTIAL ||
-                          result.retcode==TRADE_RETCODE_PLACED);
+   bool accepted=sent && EntryAccepted(result.retcode);
    if(!accepted)
    {
       csmPanelStatus=BrokerFailureStatus(caption,result);
@@ -618,8 +615,7 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
    }
    bool placed=OrderSend(request,result);
    GuardianFinish(replacementGuard,placed,result);
-   if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE ||
-                 result.retcode==TRADE_RETCODE_DONE_PARTIAL))
+   if(placed && EntryAccepted(result.retcode))
    {
       ForgetPriceLevel(key);
       MqlTradeResult observed={};bool partial=false;
