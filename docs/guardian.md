@@ -20,6 +20,8 @@ For a new entry or replacement, the broker order must have been set up in the re
 
 Even a positive acknowledgment can lack both ticket IDs. Guardian then checks the full reference again before mapping an entry and after any incomplete attempt. A partial response or a live partial order needs actual fill evidence and matching remaining volume. Guardian checks the active order again after reading fill history, including when recovering a pending edit. Missing history, ambiguous references or conflicting IDs leave the reservation open.
 
+When an order reports a position ID, Guardian checks it against the entry deals. It totals split fills for each position before writing the idea mapping. A larger live volume is inconsistent. A smaller one requires exit history that explains the difference. A closed position requires proof of the complete exit.
+
 Older versions could save an inferred order ID before confirming the fills. For an uncertain record with only an order ID, Guardian requires a unique full reference matching that exact order. An ambiguous legacy record stays unresolved. During a protected stop change, a concurrent change to either level cancels the unsent request if detected at final verification.
 
 ## Identity and inventory
@@ -94,7 +96,7 @@ As of 0.20.1, the fingerprint represents a successfully read empty account as we
 
 ## Verification
 
-Run [Chu_Guardian_Recovery_Tests.mq5](../Scripts/Chu_Guardian_Recovery_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. Expect 71 passes and zero failures. This no-order script simulates history and positions, using a unique `SJ007_T02_Recovery_*` folder under MQL5 Files for reservation and audit records. Check actual broker recovery separately.
+Run [Chu_Guardian_Recovery_Tests.mq5](../Scripts/Chu_Guardian_Recovery_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. Expect 92 passes and zero failures. This no-order script simulates history and positions, using a unique `SJ007_T02_Recovery_*` folder under MQL5 Files for reservation and audit records. Check actual broker recovery separately.
 
 For the consumption regression, start with an empty audit queue and a freshly refreshed protected lease in a demo sandbox. Call `GuardianPublishConsumption` during the UTC second of issue, then again at least one second later under the same valid lease. The first call should defer the sample. Flush the next event and check that Journal shows the new consumption with its actual observation time. After 120 seconds without new samples the view should return to unknown.
 

@@ -54,12 +54,22 @@ double fixtureBefore=0,afterDelete=0;
 enum PartialReply { NONE_PARTIAL, VERIFIED_FILL, MISSING_STOP, NO_FILL_ID, WRONG_ORDER, MISSING_REMAINDER_STOP, FILL_DISAPPEARS, DEAL_ONLY,
                     NO_IDS, WRONG_POSITION_SIDE, WRONG_FILL_SIDE, WRONG_REMAINDER_TYPE, NO_REMAINDER,
                     DONE_DEAL, DONE_CONFLICT, UNSEEN_FILL, PLACED_PARTIAL, SHORT_FILL, DONE_SHORT, PLACED_SHORT, WRONG_SIZE,
-                    MARKET_HISTORY, UNRELATED_HISTORY, PENDING_HISTORY, REJECTED_HISTORY };
+                    MARKET_HISTORY, UNRELATED_HISTORY, PENDING_HISTORY, REJECTED_HISTORY,
+                    WRONG_LINK, NO_LINK, EXCESS_POSITION, REDUCED_POSITION, MISSING_EXIT, DONE_LINK,
+                    LINK_CHANGES, REMAINDER_VANISHES, STOP_REMOVED };
 PartialReply partialReply=NONE_PARTIAL;
 bool Active(const ulong ticket){return (converting && ticket==42 && !deleted) || (ticket==43 && replacementLive);}
+int remainderReads=0;
+bool FixtureSelect(const ulong ticket)
+{
+   if(ticket==43 && ++remainderReads>1 && partialReply==REMAINDER_VANISHES)return false;
+   return Active(ticket);
+}
 long OrderValue(const ENUM_ORDER_PROPERTY_INTEGER key)
 {
-   if(key==ORDER_TYPE && replacementLive)return partialReply==WRONG_REMAINDER_TYPE?ORDER_TYPE_SELL_LIMIT:ORDER_TYPE_BUY_LIMIT;
+   if(key==ORDER_TYPE && replacementLive)return (editSide<0)!=(partialReply==WRONG_REMAINDER_TYPE)?ORDER_TYPE_SELL_LIMIT:ORDER_TYPE_BUY_LIMIT;
+   if(key==ORDER_POSITION_ID && replacementLive && partialReply!=NONE_PARTIAL && partialReply!=NO_LINK)
+      return partialReply==WRONG_LINK || (partialReply==LINK_CHANGES && remainderReads>1)?78:77;
    if(key==ORDER_STATE)return partialReply==NONE_PARTIAL?ORDER_STATE_PLACED:ORDER_STATE_PARTIAL;
    if(key==ORDER_TYPE)return editSide>0?ORDER_TYPE_BUY_STOP:ORDER_TYPE_SELL_STOP;
    if(key==ORDER_MAGIC)return (long)Magic;
@@ -70,11 +80,12 @@ double OrderAmount(const ENUM_ORDER_PROPERTY_DOUBLE key)
 {
    if(replacementLive)
    {
-      if(key==ORDER_PRICE_OPEN)return 99;
+      if(key==ORDER_PRICE_OPEN)return 100-editSide;
       if(key==ORDER_VOLUME_INITIAL)return partialReply==WRONG_SIZE?0.04:0.03;
       if(key==ORDER_VOLUME_CURRENT && partialReply!=NONE_PARTIAL)return 0.02;
-      if(key==ORDER_SL)return partialReply==MISSING_REMAINDER_STOP || partialReply==PLACED_PARTIAL?0:98;
-      if(key==ORDER_TP)return 101;
+      if(key==ORDER_SL)return partialReply==MISSING_REMAINDER_STOP || partialReply==PLACED_PARTIAL ||
+         (partialReply==STOP_REMOVED && remainderReads>1)?0:100-2*editSide;
+      if(key==ORDER_TP)return 100+editSide;
    }
    if(key==ORDER_PRICE_OPEN)return 100+editSide;
    if(key==ORDER_SL)return 100;
@@ -84,7 +95,7 @@ double OrderAmount(const ENUM_ORDER_PROPERTY_DOUBLE key)
 bool HistoryAvailable(const ulong ticket)
 {
    if(ticket==43)return partialReply==MARKET_HISTORY || partialReply==UNRELATED_HISTORY ||
-      partialReply==PENDING_HISTORY || partialReply==REJECTED_HISTORY;
+      partialReply==PENDING_HISTORY || partialReply==REJECTED_HISTORY || partialReply==DONE_LINK;
    calls+="H";
    if(rollover==AT_HISTORY)fixtureUTC=(datetime)chuClaims.expires;
    return ticket==42 && deleted && afterDelete>=0;
@@ -95,14 +106,23 @@ long HistoryValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key)
    if(ticket==43)
    {
       if(key==ORDER_MAGIC)return partialReply==UNRELATED_HISTORY?(long)Magic+1:(long)Magic;
-      if(key==ORDER_TYPE)return partialReply==PENDING_HISTORY?ORDER_TYPE_BUY_LIMIT:ORDER_TYPE_BUY;
+      if(key==ORDER_POSITION_ID)return partialReply==DONE_LINK?78:77;
+      if(key==ORDER_TYPE)return partialReply==PENDING_HISTORY || partialReply==DONE_LINK?ORDER_TYPE_BUY_LIMIT:ORDER_TYPE_BUY;
       if(key==ORDER_STATE)return partialReply==REJECTED_HISTORY?ORDER_STATE_REJECTED:ORDER_STATE_FILLED;
    }
    return key==ORDER_STATE?ORDER_STATE_CANCELED:0;
 }
 double HistoryAmount(const ulong ticket,const ENUM_ORDER_PROPERTY_DOUBLE key)
 {return key==ORDER_VOLUME_CURRENT?(ticket==43?0:afterDelete):0.03;}
-#define OrderSelect Active
+bool FillHistory(const ulong identifier){return identifier==77 && partialReply==REDUCED_POSITION;}
+int HistoryCount(){return 2;}
+ulong HistoryTicket(const int index){return 101+index;}
+#define HistorySelectByPosition FillHistory
+#define HistoryDealsTotal HistoryCount
+#define HistoryDealGetTicket HistoryTicket
+#define HistoryDealGetInteger FillValue
+#define HistoryDealGetDouble FillAmount
+#define OrderSelect FixtureSelect
 #define OrderGetInteger OrderValue
 #define OrderGetDouble OrderAmount
 #define OrderGetString OrderText
@@ -145,17 +165,17 @@ bool FillAvailable(const ulong ticket)
 long FillValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
 {
    if(key==DEAL_POSITION_ID)return 77;
-   if(key==DEAL_ORDER)return partialReply==WRONG_ORDER || partialReply==DONE_CONFLICT?44:43;
+   if(key==DEAL_ORDER)return ticket==102 || partialReply==WRONG_ORDER || partialReply==DONE_CONFLICT?44:43;
    if(key==DEAL_MAGIC)return (long)Magic;
-   if(key==DEAL_TYPE)return partialReply==WRONG_FILL_SIDE?DEAL_TYPE_SELL:DEAL_TYPE_BUY;
-   if(key==DEAL_ENTRY)return DEAL_ENTRY_IN;
+   if(key==DEAL_TYPE)return (editSide<0)!=(partialReply==WRONG_FILL_SIDE || ticket==102)?DEAL_TYPE_SELL:DEAL_TYPE_BUY;
+   if(key==DEAL_ENTRY)return ticket==102?DEAL_ENTRY_OUT:DEAL_ENTRY_IN;
    return 0;
 }
 double FillAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
 {
    if(key!=DEAL_VOLUME)return 0;
-   if(partialReply==SHORT_FILL)return 0.005;
-   return partialReply==DONE_DEAL || partialReply==DONE_CONFLICT?0.03:0.01;
+   if(partialReply==SHORT_FILL || ticket==102)return 0.005;
+   return partialReply==DONE_DEAL || partialReply==DONE_CONFLICT || partialReply==DONE_LINK?0.03:0.01;
 }
 string FillText(const ulong ticket,const ENUM_DEAL_PROPERTY_STRING key){return key==DEAL_SYMBOL?_Symbol:"";}
 int OpenFills(){return partialReply==NONE_PARTIAL?0:1;}
@@ -164,21 +184,29 @@ long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 {
    if(key==POSITION_IDENTIFIER)return 77;
    if(key==POSITION_MAGIC)return (long)Magic;
-   return partialReply==WRONG_POSITION_SIDE?POSITION_TYPE_SELL:POSITION_TYPE_BUY;
+   return (editSide<0)!=(partialReply==WRONG_POSITION_SIDE)?POSITION_TYPE_SELL:POSITION_TYPE_BUY;
 }
 double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
-{return key==POSITION_SL?(partialReply==MISSING_STOP?0:98):101;}
+{
+   if(key==POSITION_VOLUME)
+   {
+      if(partialReply==EXCESS_POSITION)return 0.02;
+      if(partialReply==REDUCED_POSITION || partialReply==MISSING_EXIT)return 0.005;
+      return FillAmount(101,DEAL_VOLUME);
+   }
+   return key==POSITION_SL?(partialReply==MISSING_STOP?0:100-2*editSide):100+editSide;
+}
 string PositionText(const ENUM_POSITION_PROPERTY_STRING key){return key==POSITION_SYMBOL?_Symbol:"";}
 bool FixtureSend(const MqlTradeRequest &request,MqlTradeResult &result)
 {
    calls+="S";attempts++;recorded=request;
    if(!acceptReplacement){result.retcode=TRADE_RETCODE_REJECT;return false;}
-   replacementLive=true;result.order=43;result.retcode=TRADE_RETCODE_PLACED;
+   remainderReads=0;replacementLive=true;result.order=43;result.retcode=TRADE_RETCODE_PLACED;
    if(partialReply!=NONE_PARTIAL)
    {
-      if(partialReply==NO_REMAINDER || partialReply==DONE_DEAL || partialReply==DONE_CONFLICT)replacementLive=false;
+      if(partialReply==NO_REMAINDER || partialReply==DONE_DEAL || partialReply==DONE_CONFLICT || partialReply==DONE_LINK)replacementLive=false;
       if(partialReply==DONE_SHORT || partialReply==PLACED_SHORT)replacementLive=false;
-      result.retcode=partialReply==DONE_DEAL || partialReply==DONE_CONFLICT || partialReply==DONE_SHORT?TRADE_RETCODE_DONE:
+      result.retcode=partialReply==DONE_DEAL || partialReply==DONE_CONFLICT || partialReply==DONE_SHORT || partialReply==DONE_LINK?TRADE_RETCODE_DONE:
                      partialReply==PLACED_PARTIAL || partialReply==PLACED_SHORT?TRADE_RETCODE_PLACED:TRADE_RETCODE_DONE_PARTIAL;
       result.deal=partialReply==NO_FILL_ID || partialReply==NO_IDS?0:101;
       if(partialReply==DEAL_ONLY || partialReply==DONE_DEAL || partialReply==NO_IDS)result.order=0;
@@ -198,9 +226,7 @@ bool FixtureTrade::OrderDelete(const ulong ticket)
    return true;
 }
 #define HistoryDealSelect FillAvailable
-#define HistoryDealGetInteger FillValue
 #define HistoryDealGetString FillText
-#define HistoryDealGetDouble FillAmount
 #define PositionsTotal OpenFills
 #define PositionGetTicket FillPosition
 #define PositionGetInteger PositionValue
@@ -220,6 +246,9 @@ bool FixtureTrade::OrderDelete(const ulong ticket)
 #undef HistoryOrderGetInteger
 #undef HistoryOrderGetString
 #undef HistoryOrderGetDouble
+#undef HistorySelectByPosition
+#undef HistoryDealsTotal
+#undef HistoryDealGetTicket
 #undef HistoryDealSelect
 #undef HistoryDealGetInteger
 #undef HistoryDealGetString
@@ -318,27 +347,30 @@ void CheckLicenseWindow(const string label,const datetime start,const Conversion
    converting=acceptReplacement=replacementLive=false;rollover=STEADY;
    chuClaims.issued=1;chuClaims.expires=0;ChuRefreshLicense();
 }
-void CheckPendingReply(const PartialReply reply,const string outcome,const bool replace)
+void CheckPendingReply(const PartialReply reply,const string outcome,const bool replace,const bool sell=false)
 {
+   editSide=sell?-1:1;
+   ENUM_ORDER_TYPE type=sell?ORDER_TYPE_SELL_LIMIT:ORDER_TYPE_BUY_LIMIT;
    converting=replace;acceptReplacement=true;deleted=replacementLive=false;partialReply=reply;fillReads=0;
    checks=attempts=0;calls="";bid=100;fixtureBefore=afterDelete=0.03;csmPanelStatus="";
-   if(replace)AdjustBrokerPendingOrder("Pending_42",99,101,100,103);
+   if(replace)AdjustBrokerPendingOrder("Pending_42",100-editSide,100+editSide,100,100+3*editSide);
    else
    {
       MqlTradeRequest request={};
-      request.action=TRADE_ACTION_PENDING;request.type=ORDER_TYPE_BUY_LIMIT;
+      request.action=TRADE_ACTION_PENDING;request.type=type;
       request.symbol=_Symbol;request.magic=Magic;request.volume=0.03;
-      request.price=99;request.sl=98;request.tp=101;request.type_filling=ORDER_FILLING_RETURN;
-      SendProtectedEntry(request,"Buy Limit",2,false);
+      request.price=100-editSide;request.sl=100-2*editSide;request.tp=100+editSide;request.type_filling=ORDER_FILLING_RETURN;
+      SendProtectedEntry(request,sell?"Sell Limit":"Buy Limit",2,false);
    }
-   bool partial=reply!=DONE_DEAL && reply!=DONE_CONFLICT && reply!=PENDING_HISTORY;
+   bool partial=reply!=DONE_DEAL && reply!=DONE_CONFLICT && reply!=PENDING_HISTORY && reply!=DONE_LINK;
    string label=replace?"replacement ":"new pending ";
+   label+=sell?"SELL ":"BUY ";
    bool remainder=partial && reply!=NO_REMAINDER && reply!=DONE_SHORT && reply!=PLACED_SHORT;
    Check(calls==(replace?"CDHS":"CS") && deleted==replace && !Active(42) && Active(43)==remainder &&
-         recorded.type==ORDER_TYPE_BUY_LIMIT && recorded.volume==0.03 && recorded.sl==98 && recorded.tp==101 &&
+         recorded.type==type && recorded.volume==0.03 && recorded.sl==100-2*editSide && recorded.tp==100+editSide &&
          attempts==1 && (!partial || StringFind(csmPanelStatus,"parcial")>=0) && StringFind(csmPanelStatus,outcome)>=0,
          label+IntegerToString((int)reply)+" | "+csmPanelStatus);
-   converting=acceptReplacement=replacementLive=false;partialReply=NONE_PARTIAL;
+   converting=acceptReplacement=replacementLive=false;partialReply=NONE_PARTIAL;editSide=1;
 }
 void CheckMarketReply(const PartialReply reply,const string outcome)
 {
@@ -456,6 +488,19 @@ void OnStart()
       CheckPendingReply(PLACED_SHORT,"SL/TP no verificado",replace);
       CheckPendingReply(WRONG_SIZE,"SL/TP no verificado",replace);
       CheckPendingReply(PENDING_HISTORY,"SL/TP no verificado",replace);
+      CheckPendingReply(WRONG_LINK,"SL/TP no verificado",replace);
+      CheckPendingReply(NO_LINK,"SL/TP verificado",replace);
+      CheckPendingReply(EXCESS_POSITION,"SL/TP no verificado",replace);
+      CheckPendingReply(REDUCED_POSITION,"SL/TP verificado",replace);
+      CheckPendingReply(MISSING_EXIT,"SL/TP no verificado",replace);
+      CheckPendingReply(DONE_LINK,"SL/TP no verificado",replace);
+      CheckPendingReply(LINK_CHANGES,"SL/TP no verificado",replace);
+      CheckPendingReply(REMAINDER_VANISHES,"SL/TP no verificado",replace);
+      CheckPendingReply(STOP_REMOVED,"ALERTA:",replace);
+      CheckPendingReply(VERIFIED_FILL,"SL/TP verificado",replace,true);
+      CheckPendingReply(WRONG_LINK,"SL/TP no verificado",replace,true);
+      CheckPendingReply(EXCESS_POSITION,"SL/TP no verificado",replace,true);
+      CheckPendingReply(REDUCED_POSITION,"SL/TP verificado",replace,true);
    }
    CheckMarketReply(DONE_DEAL,": protegida");
    CheckMarketReply(DONE_CONFLICT,"SL/TP no verificado");

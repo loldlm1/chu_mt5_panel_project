@@ -15,7 +15,7 @@ string FixtureRoot(){return folder;}
 const string deviceId="00000000-0000-0000-0000-000000000001";
 int failures=0,fixtureIndex=0;
 long side=POSITION_TYPE_BUY;
-double visibleSL=101;
+double visibleSL=101,visibleVolume=0.02;
 bool closed=false;
 int OpenPositions(){return closed?0:1;}
 ulong PositionTicket(const int index){return index==0?77:0;}
@@ -27,9 +27,10 @@ long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
    if(key==POSITION_TYPE)return side;
    return 0;
 }
-double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key){return key==POSITION_SL?visibleSL:0;}
+double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key){return key==POSITION_SL?visibleSL:key==POSITION_VOLUME?visibleVolume:0;}
 string PositionText(const ENUM_POSITION_PROPERTY_STRING key){return key==POSITION_SYMBOL?_Symbol:"";}
-bool SelectPositionHistory(const ulong identifier){return identifier==88;}
+bool selectedHistory=false,reduced=false,sellPending=false,wrongExit=false;
+bool SelectPositionHistory(const ulong identifier){selectedHistory=true;return identifier==88;}
 int availableFills=1,historicalOrders=1;
 bool pendingHistory=false,lateDuplicate=false;
 double remainingVolume=0,originalVolume=0.02;
@@ -38,9 +39,10 @@ double closedEntry=0.02;
 int historySearches=0;
 string brokerTag="";
 bool activePending=false,partialOnHistory=false,rejectedHistory=false;
-long pendingState=ORDER_STATE_PLACED;
+long pendingState=ORDER_STATE_PLACED,linkedPosition=0;
 bool HistoryWindow(const datetime start,const datetime end)
 {
+   selectedHistory=false;
    if(start==10)historySearches++;
    if(partialOnHistory)pendingState=ORDER_STATE_PARTIAL;
    return start>0 && end>=start;
@@ -53,7 +55,8 @@ ulong OrderAt(const int index){return 42+index;}
 long OrderValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key)
 {
    if(key==ORDER_MAGIC)return 11;
-   if(key==ORDER_TYPE)return pendingHistory?ORDER_TYPE_BUY_LIMIT:ORDER_TYPE_BUY;
+   if(key==ORDER_POSITION_ID)return linkedPosition;
+   if(key==ORDER_TYPE)return sellPending?ORDER_TYPE_SELL_LIMIT:pendingHistory?ORDER_TYPE_BUY_LIMIT:ORDER_TYPE_BUY;
    if(key==ORDER_STATE && rejectedHistory)return ORDER_STATE_REJECTED;
    if(key==ORDER_STATE)return pendingHistory?ORDER_STATE_CANCELED:ORDER_STATE_FILLED;
    if(key==ORDER_TIME_SETUP)return 15;
@@ -63,15 +66,21 @@ string OrderText(const ulong ticket,const ENUM_ORDER_PROPERTY_STRING key)
 {return key==ORDER_SYMBOL?_Symbol:brokerTag;}
 double OrderAmount(const ulong ticket,const ENUM_ORDER_PROPERTY_DOUBLE key)
 {return key==ORDER_VOLUME_INITIAL?originalVolume:remainingVolume;}
-int DealCount(){return closed?2:availableFills;}
+int DealCount(){return closed?2:availableFills+(selectedHistory && reduced?1:0);}
 ulong DealAt(const int index){return 101+index;}
 long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
 {
-   if(key==DEAL_TYPE)return (!closed || ticket==101) && !wrongSide?DEAL_TYPE_BUY:DEAL_TYPE_SELL;
-   if(key==DEAL_ENTRY)return !closed || ticket==101?DEAL_ENTRY_IN:DEAL_ENTRY_OUT;
+   bool exit=(closed && ticket!=101) || (reduced && ticket>(ulong)(100+availableFills));
+   if(key==DEAL_TYPE)
+   {
+      bool sell=exit?!sellPending:sellPending;
+      if(exit?wrongExit:wrongSide)sell=!sell;
+      return sell?DEAL_TYPE_SELL:DEAL_TYPE_BUY;
+   }
+   if(key==DEAL_ENTRY)return exit?DEAL_ENTRY_OUT:DEAL_ENTRY_IN;
    if(key==DEAL_POSITION_ID)return 88;
    if(key==DEAL_MAGIC)return 11;
-   if(key==DEAL_ORDER)return 42;
+   if(key==DEAL_ORDER)return exit?43:42;
    return 0;
 }
 double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
@@ -82,7 +91,7 @@ long ActiveValue(const ENUM_ORDER_PROPERTY_INTEGER key)
 double ActiveAmount(const ENUM_ORDER_PROPERTY_DOUBLE key)
 {
    if(key==ORDER_SL)return 100;
-   if(key==ORDER_PRICE_OPEN)return 102;
+   if(key==ORDER_PRICE_OPEN)return sellPending?98:102;
    return OrderAmount(42,key);
 }
 string ActiveText(const ENUM_ORDER_PROPERTY_STRING key){return OrderText(42,key);}
@@ -151,10 +160,10 @@ bool StartCase(GuardianReservation &r)
    r.idea="idea-42";r.symbol=_Symbol;r.device=deviceId;r.policy=1;r.magic=11;r.state="uncertain";
    r.action=TRADE_ACTION_SLTP;r.position=77;r.positionIdentifier=88;
    r.volume=0.02;r.price=102;r.stop=100;r.risk=2;r.brokerStart=10;
-   closed=false;visibleSL=101;side=POSITION_TYPE_BUY;
+   closed=selectedHistory=reduced=sellPending=wrongExit=false;visibleSL=101;visibleVolume=0.02;side=POSITION_TYPE_BUY;
    availableFills=1;historicalOrders=1;brokerTag="CSG-0123456789abcdef0123456789";
    pendingHistory=false;remainingVolume=0;lateDuplicate=false;historySearches=0;
-   wrongSide=false;originalVolume=0.02;activePending=partialOnHistory=rejectedHistory=false;
+   wrongSide=false;originalVolume=0.02;linkedPosition=0;activePending=partialOnHistory=rejectedHistory=false;
    return true;
 }
 void CheckRetreat(const bool buy,const bool legacy)
@@ -203,6 +212,7 @@ void CheckTag(const string state,const string scenario,const bool resolve)
    }
    if(scenario=="duplicate before mapping")lateDuplicate=true;
    if(scenario=="rejected with fills")rejectedHistory=true;
+   if(scenario=="wrong position link")linkedPosition=89;
    if(scenario=="wrong fill side")wrongSide=true;
    if(scenario=="wrong volume")originalVolume=0.02000001;
    if(scenario=="wrong fill volume")r.volume=originalVolume=0.02000001;
@@ -210,7 +220,8 @@ void CheckTag(const string state,const string scenario,const bool resolve)
    if(scenario=="1000 fills"){availableFills=1000;r.volume=originalVolume=10;}
    if(scenario=="1000 fills short"){availableFills=1000;r.volume=originalVolume=10.00000001;}
    // Only the order-to-idea assertion needs storage in the small fixtures.
-   if(availableFills>=100)journalIdeaRoot="";
+   if(availableFills>=100){journalIdeaRoot="";visibleVolume=availableFills==100?1:10;}
+   if(pendingHistory)visibleVolume=0.01;
    bool ok=GuardianSaveReservation(r) && GuardianRecoverReservation(deviceId)==resolve;
    if(scenario=="late duplicate")
    {
@@ -232,7 +243,7 @@ void CheckChronology(const bool pending,const bool byDeal,const ulong start,cons
    if(modify)r.order=42;
    else if(byDeal)r.resultDeal=101;
    else {r.resultOrder=42;r.state="accepted";}
-   pendingHistory=pending;remainingVolume=pending?0.01:0;
+   pendingHistory=pending;remainingVolume=pending?0.01:0;visibleVolume=pending?0.01:0.02;
    brokerTag="";
    bool ok=GuardianSaveReservation(r) && GuardianRecoverReservation(deviceId)==resolve &&
       FileIsExist(GuardianReservationPath())!=resolve;
@@ -259,11 +270,21 @@ void CheckActivePending(const bool modify)
          FileIsExist(GuardianReservationPath()) && JournalIdeaGet("o",42)=="",label+" partial without fills stays open");
    remainingVolume=0.02;
    Check(!GuardianRecoverReservation(deviceId) && JournalIdeaGet("o",42)=="",label+" delayed history stays open");
-   availableFills=1;visibleSL=99;
+   availableFills=1;visibleSL=99;visibleVolume=0.01;
    Check(!GuardianRecoverReservation(deviceId) && JournalIdeaGet("o",42)=="",label+" weak fill stop stays open");
    visibleSL=101;pendingState=ORDER_STATE_PLACED;
    Check(!GuardianRecoverReservation(deviceId) && JournalIdeaGet("o",42)=="",label+" placement contradicts visible fill");
-   pendingState=ORDER_STATE_PARTIAL;
+   pendingState=ORDER_STATE_PARTIAL;linkedPosition=89;
+   Check(!GuardianRecoverReservation(deviceId) && FileIsExist(GuardianReservationPath()) &&
+         JournalIdeaGet("o",42)=="" && JournalIdeaGet("d",101)=="" && JournalIdeaGet("p",88)=="",
+         label+" different linked position stays open");
+   linkedPosition=88;visibleVolume=0.02;
+   Check(!GuardianRecoverReservation(deviceId) && FileIsExist(GuardianReservationPath()) &&
+         JournalIdeaGet("o",42)=="" && JournalIdeaGet("d",101)=="" && JournalIdeaGet("p",88)=="",
+         label+" live volume exceeds fill");
+   visibleVolume=0.01000001;
+   Check(!GuardianRecoverReservation(deviceId) && JournalIdeaGet("o",42)=="",label+" one volume step above fill");
+   visibleVolume=0.01;
    Check(GuardianRecoverReservation(deviceId) && !FileIsExist(GuardianReservationPath()) &&
          JournalIdeaGet("o",42)=="idea-42" && JournalIdeaGet("d",101)=="idea-42" &&
          JournalIdeaGet("p",88)=="idea-42",label+" protected fill and remainder resolve");
@@ -285,6 +306,45 @@ void CheckActivePending(const bool modify)
          JournalIdeaGet("o",42)=="",label+" partial during history read stays open");
    partialOnHistory=false;pendingState=ORDER_STATE_PLACED;
    Check(GuardianRecoverReservation(deviceId) && !FileIsExist(GuardianReservationPath()),label+" clean placement resolves");
+}
+void CheckReducedPending(const bool modify,const bool sell)
+{
+   GuardianReservation r={};
+   if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
+   r.action=modify?TRADE_ACTION_MODIFY:TRADE_ACTION_PENDING;
+   sellPending=sell;
+   if(sell){side=POSITION_TYPE_SELL;r.price=98;visibleSL=99;}
+   r.type=sell?ORDER_TYPE_SELL_LIMIT:ORDER_TYPE_BUY_LIMIT;r.position=0;r.positionIdentifier=0;
+   r.state="accepted";r.resultOrder=42;
+   if(modify){r.order=42;r.brokerStart=16;}
+   activePending=pendingHistory=true;availableFills=2;linkedPosition=88;
+   originalVolume=0.03;remainingVolume=0.01;r.volume=modify?0.01:0.03;
+   pendingState=ORDER_STATE_PARTIAL;visibleVolume=0.01;
+   string label=modify?"older edited order":"split fill";
+   label+=sell?" SELL":" BUY";
+   Check(GuardianSaveReservation(r) && !GuardianRecoverReservation(deviceId) &&
+         FileIsExist(GuardianReservationPath()) && JournalIdeaGet("o",42)=="",label+" waits for missing exit volume");
+   reduced=true;wrongExit=true;
+   Check(!GuardianRecoverReservation(deviceId) && JournalIdeaGet("o",42)=="",label+" waits for opposing exit");
+   wrongExit=false;
+   Check(GuardianRecoverReservation(deviceId) && !FileIsExist(GuardianReservationPath()) &&
+         JournalIdeaGet("d",101)=="idea-42" && JournalIdeaGet("d",102)=="idea-42" && JournalIdeaGet("d",103)=="",
+         label+" matching reduction resolves");
+}
+void CheckClosedPending()
+{
+   GuardianReservation r={};
+   if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
+   r.action=TRADE_ACTION_PENDING;r.type=ORDER_TYPE_BUY_LIMIT;r.position=0;r.positionIdentifier=0;
+   r.state="partial";r.resultOrder=42;
+   activePending=pendingHistory=closed=true;linkedPosition=88;
+   pendingState=ORDER_STATE_PARTIAL;remainingVolume=0.01;closedEntry=0.01;
+   wrongExit=true;
+   Check(GuardianSaveReservation(r) && !GuardianRecoverReservation(deviceId) && JournalIdeaGet("o",42)=="",
+         "pending with invalid closure stays open");
+   wrongExit=false;
+   Check(GuardianRecoverReservation(deviceId) && !FileIsExist(GuardianReservationPath()) &&
+         JournalIdeaGet("d",101)=="idea-42" && JournalIdeaGet("d",102)=="","proved closure resolves pending fill");
 }
 void OnStart()
 {
@@ -320,6 +380,7 @@ void OnStart()
    CheckTag("partial","empty pending",false);
    CheckTag("accepted","duplicate before mapping",false);
    CheckTag("accepted","wrong fill side",false);
+   CheckTag("accepted","wrong position link",false);
    CheckTag("accepted","rejected with fills",false);
    CheckTag("accepted","wrong volume",false);
    CheckTag("accepted","wrong fill volume",false);
@@ -341,5 +402,8 @@ void OnStart()
    }
    CheckChronology(true,false,16,true,true);
    CheckActivePending(false);CheckActivePending(true);
+   CheckReducedPending(false,false);CheckReducedPending(false,true);
+   CheckReducedPending(true,false);CheckReducedPending(true,true);
+   CheckClosedPending();
    Print("Recovery fixture failures: ",failures);
 }

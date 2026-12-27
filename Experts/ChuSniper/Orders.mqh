@@ -120,19 +120,32 @@ int ProtectionMatch(const double sl,const double tp,const MqlTradeRequest &reque
    if(PriceChanged(sl,request.sl,b) || PriceChanged(tp,request.tp,b)) return -2;
    return 1;
 }
-int EntryPositionProtection(const MqlTradeRequest &request,const ulong deal)
+// A delayed position is unverified. A contradictory position also
+// invalidates attribution, even if its reported SL and TP look right.
+bool EntryPositionProtection(const MqlTradeRequest &request,const ulong deal,const ulong order,
+                             const ulong identifier,const double entered,int &protection)
 {
-   if(!HistoryDealSelect(deal))return 0;
-   ulong identifier=(ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID);
-   if(identifier==0)return 0;
+   protection=0;
+   if(!HistoryDealSelect(deal))return true;
+   if((ulong)HistoryDealGetInteger(deal,DEAL_ORDER)!=order ||
+      (ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID)!=identifier ||
+      !SameBrokerVolume(HistoryDealGetDouble(deal,DEAL_VOLUME),entered))return false;
    for(int i=0;i<PositionsTotal();i++)
    {
       if(!PositionGetTicket(i) || (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=identifier)continue;
+      bool buy=JournalBuyOrder(request.type);
       if(PositionGetString(POSITION_SYMBOL)!=request.symbol || (ulong)PositionGetInteger(POSITION_MAGIC)!=request.magic ||
-         PositionGetInteger(POSITION_TYPE)!=(JournalBuyOrder(request.type)?POSITION_TYPE_BUY:POSITION_TYPE_SELL))return 0;
-      return ProtectionMatch(PositionGetDouble(POSITION_SL),PositionGetDouble(POSITION_TP),request);
+         PositionGetInteger(POSITION_TYPE)!=(buy?POSITION_TYPE_BUY:POSITION_TYPE_SELL) ||
+         !BrokerPositionVolume(order,identifier,entered,PositionGetDouble(POSITION_VOLUME),buy))return false;
+      protection=ProtectionMatch(PositionGetDouble(POSITION_SL),PositionGetDouble(POSITION_TP),request);
+      break;
    }
-   return 0;
+   return true;
+}
+bool MatchingPendingEntry(const MqlTradeRequest &request)
+{
+   return OrderGetString(ORDER_SYMBOL)==request.symbol && (ulong)OrderGetInteger(ORDER_MAGIC)==request.magic &&
+      OrderGetInteger(ORDER_TYPE)==request.type && SameBrokerVolume(OrderGetDouble(ORDER_VOLUME_INITIAL),request.volume);
 }
 // Validate identity before recording classic tickets. The same pending
 // request can produce both a position and a remainder on either send path.
@@ -156,37 +169,59 @@ int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &r
    double fillVolume=filled?HistoryDealGetDouble(result.deal,DEAL_VOLUME):0;
    if(filled && (!MathIsValidNumber(fillVolume) || fillVolume<=0 || fillVolume>request.volume))return 0;
    if(pending && filled && !SameBrokerVolume(fillVolume,request.volume))partial=true;
-   int remaining=0;
+   ulong identifier=filled?(ulong)HistoryDealGetInteger(result.deal,DEAL_POSITION_ID):0;
+   int remaining=0,position=0;
    bool active=pending && OrderSelect(order);
    bool consistent=true;
    if(active)
    {
-      if(OrderGetString(ORDER_SYMBOL)!=request.symbol || (ulong)OrderGetInteger(ORDER_MAGIC)!=request.magic ||
-         OrderGetInteger(ORDER_TYPE)!=request.type ||
-         !SameBrokerVolume(OrderGetDouble(ORDER_VOLUME_INITIAL),request.volume))return 0;
-      remaining=ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),request);
+      if(!MatchingPendingEntry(request))return 0;
+      ulong linked=(ulong)OrderGetInteger(ORDER_POSITION_ID);
       long state=OrderGetInteger(ORDER_STATE);
       double volume=OrderGetDouble(ORDER_VOLUME_CURRENT);
       partial=partial || state==ORDER_STATE_PARTIAL || result.deal>0 || volume<request.volume;
+      if(filled && !BrokerPositionLink(linked,identifier))return 0;
+      remaining=ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),request);
       consistent=volume>0 &&
          (partial?state==ORDER_STATE_PARTIAL && volume<request.volume && filled &&
              SameBrokerVolume(volume+fillVolume,request.volume):
              state==ORDER_STATE_PLACED && SameBrokerVolume(volume,request.volume));
+      if(filled)
+      {
+         if(!EntryPositionProtection(request,result.deal,order,identifier,fillVolume,position))return 0;
+         // A second fill, removal or edit may race the position read.
+         if(!OrderSelect(order))consistent=false;
+         else
+         {
+            if(!MatchingPendingEntry(request) || (ulong)OrderGetInteger(ORDER_POSITION_ID)!=linked)return 0;
+            if(OrderGetInteger(ORDER_STATE)!=state || !SameBrokerVolume(OrderGetDouble(ORDER_VOLUME_CURRENT),volume))
+               consistent=false;
+            int latest=ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),request);
+            if(latest!=1)remaining=latest;
+         }
+      }
    }
-   else if(!filled)
+   else
    {
       // A late deal may still be attributed via its matching filled order
       // history. A bare response ID is not a verified classic mapping.
-      if(HistoryOrderSelect(order) && HistoryOrderGetInteger(order,ORDER_STATE)==ORDER_STATE_FILLED &&
-         HistoryOrderGetString(order,ORDER_SYMBOL)==request.symbol &&
-         (ulong)HistoryOrderGetInteger(order,ORDER_MAGIC)==request.magic && HistoryOrderGetInteger(order,ORDER_TYPE)==request.type &&
-         SameBrokerVolume(HistoryOrderGetDouble(order,ORDER_VOLUME_INITIAL),request.volume))
-         observed.order=order;
-      return 0;
+      if(HistoryOrderSelect(order))
+      {
+         if(HistoryOrderGetString(order,ORDER_SYMBOL)!=request.symbol ||
+            (ulong)HistoryOrderGetInteger(order,ORDER_MAGIC)!=request.magic || HistoryOrderGetInteger(order,ORDER_TYPE)!=request.type ||
+            !SameBrokerVolume(HistoryOrderGetDouble(order,ORDER_VOLUME_INITIAL),request.volume))return 0;
+         if(!filled)
+         {
+            if(HistoryOrderGetInteger(order,ORDER_STATE)==ORDER_STATE_FILLED)observed.order=order;
+            return 0;
+         }
+         if(!BrokerPositionLink((ulong)HistoryOrderGetInteger(order,ORDER_POSITION_ID),identifier) ||
+            HistoryOrderGetInteger(order,ORDER_STATE)==ORDER_STATE_REJECTED)return 0;
+      }
+      if(!filled || identifier==0 || !EntryPositionProtection(request,result.deal,order,identifier,fillVolume,position))return 0;
    }
    observed.order=order;
    if(filled)observed.deal=result.deal;
-   int position=filled?EntryPositionProtection(request,result.deal):0;
    if(remaining<0)return remaining;
    if(position<0)return position;
    if(!consistent)return 0;

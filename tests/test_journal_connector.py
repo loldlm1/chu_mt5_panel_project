@@ -104,8 +104,8 @@ class ConnectorSourceTests(unittest.TestCase):
         # Pin only the changed post-send verification and reporting blocks.
         # Restore their original text before checking the trade path digest.
         for start, end, digest, previous in (
-            ('int EntryPositionProtection(', 'bool SendProtectedEntry(',
-             '78c7c3515d00ff72e3089f811ca7de7844fed6b3', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
+            ('// A delayed position is unverified.', 'bool SendProtectedEntry(',
+             '3b209306530d58bb001065ea2b6f32bb6ad6ab69', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
 {
    if(result.deal>0 && HistoryDealSelect(result.deal))
    {
