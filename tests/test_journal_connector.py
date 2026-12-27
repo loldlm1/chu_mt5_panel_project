@@ -48,8 +48,11 @@ class ConnectorSourceTests(unittest.TestCase):
             value = text.encode('utf-8')
             return hashlib.sha1(f'blob {len(value)}\0'.encode() + value).hexdigest()
         ea = EA.read_text()
-        # Only the panel layer bookkeeping is new at the event boundaries.
+        # Normalize reviewed panel changes at the event boundaries.
         layer_changes = [
+            ('SetPanelInputText("points",DoubleToString(stopDistancePoints,16),true);',
+             'SetPanelInputText("points",DoubleToString(stopDistancePoints,16));'),
+            ('SetPanelInputText(k,PanelInputRaw(k),true);', 'SetPanelInputText(k,PanelInputRaw(k));'),
             ('   historyArrowCount=0;\n', ''),
             ('''   // A Manager drag owns the pointer. Lift the existing controls only,
    // without rebuilding the draft or interrupting the drag.
@@ -98,18 +101,47 @@ class ConnectorSourceTests(unittest.TestCase):
         orders = (MODULES / 'Orders.mqh').read_text()
         # Normalize only the reviewed 0.20.2 edits. Keep the original trade
         # path digest so this still catches new sends or reordered checks.
-        # Pin the two post-send partial response additions independently,
-        # then compare the remaining path with the original digest below.
-        for start, end, digest in (
-            ('// A partial conversion', 'void AdjustBrokerPendingOrder(',
-             '38bf5273956c47ed4144f289f43567120119448a'),
-            ('   if(placed && result.retcode==TRADE_RETCODE_DONE_PARTIAL)', '   if(placed && (result.retcode',
-             '1b8d6836cd97ed8b4a7e29748fda7bc7ebd2c11c'),
+        # Pin only the changed post-send verification and reporting blocks.
+        # Restore their original text before checking the trade path digest.
+        for start, end, digest, previous in (
+            ('int EntryPositionProtection(', 'bool SendProtectedEntry(',
+             '78c7c3515d00ff72e3089f811ca7de7844fed6b3', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
+{
+   if(result.deal>0 && HistoryDealSelect(result.deal))
+   {
+      ulong identifier=(ulong)HistoryDealGetInteger(result.deal,DEAL_POSITION_ID);
+      if(identifier>0)
+         for(int i=0;i<PositionsTotal();i++)
+         {
+            if(!PositionGetTicket(i) || (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=identifier ||
+               PositionGetString(POSITION_SYMBOL)!=_Symbol || PositionGetInteger(POSITION_MAGIC)!=(long)Magic) continue;
+            return ProtectionMatch(PositionGetDouble(POSITION_SL),PositionGetDouble(POSITION_TP),request);
+         }
+      return 0;
+   }
+   if(PendingEntryType(request.type) && result.order>0 && OrderSelect(result.order) &&
+      OrderGetString(ORDER_SYMBOL)==_Symbol && OrderGetInteger(ORDER_MAGIC)==(long)Magic)
+      return ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),request);
+   return 0;
+}
+'''),
+            ('   MqlTradeResult observed={};bool partial=false;', '   else if(protection==-2)',
+             '90de9e0a778ad07ae48e3723bbf7b8ec1ecd41ee', '''   int protection=VerifyEntryProtection(request,result);
+   if(protection==-1) csmPanelStatus="ALERTA: broker sin SL/TP; revisa posicion!";
+'''),
+            ('   if(placed && (result.retcode', '         protection<0?"ALERTA: reemplazo',
+             '979bd553a46b20d5f51f3e6cb3475cd3901ab7c9', '''   if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE))
+   {
+      ForgetPriceLevel(key);
+      int protection=VerifyEntryProtection(request,result);
+      if(!replacementGuard.protectedMode) JournalAcceptedEntry(request,result,ticket);
+      csmPanelStatus=protection==1?StringFormat("Pendiente #%I64u sustituida por #%I64u",ticket,result.order):
+'''),
         ):
             first = orders.index(start)
             last = orders.index(end, first)
             self.assertEqual(git_blob(orders[first:last]), digest)
-            orders = orders[:first] + orders[last:]
+            orders = orders[:first] + previous + orders[last:]
         panel_hooks = [
             ('      modify.type_filling=ORDER_FILLING_RETURN;\n', ''),
             ('SameBrokerVolume(lot,desired)', 'MathAbs(lot-desired)<1e-8'),
@@ -159,7 +191,7 @@ class ConnectorSourceTests(unittest.TestCase):
         for hook,replacement in guardian_hooks:
             self.assertIn(hook,orders)
             orders=orders.replace(hook,replacement)
-        for line in ('   if(!guard.protectedMode) JournalAcceptedEntry(request,result);', '      if(!replacementGuard.protectedMode) JournalAcceptedEntry(request,result,ticket);'):
+        for line in ('   if(!guard.protectedMode) JournalAcceptedEntry(request,observed);', '      if(!replacementGuard.protectedMode) JournalAcceptedEntry(request,result,ticket);'):
             self.assertEqual(orders.count(line + '\n'), 1)
             orders = orders.replace(line + '\n', '')
         self.assertEqual(git_blob(orders), '50c06b33523683befa458ca4bcab29060019ccfb')

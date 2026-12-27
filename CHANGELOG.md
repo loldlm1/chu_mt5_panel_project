@@ -5,12 +5,13 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 ## [0.20.2] — Unreleased
 
 - Keep new Guardian entries and replacements unresolved when the broker order predates the reservation, even with an explicit ticket. Use the broker quote clock to avoid excluding a genuine fill on a fast host.
-- Identify partial pending replacements, check protection on both the fill and remainder, and carry the original Journal idea to verified classic replacement tickets.
+- Verify both the fill and remainder for partial pending entries and replacements. Check broker identities before linking classic tickets to a Journal idea and recover the actual replacement ticket from a matching deal.
+- Retain the Guardian reservation when active order state, fill history or remaining volume disagree, including pending edits.
 - Keep the latest Guardian refusal visible when a current grant and the prior result cannot fit together.
 - Resume interrupted external observations under the original event ID. Stop recovery if an unacknowledged event is missing.
 - Check the exact grant start before attributing a rule violation to an external deal in the same second.
 - Keep delivering a full Guardian audit queue while preserving external observations and their original reasons. Block protected increases until the waiting batch can be recorded.
-- Keep the first Guardian refusal on the BE status row alongside the number of covered tickets. The tooltip shows how many changes Guardian blocked.
+- Keep the first Guardian refusal on the BE status row alongside the number of covered tickets. The tooltip shows how many changes Guardian blocked. A rejected numeric edit highlights its own field and preserves the refusal through correction.
 - Fit Guardian warnings and broker outcomes to narrow status rows. Use spare spacing around the status and Journal rows to prevent clipped text, switching to Arial when the Pandora font is too tall. Keep the full message and pending reservation reference in the tooltip, subject to the terminal's text limit.
 - Preserve confirmed classic access when a healthy Journal sender shuts down. Record blocked requests against the verified local device when a refusal arrives before the lease loads.
 - Require Journal-enabled charts to initialize idea storage before using a shared Guardian grant. Restrict the expiry script's file operations to a fresh test folder.

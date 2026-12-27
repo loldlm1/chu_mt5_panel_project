@@ -137,9 +137,6 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
    bool active=OrderSelect(order);long state=0,setup=0;double initial=0,remaining=0;
    if(active)
    {
-      if(OrderGetString(ORDER_SYMBOL)!=r.symbol || (ulong)OrderGetInteger(ORDER_MAGIC)!=r.magic ||
-         OrderGetInteger(ORDER_TYPE)!=r.type ||
-         !GuardianStopAtLeastAsProtective(r.symbol,JournalBuyOrder((ENUM_ORDER_TYPE)r.type),OrderGetDouble(ORDER_SL),r.stop))return false;
       state=OrderGetInteger(ORDER_STATE);setup=OrderGetInteger(ORDER_TIME_SETUP);
       initial=OrderGetDouble(ORDER_VOLUME_INITIAL);remaining=OrderGetDouble(ORDER_VOLUME_CURRENT);
       if(state!=ORDER_STATE_PLACED && state!=ORDER_STATE_PARTIAL)return false;
@@ -153,7 +150,13 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
       if(state!=ORDER_STATE_FILLED && state!=ORDER_STATE_CANCELED && state!=ORDER_STATE_EXPIRED && state!=ORDER_STATE_REJECTED)return false;
       if(state==ORDER_STATE_FILLED && remaining!=0)return false;
    }
-   if(setup<=0 || !SameBrokerVolume(initial,r.volume) || !MathIsValidNumber(remaining) || remaining<0 || remaining>initial)return false;
+   if(setup<=0 || !MathIsValidNumber(initial) || !MathIsValidNumber(remaining) || remaining<0 || remaining>initial)return false;
+   // An edit reserves the remaining volume of a possibly older, partly filled ticket.
+   if(r.action==TRADE_ACTION_MODIFY)
+   {
+      if(initial<r.volume || remaining>r.volume)return false;
+   }
+   else if(!SameBrokerVolume(initial,r.volume))return false;
    // A response ID identifies a ticket, not when it was created. Only a
    // modification can legitimately target a ticket older than the attempt.
    if(r.action!=TRADE_ACTION_MODIFY && (r.brokerStart==0 || (ulong)setup<r.brokerStart))return false;
@@ -175,12 +178,28 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
    }
    if(!responseSeen || !SameBrokerVolume(filled+remaining,initial))return false;
    if(r.action==TRADE_ACTION_DEAL && filled<=0 && state!=ORDER_STATE_REJECTED && state!=ORDER_STATE_CANCELED && state!=ORDER_STATE_EXPIRED)return false;
-   if(r.state=="partial" && filled<=0)return false;
+   if((r.state=="partial" || r.retcode==TRADE_RETCODE_DONE_PARTIAL) && filled<=0)return false;
+   // Order state and response can synchronize separately. Neither can
+   // substitute for a proved fill and a consistent remaining volume.
+   if(state==ORDER_STATE_REJECTED && filled>0)return false;
+   if(active && (remaining<=0 || (state==ORDER_STATE_PARTIAL)!=(filled>0)))return false;
    for(int i=0;i<ArraySize(positions);i++)if(!GuardianPositionObserved(positions[i],r))return false;
    if(inferred)
    {
       GuardianReservation current=r;
       if(!GuardianFindTaggedOrder(current) || current.resultOrder!=order)return false;
+   }
+   if(active)
+   {
+      // History and position reads can overlap the next fill. Check the
+      // same live snapshot and its protection again before mapping it.
+      if(!OrderSelect(order) || OrderGetInteger(ORDER_STATE)!=state || OrderGetInteger(ORDER_TIME_SETUP)!=setup ||
+         !SameBrokerVolume(OrderGetDouble(ORDER_VOLUME_INITIAL),initial) ||
+         !SameBrokerVolume(OrderGetDouble(ORDER_VOLUME_CURRENT),remaining) ||
+         OrderGetString(ORDER_SYMBOL)!=r.symbol || (ulong)OrderGetInteger(ORDER_MAGIC)!=r.magic ||
+         OrderGetInteger(ORDER_TYPE)!=r.type ||
+         !GuardianStopAtLeastAsProtective(r.symbol,JournalBuyOrder((ENUM_ORDER_TYPE)r.type),OrderGetDouble(ORDER_SL),r.stop))return false;
+      if(r.action==TRADE_ACTION_MODIFY && !GuardianSameLevel(r.symbol,OrderGetDouble(ORDER_PRICE_OPEN),r.price))return false;
    }
    if(!JournalIdeaPut("o",order,r.idea))return false;
    for(int i=0;i<ArraySize(deals);i++)
@@ -246,19 +265,9 @@ bool GuardianRecoverReservation(const string device)
    bool observed=false;
    if(r.action==TRADE_ACTION_MODIFY)
    {
-      if(OrderSelect(r.order))
-         observed=OrderGetString(ORDER_SYMBOL)==r.symbol && (ulong)OrderGetInteger(ORDER_MAGIC)==r.magic &&
-            OrderGetInteger(ORDER_TYPE)==r.type && GuardianSameLevel(r.symbol,OrderGetDouble(ORDER_PRICE_OPEN),r.price) &&
-            GuardianStopAtLeastAsProtective(r.symbol,JournalBuyOrder((ENUM_ORDER_TYPE)r.type),OrderGetDouble(ORDER_SL),r.stop);
-      else if(HistoryOrderSelect(r.order))
-      {
-         // The same pending ticket may have filled/expired/cancelled while we
-         // were disconnected. Prove its entire fill/remaining-volume history.
-         GuardianReservation original=r;original.resultOrder=r.order;original.resultDeal=0;
-         original.volume=HistoryOrderGetDouble(r.order,ORDER_VOLUME_INITIAL);
-         if(MathIsValidNumber(original.volume) && original.volume>=r.volume)
-            observed=GuardianEntryObserved(original);
-      }
+      if(r.resultOrder!=0 && r.resultOrder!=r.order)return false;
+      GuardianReservation original=r;original.resultOrder=r.order;
+      observed=GuardianEntryObserved(original);
    }
    else if(r.action==TRADE_ACTION_SLTP)
       observed=r.positionIdentifier>0?GuardianPositionObserved(r.positionIdentifier,r):

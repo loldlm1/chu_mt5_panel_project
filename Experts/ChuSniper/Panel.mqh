@@ -341,6 +341,15 @@ string PanelAlertCaption(const string alert,const int width)
    if(!PanelStatusFits(summary,width))StringReplace(summary," a mercado "," ");
    return summary;
 }
+// A BE result carries the first refusal immediately after the covered count.
+// Only recognize Manager prefixes, never quoted text in a broker comment.
+int PanelGuardianResult(const string action)
+{
+   if(StringFind(action,"Guardian: ")==0)return 0;
+   if(StringFind(action,"BE BUY ")!=0 && StringFind(action,"BE SELL ")!=0)return -1;
+   int split=StringFind(action," | ");
+   return split>0 && StringFind(action," | Guardian: ")==split?split+3:-1;
+}
 // Shortest actionable part of a Manager result. Never interpret broker
 // comments as evidence of a changed outcome.
 string PanelActionSummary(const string action,const bool standalone)
@@ -353,8 +362,8 @@ string PanelActionSummary(const string action,const bool standalone)
       int end=StringFind(action," ",code);
       return "rechazo previo "+StringSubstr(action,code,end<0?-1:end-code);
    }
-   if(StringFind(action,"Reemplazo parcial: ")==0)
-      return "parcial: "+StringSubstr(action,StringLen("Reemplazo parcial: "));
+   int partial=StringFind(action," parcial: ");
+   if(partial>0)return StringSubstr(action,partial+1);
    if(StringFind(action,"SL/TP no verificado")>=0)
    {
       if(standalone && StringFind(action,": aceptada; SL/TP")>0)return "aceptada; SL/TP no verificado";
@@ -368,7 +377,7 @@ string PanelActionSummary(const string action,const bool standalone)
    int split=StringFind(action," | ");
    if(split<0)return "";
    string first=StringSubstr(action,0,split);
-   if(StringFind(first,"BE ")==0 && StringFind(action," | Guardian: ")==split)
+   if(PanelGuardianResult(action)>0)
    {
       int counts=StringFind(action," | ",split+3);
       return counts<0?action:StringSubstr(action,0,counts);
@@ -383,7 +392,7 @@ string PanelStatusCaption(const string guardian,const string action,const string
 {
    if(StringFind(action,"ALERTA:")==0)return PanelAlertCaption(action,width);
    bool version=StringFind(guardian,"Guardian: v")==0;
-   if(version && StringFind(action,"Guardian: ")==0)
+   if(version && PanelGuardianResult(action)==0)
    {
       string prior=" | ultimo: "+StringSubstr(action,StringLen("Guardian: "));
       if(PanelStatusFits(guardian+prior,width))return guardian+prior;
@@ -397,6 +406,8 @@ string PanelStatusCaption(const string guardian,const string action,const string
       if(action=="" || (version && action==AccountModeCaption()+": selecciona Comprar o Vender"))return guardian;
       if(version && PanelStatusFits(action,width))return action;
       string result=PanelActionSummary(action,true);
+      if(PanelGuardianResult(action)>0 && !PanelStatusFits(result,width))
+         StringReplace(result," | Guardian: "," | ");
       return result==""?action:result;
    }
    string summary=PanelActionSummary(action,false);
@@ -598,7 +609,7 @@ void RenderPanel()
 // A zero stop still has its own persistent, highlighted risk banner.
 void RenderAfterPanelEdit(const string previousStatus)
 {
-   if(StringFind(previousStatus,"ALERTA:")==0 || StringFind(previousStatus,"Guardian:")==0 ||
+   if(StringFind(previousStatus,"ALERTA:")==0 || PanelGuardianResult(previousStatus)>=0 ||
       StringFind(previousStatus,"Cierre enviado;")==0 || StringFind(previousStatus,"no verificad")>=0 ||
       StringFind(previousStatus,"revisa broker")>=0)
       csmPanelStatus=previousStatus;

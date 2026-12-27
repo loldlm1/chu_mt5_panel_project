@@ -27,6 +27,8 @@ Manager keeps a six-point text minimum. The status and Journal rows use spare sp
 
 Enter a nonnegative decimal with a point or comma. Editable fields and the quick summary show the entered precision without rounding a lot to another tradable size. For example, on a 0.01 lot step, 0.015 remains visible and invalid. Enter 0.02 to correct it. An unchanged field preserves its value. A positive stop too small for the saved decimal format is rejected. Only an explicit zero requests no initial SL.
 
+A rejected edit restores the last committed value and highlights the field border. Hover over the field to see the warning. Correcting it clears this warning without dismissing a broker alert or the last Guardian refusal.
+
 Finish editing before acting. Until the edit completes, the preview, order size, partial close target and saved settings use the last committed values. Check the preview after editing and after restoring a chart.
 
 ### Visual Tester on build 6416
@@ -45,7 +47,7 @@ Pending edits, break-even and trailing respect freeze levels. Automatic adjustme
 
 If a request says **sin confirmar**, check orders, positions and broker history before acting again. During a Stop/Limit conversion the original order can be deleted while the replacement remains unconfirmed. Hover over the alert for details, including any pending Guardian reference.
 
-**Reemplazo parcial** means the broker accepted only part of the replacement. Check the fill and any remaining order. Manager verifies their SL and TP separately. If it cannot confirm both, it reports unverified protection or a warning about a discrepancy. The Experts log includes the original ticket and returned IDs. There is no automatic retry.
+**Parcial** on a pending entry or **Reemplazo parcial** on a replacement indicates a partial reply or evidence of a partial fill. Check the fill and any remaining order. Manager verifies their SL and TP separately. A verified result requires matching tickets, volumes and protection on both. Missing or conflicting evidence leaves protection unverified. A known protection discrepancy produces an alert. The Experts log includes the original ticket and returned IDs. There is no automatic retry.
 
 If price crosses the pending entry between the displayed confirmation and your click, check the new Stop or Limit label and confirm again. Converting an existing order requires broker history showing cancellation of the entire remaining volume. If that volume changed or cannot be verified, Manager stops after cancellation. Check fills and remaining exposure before preparing anything else.
 
@@ -65,7 +67,7 @@ If only one side has eligible positions, BE selects it. Otherwise it uses the se
 
 On Apply, Bid must be strictly above the requested BE for BUY, or Ask strictly below it for SELL. Each ticket can receive the exact level or a broker-valid improvement. Frozen, rejected or unimproved stops stay unchanged. No change is queued for a later crossing.
 
-If Guardian refuses a stop change, the status shows the covered tickets and the first reason. For example, **BE BUY 1/2 | Guardian: account_risk** means one of two tickets is covered. Check the tooltip for the number of refusals and review the remaining broker levels before acting again.
+If Guardian refuses a stop change, the status shows the covered tickets and the first reason. For example, **BE BUY 1/2 | Guardian: account_risk** means one of two tickets is covered. On a narrow row the count and reason may appear without the Guardian prefix. Check the tooltip for the number of refusals and review the remaining broker levels before acting again.
 
 ### Take profit
 
@@ -79,11 +81,11 @@ Overlapping captions move apart or into temporary footer rows. Apply reflects cu
 
 ### Check canceled previews
 
-Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart with a valid quote and minimum lot on a connected, flat hedging demo with Journal off. The script checks canceled projections, numeric edits, interrupted saves, restoration, tab, footer and resize behavior, narrow titles, timer registration, license transitions, [Journal sender guidance](journal-connector.md#identify-the-sender) and synthetic broker response messages. It checks full and minimized quick quotes, tick updates and unavailable account identity. It uses temporary chart objects, prints the name of its isolated `SJ007_T02_Panel_*.txt` fixture and uses a separate `SJ007_T02_PanelGuard_*` folder for the synthetic Guardian marker. It sends no orders. Run once with each panel theme. Expect 190 passes and zero failures per run.
+Run [Chu_Panel_Status_Tests](../Scripts/Chu_Panel_Status_Tests.mq5) on an unused chart with a valid quote and minimum lot on a connected, flat hedging demo with Journal off. The script checks canceled projections, numeric edits, interrupted saves, restoration, tab, footer and resize behavior, narrow titles, timer registration, license transitions, [Journal sender guidance](journal-connector.md#identify-the-sender) and synthetic broker response messages. It checks full and minimized quick quotes, tick updates and unavailable account identity. It uses temporary chart objects, prints the name of its isolated `SJ007_T02_Panel_*.txt` fixture and uses a separate `SJ007_T02_PanelGuard_*` folder for the synthetic Guardian marker. It sends no orders. Run once with each panel theme. Expect 200 passes and zero failures per run.
 
 The layout checks cover both message rows, Guardian and alert text, tooltips and drag targets with up to two projection captions below the panel. At six points, compare each narrow button with a taller reference on the same terminal. A font measurement alone can miss clipped pixels. Confirm actual quote visibility, drags, cancellations with positions, sender recovery and broker outcomes separately.
 
-Run [Chu_Pending_Tests](../Scripts/Chu_Pending_Tests.mq5) under the same conditions with a point and tick size of 0.01. Leave the license key, Journal origin and pairing code blank. Its synthetic quotes and simulated order responses check reconfirmation, canceled volume, partial replacement protection and fixed lot sizing. An unavailable account must block a quick entry and preserve the original pending order. Expect 69 passes and zero failures. The script sends no orders.
+Run [Chu_Pending_Tests](../Scripts/Chu_Pending_Tests.mq5) under the same conditions with a point and tick size of 0.01. Leave the license key, Journal origin and pairing code blank. Its synthetic quotes and simulated order responses check reconfirmation, canceled volume, market replies, both sides of partial pending results and fixed lot sizing. An unavailable account must block a quick entry and preserve the original pending order. Expect 112 passes and zero failures. The script sends no orders.
 
 For the [license window checks](licensing.md#verify-on-demo), read each simulated trace in order. **C** checks the request, **D** deletes #42, **H** reads cancellation history and **S** sends the replacement request. A successful response assigns #43. Compare the ticket states and warning before and after deletion. Keep this evidence separate from actual broker history in the [three connected demo sessions](ROADMAP.md#before-beta-and-deployment).
 

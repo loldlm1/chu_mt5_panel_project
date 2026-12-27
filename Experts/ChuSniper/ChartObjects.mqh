@@ -248,14 +248,17 @@ double PanelInputNumber(string k)
    // reinitialization may run while the user is still typing.
    return ParsePanelNumber(PanelInputRaw(k));
 }
-void SetPanelInputText(string k,string s)
+void SetPanelInputText(string k,string s,const bool rejected=false)
 {
    double value=ParsePanelNumber(s);
    string caption=PanelDecimalText(value);
-   bool preciseChanged=(PanelInputRaw(k)!=s);
    RememberPanelInput(k,s);
    if(PanelInputText(k)!=caption) ObjectSetString(0,PanelObjectName(k),OBJPROP_TEXT,caption);
-   if(preciseChanged) SetPanelPrecisionHint(k,value);
+   // An action warning can own the status row. Keep the failed edit on the
+   // field until its next commit, including a correction to the same value.
+   ObjectSetInteger(0,PanelObjectName(k),OBJPROP_BORDER_COLOR,rejected?highlightColor:PanelAccent(CSM_PANEL_NAVY));
+   if(rejected)ObjectSetString(0,PanelObjectName(k),OBJPROP_TOOLTIP,"Valor invalido: anterior conservado "+caption);
+   else SetPanelPrecisionHint(k,value);
    // Only retire stale field feedback. A more recent broker or Guardian
    // warning must survive a correction or a sizing-mode switch.
    if(csmPanelStatus=="Valor invalido: anterior conservado" ||

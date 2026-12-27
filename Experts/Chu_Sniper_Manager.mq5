@@ -108,7 +108,7 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
          double points=stopDistancePoints;
          if(!ReadPanelDecimal("points",points))
          {
-            SetPanelInputText("points",DoubleToString(stopDistancePoints,16));
+            SetPanelInputText("points",DoubleToString(stopDistancePoints,16),true);
             csmPanelStatus="SL invalido: valor anterior conservado";RenderAfterPanelEdit(previousStatus);return;
          }
          // Use the retained precise numeric value when the caption is unchanged.
@@ -128,7 +128,7 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
          double value=0;
          if(!ReadPanelDecimal(k,value) || (k=="ratio" && value<=0))
          {
-            SetPanelInputText(k,PanelInputRaw(k));
+            SetPanelInputText(k,PanelInputRaw(k),true);
             csmPanelStatus="Valor invalido: anterior conservado";RenderAfterPanelEdit(previousStatus);return;
          }
          SetPanelInputText(k,DoubleToString(value,16));

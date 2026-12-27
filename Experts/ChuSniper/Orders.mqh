@@ -120,24 +120,83 @@ int ProtectionMatch(const double sl,const double tp,const MqlTradeRequest &reque
    if(PriceChanged(sl,request.sl,b) || PriceChanged(tp,request.tp,b)) return -2;
    return 1;
 }
-int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
+int EntryPositionProtection(const MqlTradeRequest &request,const ulong deal)
 {
-   if(result.deal>0 && HistoryDealSelect(result.deal))
+   if(!HistoryDealSelect(deal))return 0;
+   ulong identifier=(ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID);
+   if(identifier==0)return 0;
+   for(int i=0;i<PositionsTotal();i++)
    {
-      ulong identifier=(ulong)HistoryDealGetInteger(result.deal,DEAL_POSITION_ID);
-      if(identifier>0)
-         for(int i=0;i<PositionsTotal();i++)
-         {
-            if(!PositionGetTicket(i) || (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=identifier ||
-               PositionGetString(POSITION_SYMBOL)!=_Symbol || PositionGetInteger(POSITION_MAGIC)!=(long)Magic) continue;
-            return ProtectionMatch(PositionGetDouble(POSITION_SL),PositionGetDouble(POSITION_TP),request);
-         }
+      if(!PositionGetTicket(i) || (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=identifier)continue;
+      if(PositionGetString(POSITION_SYMBOL)!=request.symbol || (ulong)PositionGetInteger(POSITION_MAGIC)!=request.magic ||
+         PositionGetInteger(POSITION_TYPE)!=(JournalBuyOrder(request.type)?POSITION_TYPE_BUY:POSITION_TYPE_SELL))return 0;
+      return ProtectionMatch(PositionGetDouble(POSITION_SL),PositionGetDouble(POSITION_TP),request);
+   }
+   return 0;
+}
+// Validate identity before recording classic tickets. The same pending
+// request can produce both a position and a remainder on either send path.
+int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result,
+                          MqlTradeResult &observed,bool &partial,const ulong original=0)
+{
+   bool pending=PendingEntryType(request.type);
+   partial=pending && result.retcode==TRADE_RETCODE_DONE_PARTIAL;
+   ulong order=result.order;
+   bool filled=result.deal>0 && HistoryDealSelect(result.deal);
+   if(filled)
+   {
+      order=(ulong)HistoryDealGetInteger(result.deal,DEAL_ORDER);
+      if(order==0 || (result.order>0 && result.order!=order) ||
+         HistoryDealGetString(result.deal,DEAL_SYMBOL)!=request.symbol ||
+         (ulong)HistoryDealGetInteger(result.deal,DEAL_MAGIC)!=request.magic ||
+         HistoryDealGetInteger(result.deal,DEAL_ENTRY)!=DEAL_ENTRY_IN ||
+         HistoryDealGetInteger(result.deal,DEAL_TYPE)!=(JournalBuyOrder(request.type)?DEAL_TYPE_BUY:DEAL_TYPE_SELL))return 0;
+   }
+   if(order==0 || order==original)return 0;
+   double fillVolume=filled?HistoryDealGetDouble(result.deal,DEAL_VOLUME):0;
+   if(filled && (!MathIsValidNumber(fillVolume) || fillVolume<=0 || fillVolume>request.volume))return 0;
+   if(pending && filled && !SameBrokerVolume(fillVolume,request.volume))partial=true;
+   int remaining=0;
+   bool active=pending && OrderSelect(order);
+   bool consistent=true;
+   if(active)
+   {
+      if(OrderGetString(ORDER_SYMBOL)!=request.symbol || (ulong)OrderGetInteger(ORDER_MAGIC)!=request.magic ||
+         OrderGetInteger(ORDER_TYPE)!=request.type ||
+         !SameBrokerVolume(OrderGetDouble(ORDER_VOLUME_INITIAL),request.volume))return 0;
+      remaining=ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),request);
+      long state=OrderGetInteger(ORDER_STATE);
+      double volume=OrderGetDouble(ORDER_VOLUME_CURRENT);
+      partial=partial || state==ORDER_STATE_PARTIAL || result.deal>0 || volume<request.volume;
+      consistent=volume>0 &&
+         (partial?state==ORDER_STATE_PARTIAL && volume<request.volume && filled &&
+             SameBrokerVolume(volume+fillVolume,request.volume):
+             state==ORDER_STATE_PLACED && SameBrokerVolume(volume,request.volume));
+   }
+   else if(!filled)
+   {
+      // A late deal may still be attributed via its matching filled order
+      // history. A bare response ID is not a verified classic mapping.
+      if(HistoryOrderSelect(order) && HistoryOrderGetInteger(order,ORDER_STATE)==ORDER_STATE_FILLED &&
+         HistoryOrderGetString(order,ORDER_SYMBOL)==request.symbol &&
+         (ulong)HistoryOrderGetInteger(order,ORDER_MAGIC)==request.magic && HistoryOrderGetInteger(order,ORDER_TYPE)==request.type &&
+         SameBrokerVolume(HistoryOrderGetDouble(order,ORDER_VOLUME_INITIAL),request.volume))
+         observed.order=order;
       return 0;
    }
-   if(PendingEntryType(request.type) && result.order>0 && OrderSelect(result.order) &&
-      OrderGetString(ORDER_SYMBOL)==_Symbol && OrderGetInteger(ORDER_MAGIC)==(long)Magic)
-      return ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),request);
-   return 0;
+   observed.order=order;
+   if(filled)observed.deal=result.deal;
+   int position=filled?EntryPositionProtection(request,result.deal):0;
+   if(remaining<0)return remaining;
+   if(position<0)return position;
+   if(!consistent)return 0;
+   if(partial)return remaining==1 && position==1?1:0;
+   return active?remaining:position;
+}
+string PartialPendingStatus(const string caption,const int protection,const bool noStop)
+{
+   if(protection<0)return "ALERTA: parcial con fallo SL/TP";
+   return caption+" parcial: "+(protection==0?"SL/TP no verificado":noStop?"SIN SL":"SL/TP verificado");
 }
 bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const double loss,const bool adjusted)
 {
@@ -159,8 +218,10 @@ bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const doub
       csmPanelStatus=BrokerFailureStatus(caption,result);
       Print("CSM: ",csmPanelStatus);return false;
    }
-   int protection=VerifyEntryProtection(request,result);
-   if(protection==-1) csmPanelStatus="ALERTA: broker sin SL/TP; revisa posicion!";
+   MqlTradeResult observed={};bool partial=false;
+   int protection=VerifyEntryProtection(request,result,observed,partial);
+   if(partial)csmPanelStatus=PartialPendingStatus(caption,protection,request.sl==0);
+   else if(protection==-1) csmPanelStatus="ALERTA: broker sin SL/TP; revisa posicion!";
    else if(protection==-2) csmPanelStatus="ALERTA: SL/TP difieren; revisa broker";
    else if(protection==0) csmPanelStatus=caption+": aceptada; SL/TP no verificado";
    else if(request.sl==0)
@@ -171,7 +232,7 @@ bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const doub
    if(adjusted && protection>=0 && request.sl>0) csmPanelStatus+=" | SL "+PanelNumberText(MathAbs(request.price-request.sl)/_Point)+" pts ajust.";
    PrintFormat("CSM: %s order=%I64u deal=%I64u retcode=%u SL=%s TP=%s",
                csmPanelStatus,result.order,result.deal,result.retcode,DoubleToString(request.sl,_Digits),DoubleToString(request.tp,_Digits));
-   if(!guard.protectedMode) JournalAcceptedEntry(request,result);
+   if(!guard.protectedMode) JournalAcceptedEntry(request,observed);
    return true;
 }
 // One market request per deliberate click; draft and management side stay intact.
@@ -326,42 +387,6 @@ bool PendingLevelValid(const ENUM_ORDER_TYPE type,const double entry,const doubl
 bool PendingFrozen(const double entry,const double market,const BrokerRules &b)
 {
    return b.freezeGap>0 && MathAbs(entry-market)<=b.freezeGap+1e-9;
-}
-
-// A partial conversion can leave both a position and a pending remainder.
-// Attribute only observed tickets. Guardian owns protected reconciliation.
-int PartialReplacementProtection(const MqlTradeRequest &request,const MqlTradeResult &result,
-                                 const ulong original,const bool protectedMode)
-{
-   MqlTradeResult observed=result;
-   bool filled=result.deal>0 && HistoryDealSelect(result.deal);
-   if(filled)
-   {
-      ulong order=(ulong)HistoryDealGetInteger(result.deal,DEAL_ORDER);
-      if(order==0 || (result.order>0 && result.order!=order) ||
-         HistoryDealGetString(result.deal,DEAL_SYMBOL)!=request.symbol ||
-         (ulong)HistoryDealGetInteger(result.deal,DEAL_MAGIC)!=request.magic ||
-         HistoryDealGetInteger(result.deal,DEAL_ENTRY)!=DEAL_ENTRY_IN ||
-         HistoryDealGetInteger(result.deal,DEAL_TYPE)!=(JournalBuyOrder(request.type)?DEAL_TYPE_BUY:DEAL_TYPE_SELL))return 0;
-      observed.order=order;
-   }
-   else observed.deal=0;
-   if(observed.order==0 || observed.order==original)return 0;
-   int remaining=0;
-   if(OrderSelect(observed.order))
-   {
-      if(OrderGetString(ORDER_SYMBOL)!=request.symbol || (ulong)OrderGetInteger(ORDER_MAGIC)!=request.magic ||
-         OrderGetInteger(ORDER_TYPE)!=request.type)return 0;
-      remaining=ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),request);
-   }
-   else if(!filled)return 0;
-   if(!protectedMode)JournalAcceptedEntry(request,observed,original);
-   // If history changes during verification, do not fall back to checking
-   // the remainder a second time in place of the filled position.
-   observed.order=0;
-   int position=filled?VerifyEntryProtection(request,observed):0;
-   if(remaining<0 || position<0)return -1;
-   return remaining==1 && position==1?1:0;
 }
 
 void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const double expectedEntry,const double expectedSL,const double expectedTP)
@@ -531,21 +556,20 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
    }
    bool placed=OrderSend(request,result);
    GuardianFinish(replacementGuard,placed,result);
-   if(placed && result.retcode==TRADE_RETCODE_DONE_PARTIAL)
+   if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE ||
+                 result.retcode==TRADE_RETCODE_DONE_PARTIAL))
    {
       ForgetPriceLevel(key);
-      int protection=PartialReplacementProtection(request,result,ticket,replacementGuard.protectedMode);
-      csmPanelStatus=protection==1?(request.sl==0?"Reemplazo parcial: SIN SL":"Reemplazo parcial: SL/TP verificado"):
-         protection<0?"ALERTA: parcial con fallo SL/TP":"Reemplazo parcial: SL/TP no verificado";
-      PrintFormat("CSM: %s original=%I64u order=%I64u deal=%I64u",csmPanelStatus,ticket,result.order,result.deal);
-      return;
-   }
-   if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE))
-   {
-      ForgetPriceLevel(key);
-      int protection=VerifyEntryProtection(request,result);
-      if(!replacementGuard.protectedMode) JournalAcceptedEntry(request,result,ticket);
-      csmPanelStatus=protection==1?StringFormat("Pendiente #%I64u sustituida por #%I64u",ticket,result.order):
+      MqlTradeResult observed={};bool partial=false;
+      int protection=VerifyEntryProtection(request,result,observed,partial,ticket);
+      if(!replacementGuard.protectedMode) JournalAcceptedEntry(request,observed,ticket);
+      if(partial)
+      {
+         csmPanelStatus=PartialPendingStatus("Reemplazo",protection,request.sl==0);
+         PrintFormat("CSM: %s original=%I64u order=%I64u deal=%I64u",csmPanelStatus,ticket,result.order,result.deal);
+         return;
+      }
+      csmPanelStatus=protection==1?StringFormat("Pendiente #%I64u sustituida por #%I64u",ticket,observed.order):
          protection<0?"ALERTA: reemplazo con SL/TP distintos o ausentes":
                       "Reemplazo aceptado: SL/TP no verificado";
    }

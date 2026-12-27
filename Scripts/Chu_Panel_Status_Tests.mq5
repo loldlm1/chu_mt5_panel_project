@@ -645,6 +645,33 @@ void CheckActionStatus(const string role,const string action,const string result
          ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)==role+" | "+action,
          "action status "+result+" "+required);
 }
+// Replay the two-ticket Apply result from Chu_Exit_Tests through the EA's
+// end-edit handler. The grant remains current while the action is refused.
+void CheckRefusedEdit(const string side,const string key,const string valid)
+{
+   string grant="Guardian: v7 vigente";
+   string covered="BE "+side+" 1/2";
+   string refusal=covered+" | Guardian: account_risk | bloqueos 1 | 0 ex / 0 ad / 1 ig / 0 no sup / 0 fr / 0 otros";
+   string field=PanelObjectName(key);
+   EditField(key,"10");
+   string previous=PanelInputText(key);
+   csmPanelStatus=refusal;
+   EditField(key,"bad");
+   DrawPanelStatus(8,409,grant);
+   string status=PanelInputText("status");
+   Check(StatusFits() && StringFind(status,covered)==0 && StringFind(status,"account_risk")>0 &&
+         ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)==grant+" | "+refusal &&
+         PanelInputText(key)==previous && ObjectGetInteger(0,field,OBJPROP_BORDER_COLOR)==highlightColor &&
+         StringFind(ObjectGetString(0,field,OBJPROP_TOOLTIP),"invalido")>=0,
+         covered+" refusal survives invalid "+key);
+   EditField(key,valid);
+   DrawPanelStatus(8,409,grant);
+   Check(PanelInputText("status")==status && PanelInputText(key)==valid &&
+         ObjectGetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP)==grant+" | "+refusal &&
+         ObjectGetInteger(0,field,OBJPROP_BORDER_COLOR)==PanelAccent(CSM_PANEL_NAVY) &&
+         StringFind(ObjectGetString(0,field,OBJPROP_TOOLTIP),"invalido")<0,
+         covered+" refusal survives corrected "+key);
+}
 void CheckStatusResize()
 {
    // Keep the same native control throughout. At the six-point floor a
@@ -804,6 +831,12 @@ void CheckStatusWidth()
    CheckActionStatus(current,"Guardian: configuration","ultimo","configuration");
    CheckActionStatus(current,"Reemplazo parcial: SL/TP no verificado","parcial","no verificado");
    CheckActionStatus(current,"Reemplazo parcial: SL/TP verificado","parcial","verificado");
+   CheckActionStatus(current,"Sell Limit parcial: SL/TP no verificado","parcial","no verificado");
+   CheckActionStatus(current,"Buy Stop parcial: SL/TP verificado","parcial","verificado");
+   CheckRefusedEdit("BUY","amount","15");
+   CheckRefusedEdit("SELL","points","25");
+   CheckRefusedEdit("BUY","riskval","1");
+   CheckRefusedEdit("SELL","ratio","2");
    fixtureHeight=560;panelMinimized=true;RenderPanel();
    response.retcode=TRADE_RETCODE_TIMEOUT;response.comment="rechazo de reemplazo (mensaje sin verificar)";
    csmPanelStatus=BrokerFailureStatus("reemplazo",response,42);
