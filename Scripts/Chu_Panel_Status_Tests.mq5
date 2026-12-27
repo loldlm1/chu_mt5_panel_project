@@ -800,7 +800,11 @@ void CheckStatusWidth()
    DrawPanelStatus(8,409,reservation);
    Check(StatusFits() && PanelInputText("status")==reservation,
          "ordinary panel retains a complete reference when it fits");
-   fixtureWidth=150;panelMinimized=true;journalShowRole=true;RenderPanel();
+   fixtureWidth=150;fixtureHeight=220;panelMinimized=false;journalShowRole=true;RenderPanel();
+   CheckActionStatus(current,"Guardian: configuration","ultimo","configuration");
+   CheckActionStatus(current,"Reemplazo parcial: SL/TP no verificado","parcial","no verificado");
+   CheckActionStatus(current,"Reemplazo parcial: SL/TP verificado","parcial","verificado");
+   fixtureHeight=560;panelMinimized=true;RenderPanel();
    response.retcode=TRADE_RETCODE_TIMEOUT;response.comment="rechazo de reemplazo (mensaje sin verificar)";
    csmPanelStatus=BrokerFailureStatus("reemplazo",response,42);
    DrawPanelStatus(8,409,reservation);

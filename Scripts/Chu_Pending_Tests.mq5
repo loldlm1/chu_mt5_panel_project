@@ -51,6 +51,8 @@ bool converting=false,deleted=false,acceptReplacement=false,replacementLive=fals
 string calls="";
 int editSide=1;
 double fixtureBefore=0,afterDelete=0;
+enum PartialReply { NONE_PARTIAL, VERIFIED_FILL, MISSING_STOP, NO_FILL_ID, WRONG_ORDER, MISSING_REMAINDER_STOP, FILL_DISAPPEARS, DEAL_ONLY };
+PartialReply partialReply=NONE_PARTIAL;
 bool Active(const ulong ticket){return converting && ((ticket==42 && !deleted) || (ticket==43 && replacementLive));}
 long OrderValue(const ENUM_ORDER_PROPERTY_INTEGER key)
 {
@@ -65,7 +67,8 @@ double OrderAmount(const ENUM_ORDER_PROPERTY_DOUBLE key)
    if(replacementLive)
    {
       if(key==ORDER_PRICE_OPEN)return 99;
-      if(key==ORDER_SL)return 98;
+      if(key==ORDER_VOLUME_CURRENT && partialReply!=NONE_PARTIAL)return 0.02;
+      if(key==ORDER_SL)return partialReply==MISSING_REMAINDER_STOP?0:98;
       if(key==ORDER_TP)return 101;
    }
    if(key==ORDER_PRICE_OPEN)return 100+editSide;
@@ -118,11 +121,43 @@ bool FixtureCheck(const MqlTradeRequest &request,MqlTradeCheckResult &check)
    if(rollover==AT_CHECK)fixtureUTC=(datetime)chuClaims.expires;
    return true;
 }
+// Only the pending action sees these synthetic broker replies.
+int fillReads=0;
+bool FillAvailable(const ulong ticket)
+{return ticket==101 && partialReply!=NO_FILL_ID && (partialReply!=FILL_DISAPPEARS || ++fillReads==1);}
+long FillValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
+{
+   if(key==DEAL_POSITION_ID)return 77;
+   if(key==DEAL_ORDER)return partialReply==WRONG_ORDER?44:43;
+   if(key==DEAL_MAGIC)return (long)Magic;
+   if(key==DEAL_TYPE)return DEAL_TYPE_BUY;
+   if(key==DEAL_ENTRY)return DEAL_ENTRY_IN;
+   return 0;
+}
+string FillText(const ulong ticket,const ENUM_DEAL_PROPERTY_STRING key){return key==DEAL_SYMBOL?_Symbol:"";}
+int OpenFills(){return partialReply==NONE_PARTIAL?0:1;}
+ulong FillPosition(const int index){return index==0?77:0;}
+long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
+{
+   if(key==POSITION_IDENTIFIER)return 77;
+   if(key==POSITION_MAGIC)return (long)Magic;
+   return POSITION_TYPE_BUY;
+}
+double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
+{return key==POSITION_SL?(partialReply==MISSING_STOP?0:98):101;}
+string PositionText(const ENUM_POSITION_PROPERTY_STRING key){return key==POSITION_SYMBOL?_Symbol:"";}
 bool FixtureSend(const MqlTradeRequest &request,MqlTradeResult &result)
 {
    calls+="S";attempts++;recorded=request;
    if(!acceptReplacement){result.retcode=TRADE_RETCODE_REJECT;return false;}
    replacementLive=true;result.order=43;result.retcode=TRADE_RETCODE_PLACED;
+   if(partialReply!=NONE_PARTIAL)
+   {
+      result.retcode=TRADE_RETCODE_DONE_PARTIAL;
+      result.deal=partialReply==NO_FILL_ID?0:101;
+      if(partialReply==DEAL_ONLY)result.order=0;
+      result.volume=0.01;
+   }
    return true;
 }
 bool FixtureTrade::OrderDelete(const ulong ticket)
@@ -133,6 +168,14 @@ bool FixtureTrade::OrderDelete(const ulong ticket)
    if(rollover==AT_DELETE)fixtureUTC=(datetime)chuClaims.expires;
    return true;
 }
+#define HistoryDealSelect FillAvailable
+#define HistoryDealGetInteger FillValue
+#define HistoryDealGetString FillText
+#define PositionsTotal OpenFills
+#define PositionGetTicket FillPosition
+#define PositionGetInteger PositionValue
+#define PositionGetDouble PositionAmount
+#define PositionGetString PositionText
 #define OrderCheck FixtureCheck
 #define OrderSend FixtureSend
 #define TradePermissionsAllowed FixturePermissions
@@ -146,6 +189,14 @@ bool FixtureTrade::OrderDelete(const ulong ticket)
 #undef HistoryOrderSelect
 #undef HistoryOrderGetInteger
 #undef HistoryOrderGetDouble
+#undef HistoryDealSelect
+#undef HistoryDealGetInteger
+#undef HistoryDealGetString
+#undef PositionsTotal
+#undef PositionGetTicket
+#undef PositionGetInteger
+#undef PositionGetDouble
+#undef PositionGetString
 #undef OrderCheck
 #undef OrderSend
 #undef TradePermissionsAllowed
@@ -235,6 +286,16 @@ void CheckLicenseWindow(const string label,const datetime start,const Conversion
    converting=acceptReplacement=replacementLive=false;rollover=STEADY;
    chuClaims.issued=1;chuClaims.expires=0;ChuRefreshLicense();
 }
+void CheckPartialReplacement(const PartialReply reply,const string outcome)
+{
+   converting=acceptReplacement=true;deleted=replacementLive=false;partialReply=reply;fillReads=0;
+   checks=attempts=0;calls="";bid=100;fixtureBefore=afterDelete=0.03;csmPanelStatus="";
+   AdjustBrokerPendingOrder("Pending_42",99,101,100,103);
+   Check(calls=="CDHS" && !Active(42) && Active(43) && recorded.type==ORDER_TYPE_BUY_LIMIT &&
+         attempts==1 && StringFind(csmPanelStatus,"parcial")>=0 && StringFind(csmPanelStatus,outcome)>=0,
+         "partial replacement "+IntegerToString((int)reply)+" | "+csmPanelStatus);
+   converting=acceptReplacement=replacementLive=false;partialReply=NONE_PARTIAL;
+}
 void CheckSameTypeEdit(const int side)
 {
    converting=true;deleted=false;checks=0;attempts=0;bid=100;editSide=side;fixtureBefore=0.02;
@@ -315,6 +376,13 @@ void OnStart()
    CheckLicenseWindow("expiry before delete",199,AT_CHECK,"C","License Expired");
    CheckLicenseWindow("expiry after delete",199,AT_DELETE,"CD",warning);
    CheckLicenseWindow("expiry during reconciliation",199,AT_HISTORY,"CDH",warning);
+   CheckPartialReplacement(VERIFIED_FILL,"SL/TP verificado");
+   CheckPartialReplacement(MISSING_STOP,"ALERTA:");
+   CheckPartialReplacement(MISSING_REMAINDER_STOP,"ALERTA:");
+   CheckPartialReplacement(NO_FILL_ID,"SL/TP no verificado");
+   CheckPartialReplacement(WRONG_ORDER,"SL/TP no verificado");
+   CheckPartialReplacement(FILL_DISAPPEARS,"SL/TP no verificado");
+   CheckPartialReplacement(DEAL_ONLY,"SL/TP verificado");
    CheckSameTypeEdit(1);CheckSameTypeEdit(-1);
    ChuLicenseStatus captions[]={CHU_LICENSE_MISSING,CHU_LICENSE_UNCONFIGURED,CHU_LICENSE_ACCOUNT,
       CHU_LICENSE_EXPIRED,CHU_LICENSE_NOT_YET,CHU_LICENSE_INVALID};

@@ -98,6 +98,18 @@ class ConnectorSourceTests(unittest.TestCase):
         orders = (MODULES / 'Orders.mqh').read_text()
         # Normalize only the reviewed 0.20.2 edits. Keep the original trade
         # path digest so this still catches new sends or reordered checks.
+        # Pin the two post-send partial response additions independently,
+        # then compare the remaining path with the original digest below.
+        for start, end, digest in (
+            ('// A partial conversion', 'void AdjustBrokerPendingOrder(',
+             '38bf5273956c47ed4144f289f43567120119448a'),
+            ('   if(placed && result.retcode==TRADE_RETCODE_DONE_PARTIAL)', '   if(placed && (result.retcode',
+             '1b8d6836cd97ed8b4a7e29748fda7bc7ebd2c11c'),
+        ):
+            first = orders.index(start)
+            last = orders.index(end, first)
+            self.assertEqual(git_blob(orders[first:last]), digest)
+            orders = orders[:first] + orders[last:]
         panel_hooks = [
             ('      modify.type_filling=ORDER_FILLING_RETURN;\n', ''),
             ('SameBrokerVolume(lot,desired)', 'MathAbs(lot-desired)<1e-8'),

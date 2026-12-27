@@ -353,6 +353,8 @@ string PanelActionSummary(const string action,const bool standalone)
       int end=StringFind(action," ",code);
       return "rechazo previo "+StringSubstr(action,code,end<0?-1:end-code);
    }
+   if(StringFind(action,"Reemplazo parcial: ")==0)
+      return "parcial: "+StringSubstr(action,StringLen("Reemplazo parcial: "));
    if(StringFind(action,"SL/TP no verificado")>=0)
    {
       if(standalone && StringFind(action,": aceptada; SL/TP")>0)return "aceptada; SL/TP no verificado";
@@ -386,7 +388,8 @@ string PanelStatusCaption(const string guardian,const string action,const string
       string prior=" | ultimo: "+StringSubstr(action,StringLen("Guardian: "));
       if(PanelStatusFits(guardian+prior,width))return guardian+prior;
       if(PanelStatusFits("Guardian: vigente"+prior,width))return "Guardian: vigente"+prior;
-      return guardian;
+      if(PanelStatusFits("Vigente"+prior,width))return "Vigente"+prior;
+      return "ultimo: "+StringSubstr(action,StringLen("Guardian: "));
    }
    if(PanelStatusFits(detail,width))return detail;
    if(version || guardian=="")

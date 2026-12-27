@@ -328,6 +328,42 @@ bool PendingFrozen(const double entry,const double market,const BrokerRules &b)
    return b.freezeGap>0 && MathAbs(entry-market)<=b.freezeGap+1e-9;
 }
 
+// A partial conversion can leave both a position and a pending remainder.
+// Attribute only observed tickets. Guardian owns protected reconciliation.
+int PartialReplacementProtection(const MqlTradeRequest &request,const MqlTradeResult &result,
+                                 const ulong original,const bool protectedMode)
+{
+   MqlTradeResult observed=result;
+   bool filled=result.deal>0 && HistoryDealSelect(result.deal);
+   if(filled)
+   {
+      ulong order=(ulong)HistoryDealGetInteger(result.deal,DEAL_ORDER);
+      if(order==0 || (result.order>0 && result.order!=order) ||
+         HistoryDealGetString(result.deal,DEAL_SYMBOL)!=request.symbol ||
+         (ulong)HistoryDealGetInteger(result.deal,DEAL_MAGIC)!=request.magic ||
+         HistoryDealGetInteger(result.deal,DEAL_ENTRY)!=DEAL_ENTRY_IN ||
+         HistoryDealGetInteger(result.deal,DEAL_TYPE)!=(JournalBuyOrder(request.type)?DEAL_TYPE_BUY:DEAL_TYPE_SELL))return 0;
+      observed.order=order;
+   }
+   else observed.deal=0;
+   if(observed.order==0 || observed.order==original)return 0;
+   int remaining=0;
+   if(OrderSelect(observed.order))
+   {
+      if(OrderGetString(ORDER_SYMBOL)!=request.symbol || (ulong)OrderGetInteger(ORDER_MAGIC)!=request.magic ||
+         OrderGetInteger(ORDER_TYPE)!=request.type)return 0;
+      remaining=ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),request);
+   }
+   else if(!filled)return 0;
+   if(!protectedMode)JournalAcceptedEntry(request,observed,original);
+   // If history changes during verification, do not fall back to checking
+   // the remainder a second time in place of the filled position.
+   observed.order=0;
+   int position=filled?VerifyEntryProtection(request,observed):0;
+   if(remaining<0 || position<0)return -1;
+   return remaining==1 && position==1?1:0;
+}
+
 void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const double expectedEntry,const double expectedSL,const double expectedTP)
 {
    if(!ChuRequireEntryLicense()) return;
@@ -495,6 +531,15 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
    }
    bool placed=OrderSend(request,result);
    GuardianFinish(replacementGuard,placed,result);
+   if(placed && result.retcode==TRADE_RETCODE_DONE_PARTIAL)
+   {
+      ForgetPriceLevel(key);
+      int protection=PartialReplacementProtection(request,result,ticket,replacementGuard.protectedMode);
+      csmPanelStatus=protection==1?(request.sl==0?"Reemplazo parcial: SIN SL":"Reemplazo parcial: SL/TP verificado"):
+         protection<0?"ALERTA: parcial con fallo SL/TP":"Reemplazo parcial: SL/TP no verificado";
+      PrintFormat("CSM: %s original=%I64u order=%I64u deal=%I64u",csmPanelStatus,ticket,result.order,result.deal);
+      return;
+   }
    if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE))
    {
       ForgetPriceLevel(key);

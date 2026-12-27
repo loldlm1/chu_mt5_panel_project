@@ -197,6 +197,27 @@ void CheckTag(const string state,const string scenario,const bool resolve)
    Check(ok && FileIsExist(GuardianReservationPath())!=resolve &&
          (availableFills>=100 || JournalIdeaGet("o",42)==(resolve?"idea-42":"")),state+" "+scenario);
 }
+// Broker setup is second-resolution. A positive response ID still needs
+// chronology for a new order. MODIFY targets the original, older ticket.
+void CheckChronology(const bool pending,const bool byDeal,const ulong start,const bool resolve,const bool modify=false)
+{
+   GuardianReservation r={};
+   if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
+   r.brokerStart=start;r.position=0;r.positionIdentifier=0;
+   r.action=modify?TRADE_ACTION_MODIFY:pending?TRADE_ACTION_PENDING:TRADE_ACTION_DEAL;
+   r.type=pending?ORDER_TYPE_BUY_LIMIT:ORDER_TYPE_BUY;
+   if(modify)r.order=42;
+   else if(byDeal)r.resultDeal=101;
+   else {r.resultOrder=42;r.state="accepted";}
+   pendingHistory=pending;remainingVolume=pending?0.01:0;
+   brokerTag="";
+   bool ok=GuardianSaveReservation(r) && GuardianRecoverReservation(deviceId)==resolve &&
+      FileIsExist(GuardianReservationPath())!=resolve;
+   string idea=resolve?"idea-42":"";
+   string label=modify?"modify":pending?"pending":"market";
+   Check(ok && JournalIdeaGet("o",42)==idea && JournalIdeaGet("d",101)==idea && JournalIdeaGet("p",88)==idea,
+         label+(byDeal?" deal":" order")+" setup 15 start "+JournalUInt(start));
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -241,5 +262,14 @@ void OnStart()
    CheckTag("uncertain","legacy unique",true);
    CheckTag("uncertain","legacy missing",false);
    CheckTag("uncertain","explicit deal",true);
+   for(int i=0;i<4;i++)
+   {
+      bool pending=i>=2,byDeal=i%2==0;
+      CheckChronology(pending,byDeal,16,false);
+      CheckChronology(pending,byDeal,15,true);
+      CheckChronology(pending,byDeal,14,true);
+      CheckChronology(pending,byDeal,0,false);
+   }
+   CheckChronology(true,false,16,true,true);
    Print("Recovery fixture failures: ",failures);
 }

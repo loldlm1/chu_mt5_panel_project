@@ -154,6 +154,9 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
       if(state==ORDER_STATE_FILLED && remaining!=0)return false;
    }
    if(setup<=0 || !SameBrokerVolume(initial,r.volume) || !MathIsValidNumber(remaining) || remaining<0 || remaining>initial)return false;
+   // A response ID identifies a ticket, not when it was created. Only a
+   // modification can legitimately target a ticket older than the attempt.
+   if(r.action!=TRADE_ACTION_MODIFY && (r.brokerStart==0 || (ulong)setup<r.brokerStart))return false;
    double filled=0,correction=0;
    datetime end=TimeTradeServer();
    if(end<setup || !HistorySelect((datetime)setup,end) || HistoryDealsTotal()>GUARDIAN_MAX_HISTORY)return false;
@@ -353,8 +356,18 @@ bool GuardianBegin(const MqlTradeRequest &request,GuardianAttempt &a,const ulong
    a.reservation.symbol=request.symbol;a.reservation.magic=request.magic;a.reservation.order=request.order;a.reservation.position=request.position;
    a.reservation.action=(int)request.action;a.reservation.type=(int)request.type;a.reservation.volume=request.volume;
    a.reservation.price=request.price;a.reservation.stop=request.sl;a.reservation.tp=request.tp;a.reservation.risk=freshRisk;a.reservation.state="prepared";
-   a.reservation.brokerStart=(ulong)TimeTradeServer();
-   if(a.reservation.brokerStart==0)return GuardianBlock(a,"unknown");
+   // TimeTradeServer is a local estimate. Using it as the lower bound can
+   // exclude the actual fill on a fast host. Take the last broker timestamp
+   // and require the same freshness window as GuardianQuote.
+   bool entry=request.action==TRADE_ACTION_DEAL || request.action==TRADE_ACTION_PENDING;
+   datetime start=entry?TimeCurrent():TimeTradeServer();
+   if(start<=0)return GuardianBlock(a,"unknown");
+   if(entry)
+   {
+      datetime estimate=TimeTradeServer();
+      if(estimate<start || estimate-start>10)return GuardianBlock(a,"unknown");
+   }
+   a.reservation.brokerStart=(ulong)start;
    if(request.action==TRADE_ACTION_SLTP)
    {
       if(!PositionSelectByTicket(request.position))return GuardianBlock(a,"unknown");
