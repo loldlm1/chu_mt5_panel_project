@@ -218,7 +218,7 @@ class GuardianSourceTests(unittest.TestCase):
         self.assertIn('if(candidate==0)return false;',tag)
         self.assertIn('candidate!=0 && candidate!=t',tag)
         self.assertNotIn('GuardianFinalizeReservation(',tag)
-        self.assertIn('if(r.positionIdentifier>0)observed=GuardianPositionObserved(r.positionIdentifier,r);',source)
+        self.assertIn('if(r.positionIdentifier>0)observed=GuardianPositionObserved(r.positionIdentifier,r,none);',source)
 
     def test_observations_and_storage_faults_have_auditable_contract(self):
         source=(MOD / 'GuardianOrders.mqh').read_text()

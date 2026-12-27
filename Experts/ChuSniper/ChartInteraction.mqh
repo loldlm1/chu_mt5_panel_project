@@ -236,6 +236,7 @@ void HandleChartMouseMove(const int x,const int y,const string state)
       if(MathAbs(OrderGetDouble(ORDER_PRICE_OPEN)-priceLevels[slot].price)>_Point/2)
       {panelDirty=true;return;}
       chartDragStartSL=OrderGetDouble(ORDER_SL);chartDragStartTP=OrderGetDouble(ORDER_TP);
+      if(GetLastError()!=0){panelDirty=true;return;}
    }
    chartDragKey=candidate;chartDragStartPrice=priceLevels[slot].price;
    chartDragPrice=chartDragStartPrice;chartDragMouseOffset=chartDragStartPrice-mouse;

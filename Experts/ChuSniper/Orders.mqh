@@ -110,45 +110,61 @@ bool BuildProtectedRequest(const ENUM_ORDER_TYPE type,const double entry,const d
 }
 // Match the returned order or deal's position identifier; never guess from last ticket.
 // 1: requested protection verified; -1: missing; -2: different; 0: unknown.
-int ProtectionMatch(const double sl,const double tp,const MqlTradeRequest &request)
+int ProtectionMatch(const double sl,const bool slKnown,const double tp,const bool tpKnown,const MqlTradeRequest &request)
 {
-   if((request.sl>0 && sl<=0) || (request.tp>0 && tp<=0)) return -1;
-   if(!MathIsValidNumber(sl) || !MathIsValidNumber(tp) || sl<0 || tp<0 ||
-      (request.sl==0 && sl!=0) || (request.tp==0 && tp!=0)) return -2;
+   if((slKnown && request.sl>0 && sl==0) || (tpKnown && request.tp>0 && tp==0))return -1;
+   if((slKnown && (sl<0 || (request.sl==0 && sl!=0))) ||
+      (tpKnown && (tp<0 || (request.tp==0 && tp!=0))))return -2;
    BrokerRules b;
-   if(!ReadBrokerRules(b)) return 0;
-   if(PriceChanged(sl,request.sl,b) || PriceChanged(tp,request.tp,b)) return -2;
-   return 1;
+   if(!ReadBrokerRules(b))return 0;
+   if((slKnown && PriceChanged(sl,request.sl,b)) || (tpKnown && PriceChanged(tp,request.tp,b)))return -2;
+   return slKnown && tpKnown?1:0;
+}
+// Read the two levels independently. A failed read prevents attribution,
+// but must not hide a proved discrepancy on the other level.
+bool ReadReportedProtection(const MqlTradeRequest &request,const bool position,int &protection)
+{
+   ResetLastError();
+   double sl=position?PositionGetDouble(POSITION_SL):OrderGetDouble(ORDER_SL);
+   bool slKnown=GetLastError()==0 && MathIsValidNumber(sl);
+   ResetLastError();
+   double tp=position?PositionGetDouble(POSITION_TP):OrderGetDouble(ORDER_TP);
+   bool tpKnown=GetLastError()==0 && MathIsValidNumber(tp);
+   protection=ProtectionMatch(sl,slKnown,tp,tpKnown,request);
+   return slKnown && tpKnown;
 }
 // Judge each matched leg on its own. A size or link conflict blocks
 // attribution but cannot erase a known protection failure on either leg.
-struct EntryFill
-{
-   ulong order,identifier;
-   long timeMillis;
-   double volume;
-};
 bool ReadEntryFill(const MqlTradeRequest &request,const ulong deal,EntryFill &fill)
 {
    ResetLastError();
    if(HistoryDealGetString(deal,DEAL_SYMBOL)!=request.symbol ||
       (ulong)HistoryDealGetInteger(deal,DEAL_MAGIC)!=request.magic ||
       !BrokerEntrySide(deal,JournalBuyOrder(request.type)))return false;
+   fill.ticket=deal;
    fill.order=(ulong)HistoryDealGetInteger(deal,DEAL_ORDER);
    fill.identifier=(ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID);
+   if(GetLastError()!=0 || !fill.order || !fill.identifier)return false;
+   // Identity alone can locate the stop for an alert. The chronology and
+   // volume still need independent proof before either ID can be mapped.
    fill.timeMillis=HistoryDealGetInteger(deal,DEAL_TIME_MSC);
+   if(GetLastError()!=0)fill.timeMillis=-1;
+   ResetLastError();
    fill.volume=HistoryDealGetDouble(deal,DEAL_VOLUME);
-   return GetLastError()==0 && fill.order!=0 && fill.identifier!=0;
+   if(GetLastError()!=0)fill.volume=-1;
+   return true;
 }
 bool EntryPositionProtection(const MqlTradeRequest &request,const ulong deal,const EntryFill &fill,int &protection)
 {
    EntryFill latest;
    if(!HistoryDealSelect(deal))return false;
-   if(!ReadEntryFill(request,deal,latest) || latest.order!=fill.order || latest.identifier!=fill.identifier ||
-      latest.timeMillis!=fill.timeMillis || !SameBrokerVolume(latest.volume,fill.volume))return false;
+   if(!ReadEntryFill(request,deal,latest) || latest.order!=fill.order || latest.identifier!=fill.identifier)return false;
+   bool consistent=latest.timeMillis==fill.timeMillis && SameBrokerVolume(latest.volume,fill.volume);
    ResetLastError();
    int count=PositionsTotal();
    if(GetLastError()!=0 || count<0)return false;
+   double volume=0;
+   bool buy=JournalBuyOrder(request.type);
    for(int i=0;i<count;i++)
    {
       if(!PositionGetTicket(i))return false;
@@ -156,24 +172,21 @@ bool EntryPositionProtection(const MqlTradeRequest &request,const ulong deal,con
       ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
       if(GetLastError()!=0 || !identifier)return false;
       if(identifier!=fill.identifier)continue;
-      bool buy=JournalBuyOrder(request.type);
       if(PositionGetString(POSITION_SYMBOL)!=request.symbol || (ulong)PositionGetInteger(POSITION_MAGIC)!=request.magic ||
-         PositionGetInteger(POSITION_TYPE)!=(buy?POSITION_TYPE_BUY:POSITION_TYPE_SELL))return false;
-      double sl=PositionGetDouble(POSITION_SL),tp=PositionGetDouble(POSITION_TP),volume=PositionGetDouble(POSITION_VOLUME);
-      if(GetLastError()!=0)return false;
-      protection=ProtectionMatch(sl,tp,request);
-      return BrokerPositionVolume(fill.order,fill.identifier,fill.volume,volume,buy,fill.timeMillis);
+         PositionGetInteger(POSITION_TYPE)!=(buy?POSITION_TYPE_BUY:POSITION_TYPE_SELL) || GetLastError()!=0)return false;
+      if(!ReadReportedProtection(request,true,protection) || !consistent)return false;
+      ResetLastError();
+      volume=PositionGetDouble(POSITION_VOLUME);
+      if(GetLastError()!=0 || !MathIsValidNumber(volume) || volume<=0)return false;
+      break;
    }
-   // A deal can identify its order before a live position is available.
-   return true;
-}
-bool ReadOrderProtection(const MqlTradeRequest &request,int &protection)
-{
-   ResetLastError();
-   double sl=OrderGetDouble(ORDER_SL),tp=OrderGetDouble(ORDER_TP);
-   if(GetLastError()!=0)return false;
-   protection=ProtectionMatch(sl,tp,request);
-   return true;
+   // A deal can outlive its position. Require the exact opening fill and
+   // a balanced history even after a complete exit.
+   BrokerEntries entries;
+   if(!consistent || ArrayResize(entries.fills,1)!=1)return false;
+   entries.fills[0]=fill;
+   return entries.Index(request.symbol,request.magic) &&
+      BrokerPositionBalance(fill.order,fill.identifier,fill.volume,volume,buy,entries) && entries.Complete();
 }
 // A clean placement or unlinked FILLED history can establish the order
 // alone. A link, partial state or size change needs the corresponding fill.
@@ -217,7 +230,7 @@ int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &r
    // Identity can establish a protection warning even when the link
    // or volume is unreadable. It cannot authorize an idea mapping.
    bool inspect=active && (matched || SelectedEntryMatches(request.symbol,request.magic,request.type));
-   bool levelsRead=!inspect || ReadOrderProtection(request,remaining);
+   bool levelsRead=!inspect || ReadReportedProtection(request,false,remaining);
    bool positionValid=!filled || EntryPositionProtection(request,result.deal,fill,position);
    bool stable=false,vanished=false;
    if(matched)
@@ -231,7 +244,7 @@ int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &r
       if(active && reread && (sameTicket || SelectedEntryMatches(request.symbol,request.magic,request.type)))
       {
          int level=0;
-         if(!ReadOrderProtection(request,level))levelsRead=false;
+         if(!ReadReportedProtection(request,false,level))levelsRead=false;
          if(level<0 || remaining==1)remaining=level;
       }
    }
@@ -278,7 +291,7 @@ string PendingEditStatus(const MqlTradeRequest &request,const MqlTradeResult &re
       OrderReportsPartial(before) || (matched && OrderReportsPartial(row));
    int protection=0;
    if(selected && (matched || SelectedEntryMatches(request.symbol,request.magic,request.type)) &&
-      !ReadOrderProtection(request,protection))matched=false;
+      !ReadReportedProtection(request,false,protection))matched=false;
    if(protection<0)return partial?PartialEntryStatus("Pendiente",protection,false):"ALERTA: fallo SL/TP en pendiente";
    ResetLastError();
    double price=matched?OrderGetDouble(ORDER_PRICE_OPEN):0;
@@ -430,11 +443,12 @@ void SubmitOrder()
 bool IsManagedPendingOrder(const ulong ticket)
 {
    if(!OrderSelect(ticket)) return false;
+   ResetLastError();
    if(OrderGetString(ORDER_SYMBOL)!=_Symbol) return false;
    if(OrderGetInteger(ORDER_MAGIC)!=(long)Magic) return false;
    ENUM_ORDER_TYPE type=(ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
-   return type==ORDER_TYPE_BUY_STOP || type==ORDER_TYPE_BUY_LIMIT ||
-          type==ORDER_TYPE_SELL_STOP || type==ORDER_TYPE_SELL_LIMIT;
+   return GetLastError()==0 && (type==ORDER_TYPE_BUY_STOP || type==ORDER_TYPE_BUY_LIMIT ||
+          type==ORDER_TYPE_SELL_STOP || type==ORDER_TYPE_SELL_LIMIT);
 }
 
 void RenderBrokerPendingLines()
@@ -445,10 +459,12 @@ void RenderBrokerPendingLines()
       ulong ticket=OrderGetTicket(i);
       if(!ticket || !IsManagedPendingOrder(ticket)) continue;
       ENUM_ORDER_TYPE type=(ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+      double entry=OrderGetDouble(ORDER_PRICE_OPEN);
+      if(GetLastError()!=0 || !MathIsValidNumber(entry) || entry<=0)continue;
       string key=StringFormat("Pending_%I64u",ticket);
       bool buy=(type==ORDER_TYPE_BUY_STOP || type==ORDER_TYPE_BUY_LIMIT);
       bool fresh=PriceLevelSlot(key)<0;
-      DrawPriceLevel(key,OrderGetDouble(ORDER_PRICE_OPEN),buy?buyColor:sellColor,true);
+      DrawPriceLevel(key,entry,buy?buyColor:sellColor,true);
       if(fresh) ObjectSetString(0,PanelObjectName(key),OBJPROP_TOOLTIP,
                       StringFormat("#%I64u | %s | arrastra la entrada",ticket,OrderTypeCaption(type)));
    }
@@ -482,6 +498,47 @@ bool PendingFrozen(const double entry,const double market,const BrokerRules &b)
    return b.freezeGap>0 && MathAbs(entry-market)<=b.freezeGap+1e-9;
 }
 
+// A pending edit preserves both protection levels, expiry and comment.
+// Recheck the same source after preflight and after durable preparation.
+struct PendingSource
+{
+   ENUM_ORDER_TYPE type;
+   double price,volume,stop,target;
+   ENUM_ORDER_TYPE_TIME timeType;
+   datetime expiration;
+   string comment;
+};
+bool ReadPendingSource(const ulong ticket,PendingSource &source)
+{
+   if(!ticket || !IsManagedPendingOrder(ticket))return false;
+   source.type=(ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+   source.price=OrderGetDouble(ORDER_PRICE_OPEN);
+   source.volume=OrderGetDouble(ORDER_VOLUME_CURRENT);
+   source.stop=OrderGetDouble(ORDER_SL);source.target=OrderGetDouble(ORDER_TP);
+   source.timeType=(ENUM_ORDER_TYPE_TIME)OrderGetInteger(ORDER_TYPE_TIME);
+   source.expiration=(datetime)OrderGetInteger(ORDER_TIME_EXPIRATION);
+   source.comment=OrderGetString(ORDER_COMMENT);
+   return GetLastError()==0 && MathIsValidNumber(source.price) && source.price>0 &&
+      MathIsValidNumber(source.volume) && source.volume>0 && MathIsValidNumber(source.stop) &&
+      MathIsValidNumber(source.target);
+}
+bool PendingUnchanged(const ulong ticket,const PendingSource &original)
+{
+   PendingSource current;
+   return ReadPendingSource(ticket,current) && current.type==original.type &&
+      current.price==original.price && SameBrokerVolume(current.volume,original.volume) &&
+      current.stop==original.stop && current.target==original.target &&
+      current.timeType==original.timeType && current.expiration==original.expiration && current.comment==original.comment;
+}
+bool ConfirmPreparedPending(const ulong ticket,const PendingSource &original,GuardianAttempt &guard)
+{
+   if(!TradePermissionsAllowed() || !PendingUnchanged(ticket,original))
+      csmPanelStatus="Pendiente cambio en broker: reintenta manualmente";
+   else if(guard.protectedMode?GuardianSubmissionCurrent(guard.lease):
+           GuardianAccessCurrent(false,guard.linked) && ChuRequireEntryLicense())return true;
+   GuardianCancelUnsent(guard);
+   return false;
+}
 void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const double expectedEntry,const double expectedSL,const double expectedTP)
 {
    if(!ChuRequireEntryLicense()) return;
@@ -491,25 +548,24 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
       return;
    }
    ulong ticket=(ulong)StringToInteger(StringSubstr(key,StringLen("Pending_")));
-   if(ticket==0 || !IsManagedPendingOrder(ticket))
+   PendingSource original;
+   if(!ReadPendingSource(ticket,original))
    {
       csmPanelStatus="Pendiente ya no disponible o fuera del alcance";
       return;
    }
-   ENUM_ORDER_TYPE oldType=(ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
-   bool buy=(oldType==ORDER_TYPE_BUY_STOP || oldType==ORDER_TYPE_BUY_LIMIT);
-   double oldPrice=OrderGetDouble(ORDER_PRICE_OPEN);
-   double volume=OrderGetDouble(ORDER_VOLUME_CURRENT);
-   double oldStop=OrderGetDouble(ORDER_SL),oldTarget=OrderGetDouble(ORDER_TP);
+   ENUM_ORDER_TYPE oldType=original.type;
+   bool buy=BuyOrderType(oldType);
+   double oldPrice=original.price,volume=original.volume,oldStop=original.stop,oldTarget=original.target;
    if(MathAbs(oldPrice-expectedEntry)>_Point/2 || MathAbs(oldStop-expectedSL)>_Point/2 ||
       MathAbs(oldTarget-expectedTP)>_Point/2)
    {
       csmPanelStatus="Pendiente cambio en broker; vuelve a arrastrar";
       return;
    }
-   ENUM_ORDER_TYPE_TIME timeType=(ENUM_ORDER_TYPE_TIME)OrderGetInteger(ORDER_TYPE_TIME);
-   datetime expiration=(datetime)OrderGetInteger(ORDER_TIME_EXPIRATION);
-   string comment=OrderGetString(ORDER_COMMENT);
+   ENUM_ORDER_TYPE_TIME timeType=original.timeType;
+   datetime expiration=original.expiration;
+   string comment=original.comment;
    MqlTick quote;BrokerRules b;
    if(!ReadBrokerRules(b) || !SymbolInfoTick(_Symbol,quote) || !ValidBrokerQuote(quote))
    {csmPanelStatus="Sin cotizacion/reglas para editar pendiente";return;}
@@ -551,20 +607,17 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
       modify.type_time=timeType;modify.expiration=expiration;
       if(!TradePermissionsAllowed() || !OrderCheck(modify,check) || check.retcode!=0)
       {csmPanelStatus="Pendiente conservada: "+check.comment;return;}
-      if(!IsManagedPendingOrder(ticket) || PriceChanged(OrderGetDouble(ORDER_PRICE_OPEN),oldPrice,b) ||
-         PriceChanged(OrderGetDouble(ORDER_SL),oldStop,b) || PriceChanged(OrderGetDouble(ORDER_TP),oldTarget,b) ||
-         (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE)!=oldType ||
-         MathAbs(OrderGetDouble(ORDER_VOLUME_CURRENT)-volume)>1e-8 ||
-         (ENUM_ORDER_TYPE_TIME)OrderGetInteger(ORDER_TYPE_TIME)!=timeType ||
-         (datetime)OrderGetInteger(ORDER_TIME_EXPIRATION)!=expiration)
+      if(!PendingUnchanged(ticket,original))
       {csmPanelStatus="Pendiente cambio en broker";return;}
       if(!ChuRequireEntryLicense()) return;
       BrokerEntryOrder before={};
-      ReadEntryOrder(ticket,true,modify.symbol,modify.magic,newType,before);
+      if(!ReadEntryOrder(ticket,true,modify.symbol,modify.magic,newType,before))
+      {csmPanelStatus="Pendiente cambio en broker";return;}
       MqlTradeRequest guardianCandidate=modify;guardianCandidate.type=newType;guardianCandidate.volume=volume;
       bool guardianNeeded=!GuardianPendingReduces(_Symbol,buy,volume,oldPrice,oldStop,price,stop);
       GuardianAttempt guard;
       if(guardianNeeded && (!GuardianBegin(guardianCandidate,guard,ticket) || !GuardianReadyToSend(guardianCandidate,guard))) return;
+      if(guardianNeeded && !ConfirmPreparedPending(ticket,original,guard))return;
       if(!guardianNeeded && !ChuRequireEntryLicense()) return;
       bool changed=OrderSend(modify,result);
       if(guardianNeeded) GuardianFinish(guard,changed,result);
@@ -596,14 +649,7 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
       return;
    }
    // Recheck immediately before cancellation. The operation is explicitly not atomic.
-   if(!IsManagedPendingOrder(ticket) ||
-      (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE)!=oldType ||
-      MathAbs(OrderGetDouble(ORDER_PRICE_OPEN)-oldPrice)>_Point/2 ||
-      MathAbs(OrderGetDouble(ORDER_VOLUME_CURRENT)-volume)>1e-8 ||
-      MathAbs(OrderGetDouble(ORDER_SL)-oldStop)>_Point/2 ||
-      MathAbs(OrderGetDouble(ORDER_TP)-oldTarget)>_Point/2 ||
-      (ENUM_ORDER_TYPE_TIME)OrderGetInteger(ORDER_TYPE_TIME)!=timeType ||
-      (datetime)OrderGetInteger(ORDER_TIME_EXPIRATION)!=expiration)
+   if(!PendingUnchanged(ticket,original))
    {
       csmPanelStatus="Pendiente cambio en broker: reintenta manualmente";
       return;
@@ -617,6 +663,7 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
    if(!ChuRequireEntryLicense()) return;
    GuardianAttempt replacementGuard;
    if(!GuardianBegin(request,replacementGuard,ticket) || !GuardianReadyToSend(request,replacementGuard,ticket)) return;
+   if(!ConfirmPreparedPending(ticket,original,replacementGuard))return;
    if(!trade.OrderDelete(ticket) || trade.ResultRetcode()!=TRADE_RETCODE_DONE)
    {
       GuardianCancelUnsent(replacementGuard);

@@ -29,6 +29,7 @@ long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 }
 double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key){return key==POSITION_SL?visibleSL:key==POSITION_VOLUME?visibleVolume:0;}
 string PositionText(const ENUM_POSITION_PROPERTY_STRING key){return key==POSITION_SYMBOL?_Symbol:"";}
+string changeSet="";
 bool selectedHistory=false,reduced=false,sellPending=false,wrongExit=false;
 bool SelectPositionHistory(const ulong identifier){selectedHistory=true;return identifier==88;}
 int availableFills=1,historicalOrders=1;
@@ -77,7 +78,14 @@ string OrderText(const ulong ticket,const ENUM_ORDER_PROPERTY_STRING key)
 double OrderAmount(const ulong ticket,const ENUM_ORDER_PROPERTY_DOUBLE key)
 {return key==ORDER_VOLUME_INITIAL?originalVolume:remainingVolume;}
 int DealCount(){return closed?2:availableFills+(selectedHistory && reduced?1:0);}
-ulong DealAt(const int index){return 101+index;}
+ulong DealAt(const int index)
+{
+   if(selectedHistory && changeSet=="substitution")return 102;
+   if(selectedHistory && changeSet=="duplicate entry")return 101;
+   if(selectedHistory && changeSet=="reordered")return 102-index;
+   if(changeSet=="duplicate both")return 101;
+   return 101+index;
+}
 long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
 {
    bool exit=(closed && ticket!=101) || (reduced && ticket>(ulong)(100+availableFills));
@@ -90,7 +98,7 @@ long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
    if(key==DEAL_TIME_MSC)return selectedHistory && paidEarlier?15749:dealMillis;
    if(key==DEAL_ENTRY)return exit?DEAL_ENTRY_OUT:DEAL_ENTRY_IN;
    if(key==DEAL_POSITION_ID)return 88;
-   if(key==DEAL_MAGIC)return 11;
+   if(key==DEAL_MAGIC)return selectedHistory && changeSet=="changed magic"?12:11;
    if(key==DEAL_ORDER && unknownParent){SetUserError(2);return 0;}
    if(key==DEAL_ORDER)return exit?43:42;
    return 0;
@@ -98,8 +106,13 @@ long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
 bool DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key,long &value)
 {value=DealValue(ticket,key);return key!=DEAL_ORDER || !unknownParent;}
 double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
-{return key==DEAL_VOLUME?(closed && ticket==101?closedEntry:pendingHistory || availableFills>1?0.01:0.02):0;}
-string DealText(const ulong ticket,const ENUM_DEAL_PROPERTY_STRING key){return key==DEAL_SYMBOL?_Symbol:"";}
+{
+   if(key!=DEAL_VOLUME)return 0;
+   if(selectedHistory && changeSet=="redistributed")return ticket==101?0.005:0.015;
+   return closed && ticket==101?closedEntry:pendingHistory || availableFills>1?0.01:0.02;
+}
+string DealText(const ulong ticket,const ENUM_DEAL_PROPERTY_STRING key)
+{return key==DEAL_SYMBOL?(selectedHistory && changeSet=="changed symbol"?_Symbol+"x":_Symbol):"";}
 long ActiveValue(const ENUM_ORDER_PROPERTY_INTEGER key)
 {return key==ORDER_STATE?pendingState:OrderValue(42,key);}
 double ActiveAmount(const ENUM_ORDER_PROPERTY_DOUBLE key)
@@ -220,7 +233,10 @@ void CheckTag(const string state,const string scenario,const bool resolve)
       if(scenario=="legacy changed")r.resultOrder=43;
       if(scenario=="legacy missing")brokerTag="";
    }
-   if(scenario=="explicit deal"){r.resultDeal=101;brokerTag="";}
+   if(scenario=="explicit deal" || scenario=="substitution"){r.resultDeal=101;brokerTag="";}
+   changeSet=scenario;
+   if(scenario=="duplicate entry" || scenario=="duplicate both" || scenario=="reordered" ||
+      scenario=="redistributed")availableFills=2;
    if(scenario=="weak stop")visibleSL=99;
    if(scenario=="missing fill" || scenario=="late duplicate")availableFills=0;
    if(scenario=="pending" || scenario=="empty pending")
@@ -247,7 +263,9 @@ void CheckTag(const string state,const string scenario,const bool resolve)
       availableFills=1;historicalOrders=2;
       ok=ok && !GuardianRecoverReservation(deviceId);
    }
+   changeSet="";
    Check(ok && FileIsExist(GuardianReservationPath())!=resolve &&
+         (resolve || (JournalIdeaGet("d",101)=="" && JournalIdeaGet("p",88)=="")) &&
          (availableFills>=100 || JournalIdeaGet("o",42)==(resolve?"idea-42":"")),state+" "+scenario);
 }
 // The attempt lower bound is in seconds. A positive response ID still needs
@@ -502,6 +520,13 @@ void OnStart()
    CheckTag("uncertain","legacy unique",true);
    CheckTag("uncertain","legacy missing",false);
    CheckTag("uncertain","explicit deal",true);
+   CheckTag("uncertain","substitution",false);
+   CheckTag("accepted","redistributed",false);
+   CheckTag("accepted","duplicate entry",false);
+   CheckTag("accepted","duplicate both",false);
+   CheckTag("accepted","reordered",true);
+   CheckTag("accepted","changed symbol",false);
+   CheckTag("accepted","changed magic",false);
    for(int i=0;i<4;i++)
    {
       bool pending=i>=2,byDeal=i%2==0;

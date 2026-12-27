@@ -41,6 +41,17 @@ int SelectedManagedSide()
    if(GetLastError()!=0)return 0;
    return type==POSITION_TYPE_BUY?1:type==POSITION_TYPE_SELL?-1:0;
 }
+// Read both levels from the same selection. Only a successful read of zero
+// means that the broker has no stop or target.
+bool SelectedProtection(PositionRow &row)
+{
+   ResetLastError();
+   row.stop=PositionGetDouble(POSITION_SL);row.target=PositionGetDouble(POSITION_TP);
+   if(GetLastError()==0 && MathIsValidNumber(row.stop) && row.stop>=0 &&
+      MathIsValidNumber(row.target) && row.target>=0)return true;
+   row.stop=row.target=EMPTY_VALUE;
+   return false;
+}
 // Determine the BE activation side without opening an order or querying history.
 // The same symbol/Magic policy as the managed position collector applies.
 int ResolveBEActivationSide(const int selected)
@@ -71,8 +82,8 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
       rows[n].id=id;rows[n].identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
       rows[n].open=PositionGetDouble(POSITION_PRICE_OPEN);
       rows[n].vol=PositionGetDouble(POSITION_VOLUME);
-      rows[n].stop=PositionGetDouble(POSITION_SL);
-      rows[n].target=PositionGetDouble(POSITION_TP);
+      if(GetLastError()!=0)rows[n].vol=0;
+      SelectedProtection(rows[n]);
       rows[n].cost=0;rows[n].costKnown=false;
       ResetLastError();
       rows[n].swap=PositionGetDouble(POSITION_SWAP);
@@ -92,8 +103,9 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
    for(int i=0;i<ArraySize(rows);i++)
    {
       if(!PositionSelectByTicket(rows[i].id)) continue;
+      ResetLastError();
       ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
-      if(!identifier || identifier!=rows[i].identifier)continue;
+      if(GetLastError()!=0 || !identifier || identifier!=rows[i].identifier || rows[i].vol<=0 || rows[i].open<=0)continue;
       int cached=-1;
       if(useUiCache)
       {

@@ -59,21 +59,40 @@ void JournalAcceptedEntry(const MqlTradeRequest &request,const MqlTradeResult &r
    if(idea=="")idea=JournalIdeaGet("o",replacement);bool ambiguous=false;
    if(idea=="" && groupMode)
    {
+      // A missed group member could make an ambiguous idea look unique.
+      // Keep the accepted IDs provisional until the scope can be read.
       bool buy=JournalBuyOrder(request.type);
-      for(int i=PositionsTotal()-1;i>=0;i--)
+      ResetLastError();
+      int positions=PositionsTotal(),orders=OrdersTotal();
+      if(GetLastError()!=0 || positions<0 || orders<0)return;
+      for(int i=positions-1;i>=0;i--)
       {
-         ulong t=PositionGetTicket(i);
-         if(t==0 || PositionGetString(POSITION_SYMBOL)!=request.symbol || PositionGetInteger(POSITION_MAGIC)!=(long)Magic ||
-            (PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY)!=buy) continue;
-         JournalConsiderIdea(JournalPositionIdea((ulong)PositionGetInteger(POSITION_IDENTIFIER)),idea,ambiguous);
+         ResetLastError();
+         if(!PositionGetTicket(i))return;
+         string symbol=PositionGetString(POSITION_SYMBOL);
+         ulong magic=(ulong)PositionGetInteger(POSITION_MAGIC);
+         long side=PositionGetInteger(POSITION_TYPE);
+         if(GetLastError()!=0)return;
+         if(symbol!=request.symbol || magic!=request.magic || side!=(buy?POSITION_TYPE_BUY:POSITION_TYPE_SELL))continue;
+         ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
+         if(GetLastError()!=0 || !identifier)return;
+         JournalConsiderIdea(JournalPositionIdea(identifier),idea,ambiguous);
       }
-      for(int i=OrdersTotal()-1;i>=0;i--)
+      for(int i=orders-1;i>=0;i--)
       {
+         ResetLastError();
          ulong t=OrderGetTicket(i);
-         if(t==0 || t==result.order || OrderGetString(ORDER_SYMBOL)!=request.symbol || OrderGetInteger(ORDER_MAGIC)!=(long)Magic ||
-            JournalBuyOrder((ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE))!=buy) continue;
+         if(!t)return;
+         if(t==result.order)continue;
+         string symbol=OrderGetString(ORDER_SYMBOL);
+         ulong magic=(ulong)OrderGetInteger(ORDER_MAGIC);
+         ENUM_ORDER_TYPE type=(ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+         if(GetLastError()!=0)return;
+         if(symbol!=request.symbol || magic!=request.magic || JournalBuyOrder(type)!=buy)continue;
          JournalConsiderIdea(JournalIdeaGet("o",t),idea,ambiguous);
       }
+      ResetLastError();
+      if(PositionsTotal()!=positions || OrdersTotal()!=orders || GetLastError()!=0)return;
    }
    if(idea=="" || ambiguous) idea="idea-"+JournalUInt(result.order>0?result.order:result.deal);
    if(!JournalIdeaPut("o",result.order,idea) || !JournalIdeaPut("d",result.deal,idea))

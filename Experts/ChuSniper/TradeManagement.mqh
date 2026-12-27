@@ -1,16 +1,22 @@
 // Fresh broker snapshot and current position state for every ticket.
 bool SelectManagedTicket(const ulong ticket)
 {
-   return PositionSelectByTicket(ticket) && PositionGetString(POSITION_SYMBOL)==_Symbol &&
-          (IncludeOtherPositions || PositionGetInteger(POSITION_MAGIC)==(long)Magic);
+   return PositionSelectByTicket(ticket) && SelectedManagedSide()!=0;
 }
-bool UnchangedProtection(const ulong ticket,const int direction,const double volume,const double sl,const double tp)
+bool ReadManagedProtection(const ulong ticket,const int direction,PositionRow &row)
 {
-   return TradePermissionsAllowed() && SelectManagedTicket(ticket) &&
-      PositionGetInteger(POSITION_TYPE)==(direction>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL) &&
-      SameBrokerVolume(PositionGetDouble(POSITION_VOLUME),volume) &&
-      MathAbs(PositionGetDouble(POSITION_SL)-sl)<=_Point*1e-6 &&
-      MathAbs(PositionGetDouble(POSITION_TP)-tp)<=_Point*1e-6;
+   if(!PositionSelectByTicket(ticket) || SelectedManagedSide()!=direction || !direction)return false;
+   ResetLastError();
+   row.id=ticket;row.identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
+   row.vol=PositionGetDouble(POSITION_VOLUME);
+   return GetLastError()==0 && row.identifier!=0 && MathIsValidNumber(row.vol) && row.vol>0 && SelectedProtection(row);
+}
+bool UnchangedProtection(const PositionRow &expected,const int direction)
+{
+   PositionRow fresh;
+   return ReadManagedProtection(expected.id,direction,fresh) && fresh.identifier==expected.identifier &&
+      SameBrokerVolume(fresh.vol,expected.vol) && MathAbs(fresh.stop-expected.stop)<=_Point*1e-6 &&
+      MathAbs(fresh.target-expected.target)<=_Point*1e-6;
 }
 // A manual BE may adapt only after the executable quote has strictly crossed
 // the requested level. This guard is NOT part of automatic trailing.
@@ -33,10 +39,10 @@ int ResolveManualBE(const int direction,const MqlTick &q,const BrokerRules &b,
 int ApplyResolvedStop(const ulong ticket,const double wanted,const bool allowExactRetreat,
                       const int expectedDirection,const bool requireCrossedBE=false)
 {
-   if(!TradePermissionsAllowed() || !SelectManagedTicket(ticket)) return -1;
-   int dir=PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY?1:-1;
-   if(expectedDirection!=0 && dir!=expectedDirection) return -1;
-   double oldSL=PositionGetDouble(POSITION_SL),oldTP=PositionGetDouble(POSITION_TP);
+   PositionRow initial;
+   int dir=expectedDirection;
+   if(!TradePermissionsAllowed() || !ReadManagedProtection(ticket,dir,initial))return -1;
+   double oldSL=initial.stop,oldTP=initial.target;
    BrokerRules b;MqlTick q;
    if(!ReadBrokerRules(b) || !SymbolInfoTick(_Symbol,q) || !ValidBrokerQuote(q)) return -1;
    if((b.orderModes&SYMBOL_ORDER_SL)==0) return 0;
@@ -44,24 +50,24 @@ int ApplyResolvedStop(const ulong ticket,const double wanted,const bool allowExa
    int decision=requireCrossedBE?ResolveManualBE(dir,q,b,wanted,oldSL,oldTP,level):
       ResolvePositionStop(dir,q,b,wanted,oldSL,oldTP,allowExactRetreat,level);
    if(decision!=1 && decision!=2) return decision;
-   if(!SelectManagedTicket(ticket) ||
-      PriceChanged(PositionGetDouble(POSITION_SL),oldSL,b) ||
-      PriceChanged(PositionGetDouble(POSITION_TP),oldTP,b)) return -1;
+   if(!TradePermissionsAllowed() || !UnchangedProtection(initial,dir))return -1;
    if(!ChuRequireProtectiveStop(dir,oldSL,level)) return 0;
    bool guardianNeeded=!GuardianStopReduces(dir,oldSL,level);
    GuardianAttempt guard;
    if(guardianNeeded)
    {
       MqlTradeRequest candidate={};candidate.action=TRADE_ACTION_SLTP;candidate.position=ticket;
+      ResetLastError();
       candidate.symbol=_Symbol;candidate.magic=(ulong)PositionGetInteger(POSITION_MAGIC);
-      candidate.type=dir>0?ORDER_TYPE_BUY:ORDER_TYPE_SELL;candidate.volume=PositionGetDouble(POSITION_VOLUME);
+      candidate.type=dir>0?ORDER_TYPE_BUY:ORDER_TYPE_SELL;candidate.volume=initial.vol;
       candidate.price=PositionGetDouble(POSITION_PRICE_OPEN);candidate.sl=level;candidate.tp=oldTP;
+      if(GetLastError()!=0 || !MathIsValidNumber(candidate.price) || candidate.price<=0)return -1;
       if(!GuardianBegin(candidate,guard) || !GuardianReadyToSend(candidate,guard))return 0;
       // Another chart can improve SL or update TP during durable preparation.
       // Never send our stale counterpart or retry with a different snapshot.
-      if(!UnchangedProtection(ticket,dir,candidate.volume,oldSL,oldTP) ||
-         (ulong)PositionGetInteger(POSITION_MAGIC)!=candidate.magic ||
-         (guard.protectedMode && (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=guard.reservation.positionIdentifier) ||
+      if(!TradePermissionsAllowed() || !UnchangedProtection(initial,dir) ||
+         (ulong)PositionGetInteger(POSITION_MAGIC)!=candidate.magic || GetLastError()!=0 ||
+         (guard.protectedMode && initial.identifier!=guard.reservation.positionIdentifier) ||
          !(guard.protectedMode?GuardianSubmissionCurrent(guard.lease):GuardianAccessCurrent(false,guard.linked) && ChuRequireEntryLicense()))
       {GuardianCancelUnsent(guard);return -1;}
    }
@@ -72,8 +78,8 @@ int ApplyResolvedStop(const ulong ticket,const double wanted,const bool allowExa
       PrintFormat("CSM SL #%I64u: %s",ticket,trade.ResultRetcodeDescription());
       return trade.ResultRetcode()==TRADE_RETCODE_FROZEN?4:-1;
    }
-   if(!SelectManagedTicket(ticket) || PriceChanged(PositionGetDouble(POSITION_SL),level,b) ||
-      PriceChanged(PositionGetDouble(POSITION_TP),oldTP,b)) return -1;
+   initial.stop=level;
+   if(!UnchangedProtection(initial,dir))return -1;
    return decision;
 }
 // Exact manual BE can move either way; adapted BE must improve existing SL.
@@ -119,25 +125,24 @@ void ApplyBreakEvenStops()
 struct TPApplyPlan
 {
    int decision,state; // state: 0 candidate, 1 verified, 2 excluded
-   double sl,oldTP,level,net;
+   double sl,level,net;
 };
 bool RefreshTPRow(PositionRow &row,const int direction)
 {
-   if(!SelectManagedTicket(row.id) || !row.identifier ||
-      (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=row.identifier ||
-      PositionGetInteger(POSITION_TYPE)!=(direction>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL) ||
-      !SameBrokerVolume(PositionGetDouble(POSITION_VOLUME),row.vol) ||
-      MathAbs(PositionGetDouble(POSITION_PRICE_OPEN)-row.open)>_Point*1e-6) return false;
+   PositionRow fresh;
+   if(!ReadManagedProtection(row.id,direction,fresh) || fresh.identifier!=row.identifier ||
+      !SameBrokerVolume(fresh.vol,row.vol))return false;
    ResetLastError();
-   row.stop=PositionGetDouble(POSITION_SL);row.target=PositionGetDouble(POSITION_TP);
+   double open=PositionGetDouble(POSITION_PRICE_OPEN);
+   row.stop=fresh.stop;row.target=fresh.target;
    row.swap=PositionGetDouble(POSITION_SWAP);
-   return GetLastError()==0 && row.costKnown && MathIsValidNumber(row.swap);
+   return GetLastError()==0 && MathAbs(open-row.open)<=_Point*1e-6 && row.costKnown && MathIsValidNumber(row.swap);
 }
 // Pure candidate calculation shared with the live read-only panel snapshot.
 int EvaluateTPRow(const PositionRow &row,const int direction,const double wanted,
                   const MqlTick &q,const BrokerRules &b,TPApplyPlan &plan)
 {
-   plan.sl=row.stop;plan.oldTP=row.target;
+   plan.sl=row.stop;
    int decision=ResolvePositionTarget(direction,q,b,wanted,row.stop,row.target,plan.level);
    if(decision<1 || decision>3) return decision;
    plan.net=PositionProfitAtLevel(row,plan.level,direction);
@@ -216,6 +221,8 @@ void BuildManagementPreview(PositionRow &rows[],const bool active,const bool isT
    bool unknownProfit=false;
    for(int i=0;i<view.total;i++)
    {
+      if(rows[i].stop==EMPTY_VALUE || rows[i].target==EMPTY_VALUE)
+      {view.unknown++;unknownProfit=true;continue;}
       double old=isTP?rows[i].target:rows[i].stop;
       bool exact=old>0 && OnBrokerGrid(old,b) && !PriceChanged(old,wanted,b);
       if(exact) view.exact++;
@@ -282,8 +289,7 @@ void ApplyTakeProfitTargets()
       if(!ProfitableTPBasket(rows,plans,total)) break;
       if(decision==3){plans[i].state=1;same++;continue;}
       // Never replace a counterpart protection changed after the last snapshot.
-      if(!UnchangedProtection(rows[i].id,direction,rows[i].vol,plans[i].sl,plans[i].oldTP) ||
-         (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=rows[i].identifier)
+      if(!TradePermissionsAllowed() || !UnchangedProtection(rows[i],direction))
       {ExcludeTPPlan(plans[i],0,blocked,skipped,unknown);continue;}
       if(!trade.PositionModify(rows[i].id,plans[i].sl,plans[i].level) || !TradeResultCompleted())
       {
@@ -403,7 +409,7 @@ bool KnownCloseProjection(const PositionRow &row)
 bool SelectClosePosition(const PositionRow &row)
 {
    return PositionSelectByTicket(row.id) && SelectedManagedSide()==tradeSide &&
-      (ulong)PositionGetInteger(POSITION_IDENTIFIER)==row.identifier;
+      row.identifier!=0 && (ulong)PositionGetInteger(POSITION_IDENTIFIER)==row.identifier && GetLastError()==0;
 }
 bool RefreshCloseProjection(PositionRow &row,PriorClose &prior[],const bool capture)
 {
@@ -412,7 +418,7 @@ bool RefreshCloseProjection(PositionRow &row,PriorClose &prior[],const bool capt
    if(!KnownCloseProjection(row) || !row.identifier || !HistorySelectByPosition(row.identifier) ||
       !OpeningCostFromSelection(row.identifier,tradeSide>0,row.vol,row.cost) ||
       (capture && !CaptureSelectedCloses(prior)) || !SelectClosePosition(row) ||
-      !SameBrokerVolume(PositionGetDouble(POSITION_VOLUME),row.vol))return false;
+      !SameBrokerVolume(PositionGetDouble(POSITION_VOLUME),row.vol) || GetLastError()!=0)return false;
    ResetLastError();
    row.swap=PositionGetDouble(POSITION_SWAP);
    row.gross=PositionGetDouble(POSITION_PROFIT);
@@ -570,6 +576,7 @@ int RecoverInitialRisk(const ulong identifier,const int direction,const double c
    PositionVolumeBalance balance={};
    CompensatedSum weighted={};
    double initialSL=-1;
+   ResetLastError();
    int count=HistoryDealsTotal();
    double tick=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE);
    if(tick<=0) return -1;
@@ -591,7 +598,7 @@ int RecoverInitialRisk(const ulong identifier,const int direction,const double c
       if(initialSL>=0 && MathAbs(sl-initialSL)>tick*1e-6) return -1;
       initialSL=sl;weighted.Add(price*volume);
    }
-   if(HistoryDealsTotal()!=count || !balance.Matches(currentVolume))return -1;
+   if(HistoryDealsTotal()!=count || GetLastError()!=0 || !balance.Matches(currentVolume))return -1;
    entry=weighted.Value()/balance.entered.Value();
    if(!MathIsValidNumber(entry) || MathAbs(entry-currentEntry)>tick+1e-9) return -1;
    if(initialSL==0) return 0;
@@ -660,12 +667,13 @@ void UpdateTrailingStops()
    for(int i=0;i<PositionsTotal();i++)
    {
       ulong ticket=PositionGetTicket(i);
-      if(!ticket || PositionGetString(POSITION_SYMBOL)!=_Symbol) continue;
-      if(!IncludeOtherPositions && PositionGetInteger(POSITION_MAGIC)!=(long)Magic) continue;
-      int direction=PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY?1:-1;
+      int direction=ticket?SelectedManagedSide():0;
+      if(!direction)continue;
       double market=direction>0?quote.bid:quote.ask;
       ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
       double volume=PositionGetDouble(POSITION_VOLUME),currentEntry=PositionGetDouble(POSITION_PRICE_OPEN);
+      if(GetLastError()!=0 || !identifier || !MathIsValidNumber(volume) || volume<=0 ||
+         !MathIsValidNumber(currentEntry) || currentEntry<=0){trailingUnknown++;continue;}
       double entry=0,distance=0;
       int initial=GetInitialRisk(identifier,direction,volume,currentEntry,entry,distance);
       if(initial==0){trailingNoSL++;continue;}

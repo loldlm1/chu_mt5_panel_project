@@ -85,6 +85,7 @@ int requests=0,exitFailures=0;
 ulong currentPosition=0,lastModified=0,lastClosed=0,entryHistory=0;
 double secondVolume=0;
 string scenario="";
+int targetQuotes=0,sideReads=0;
 double currentStop=101,currentTarget=110;
 double currentSwap=0,currentCost=0;
 double targetEntries[]={111,107,106,88};
@@ -180,6 +181,11 @@ int Basket(PositionRow &rows[],bool cached=false)
 }
 long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 {
+   if(key==POSITION_TYPE && scenario=="missing initial side" && ++sideReads==1)
+   {SetUserError(7);return POSITION_TYPE_BUY;}
+   if((key==POSITION_TYPE && scenario=="unknown direction") ||
+      (key==POSITION_MAGIC && scenario=="unknown magic"))
+   {SetUserError(5);return key==POSITION_TYPE?POSITION_TYPE_BUY:(long)Magic;}
    if(key==POSITION_TYPE && !First() && scenario=="unknown side")
    {SetUserError(3);return POSITION_TYPE_BUY;}
    if(key==POSITION_IDENTIFIER)return (long)currentPosition+500;
@@ -188,6 +194,11 @@ long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 }
 double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
 {
+   if((key==POSITION_SL && scenario=="unknown SL") ||
+      (key==POSITION_TP && scenario=="unknown TP"))
+   {SetUserError(6);return 0;}
+   if(scenario=="last SL unavailable" && targetQuotes>=3 && key==POSITION_SL)
+   {SetUserError(4);return 0;}
    if(reducedPosition && key==POSITION_PROFIT)return 1;
    if(reducedPosition && key==POSITION_SL)return 100-30*tradeSide;
    if(reducedPosition && key==POSITION_TP)return 100+25*tradeSide;
@@ -366,6 +377,7 @@ bool Quote(const string symbol,MqlTick &q)
 {
    q.bid=105;q.ask=105.02;q.time_msc=1;
    if(reducedPosition && tradeSide<0){q.ask=95;q.bid=94.98;}
+   if(scenario=="last SL unavailable" && ++targetQuotes==3)currentStop=101;
    if(scenario=="moving SL")currentStop+=0.01;
    return symbol==_Symbol;
 }
@@ -518,6 +530,29 @@ void CheckTarget(const bool changed)
    Print(ok?"PASS ":"FAIL ",scenario," during TP update");
    takeProfitShown=false;
 }
+void CheckAbsentStop(const bool unreadable)
+{
+   scenario=unreadable?"last SL unavailable":"verified zero SL";
+   targetQuotes=0;currentStop=0;currentTarget=110;
+   requests=0;tradeSide=takeProfitSide=1;takeProfitPrice=112;takeProfitShown=true;
+   ApplyTakeProfitTargets();
+   bool ok=requests==(unreadable?0:1) && (!unreadable || currentStop==101);
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",scenario," during TP update");
+   takeProfitShown=false;
+}
+void CheckStopRead(const string name,const int direction,const bool manual,const bool send)
+{
+   scenario=name;tradeSide=direction;requests=0;
+   currentStop=name=="no SL"?0:105-4*direction;
+   currentTarget=105+5*direction;
+   // BUY proposal 100 against 101 is a retreat. SELL mirrors it.
+   double wanted=105-(name=="unknown SL" || name=="retreat"?5:3)*direction;
+   ApplyResolvedStop(1,wanted,manual,direction,manual);
+   bool ok=requests==(send?1:0);
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ",manual?"BE ":"trailing ",name);
+}
 void CheckNetTarget(const string label,const double cost,const bool positive,const int count=0,
                     const int fills=0,const int direction=1)
 {
@@ -638,7 +673,32 @@ void CheckReducedPosition(const int direction)
    ok=unknown && GuardianInventory(inventory,fingerprint) && ArraySize(inventory)==1 && inventory[0].risk==5;
    if(!ok)exitFailures++;
    Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ","Guardian waits for complete opening charges after exit");
-   trailingMode=1;scenario="excess exit";requests=0;
+   for(int missing=0;missing<2;missing++)
+   {
+      scenario=missing?"unknown TP":"unknown SL";
+      BrokerRules rules;MqlTick quote;ManagementPreview be,tp;
+      bool ready=ReadBrokerRules(rules) && Quote(_Symbol,quote) && CollectManagedPositions(rows)==1;
+      BuildManagementPreview(rows,true,false,direction,100,quote,rules,ready,true,be);
+      BuildManagementPreview(rows,true,true,direction,100+30*direction,quote,rules,ready,true,tp);
+      ok=ready && be.unknown==1 && tp.unknown==1 && !be.canApply && !tp.canApply;
+      requests=0;lastClosed=0;
+      CloseManagedPositions(true);CloseManagedPositions(true);
+      ok=ok && requests==1 && lastClosed==1;
+      if(!ok)exitFailures++;
+      Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ",scenario," withholds previews but permits explicit close");
+   }
+   lastClosed=0;
+   trailingMode=1;
+   if(direction>0)
+   {
+      scenario="missing initial side";requests=0;sideReads=0;
+      ArrayResize(initialRiskCache,0);
+      UpdateTrailingStops();
+      ok=requests==0;
+      if(!ok)exitFailures++;
+      Print(ok?"PASS ":"FAIL ","1R skips unreadable initial side");
+   }
+   scenario="excess exit";requests=0;
    ArrayResize(initialRiskCache,0);
    UpdateTrailingStops();
    paused=requests==0 && trailingUnknown==1;
@@ -674,6 +734,20 @@ void OnStart()
    CheckProtection("changed SL",true);
    CheckBEDenial(1);CheckBEDenial(-1);
    CheckTarget(false);CheckTarget(true);
+   CheckAbsentStop(false);CheckAbsentStop(true);
+   for(int side=-1;side<=1;side+=2)
+   {
+      CheckStopRead("retreat",side,false,false);
+      for(int be=0;be<=1;be++)
+      {
+         CheckStopRead("tighten",side,be==1,true);
+         CheckStopRead("no SL",side,be==1,true);
+         CheckStopRead("unknown SL",side,be==1,false);
+         CheckStopRead("unknown TP",side,be==1,false);
+         CheckStopRead("unknown direction",side,be==1,false);
+         CheckStopRead("unknown magic",side,be==1,false);
+      }
+   }
    CheckNetTarget("zero after swap and fee",-0.10,false);
    CheckNetTarget("negative after swap and fee",-0.105,false);
    CheckNetTarget("positive half cent after allocated fee",-0.095,true);

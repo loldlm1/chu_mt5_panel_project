@@ -52,9 +52,10 @@ string calls="";
 int editSide=1;
 bool missingOrderStop=false,missingPositionStop=false;
 enum EditReply { REJECT_EDIT, CLEAN_EDIT, UNEXPLAINED_EDIT, FILL_DURING_EDIT, STOP_GONE_EDIT, WRONG_EDIT,
-                 PARTIAL_EDIT, PARTIAL_SL_EDIT, PARTIAL_LINK_EDIT, REPORTED_EDIT, SHORT_EDIT, INVALID_EDIT };
+                 PARTIAL_EDIT, PARTIAL_SL_EDIT, PARTIAL_LINK_EDIT, REPORTED_EDIT, SHORT_EDIT, INVALID_EDIT, UNKNOWN_TP_EDIT, UNKNOWN_SL_EDIT };
 EditReply editReply=REJECT_EDIT;
 bool fixtureModified=false;
+int checkPendingAt=0,pendingReads=0;
 double fixtureBefore=0,afterDelete=0;
 enum PartialReply { NONE_PARTIAL, VERIFIED_FILL, MISSING_STOP, NO_FILL_ID, WRONG_ORDER, MISSING_REMAINDER_STOP, FILL_DISAPPEARS, DEAL_ONLY,
                     NO_IDS, WRONG_POSITION_SIDE, WRONG_FILL_SIDE, WRONG_REMAINDER_TYPE, NO_REMAINDER,
@@ -62,7 +63,9 @@ enum PartialReply { NONE_PARTIAL, VERIFIED_FILL, MISSING_STOP, NO_FILL_ID, WRONG
                     MARKET_HISTORY, UNRELATED_HISTORY, PENDING_HISTORY, REJECTED_HISTORY,
                     WRONG_LINK, NO_LINK, EXCESS_POSITION, REDUCED_POSITION, MISSING_EXIT, DONE_LINK,
                     LINK_CHANGES, REMAINDER_VANISHES, STOP_REMOVED, PLACED_LINK, PLACED_NEW_LINK, DONE_REPORTED_SHORT,
-                    PARTIAL_FULL, PLACED_FULL, PARTIAL_ON_READ, LATE_STOP_LINK, CANCELLED_PARTIAL, OVER_REPORTED, PLACED_VOLUME, SHORT_VOLUME, CONTRADICTORY_EXIT, UNREADABLE_ENTRY };
+                    PARTIAL_FULL, PLACED_FULL, PARTIAL_ON_READ, LATE_STOP_LINK, CANCELLED_PARTIAL, OVER_REPORTED, PLACED_VOLUME, SHORT_VOLUME, CONTRADICTORY_EXIT, UNREADABLE_ENTRY, REPLACED_FILL,
+                    UNKNOWN_POSITION_SIZE, UNKNOWN_POSITION_TP, UNKNOWN_POSITION_SL, UNKNOWN_ORDER_TP, UNKNOWN_ORDER_SL,
+                    UNKNOWN_DEAL_SIZE, REPLACED_CLOSED, MATCHED_CLOSED };
 PartialReply partialReply=NONE_PARTIAL;
 bool Unfilled()
 {
@@ -88,6 +91,8 @@ bool FixtureSelect(const ulong ticket)
 }
 long OrderValue(const ENUM_ORDER_PROPERTY_INTEGER key)
 {
+   if(checkPendingAt>0 && key==ORDER_TIME_EXPIRATION && ++pendingReads==checkPendingAt)
+   {SetUserError(12);return 0;}
    if(key==ORDER_TIME_SETUP_MSC)return replacementLive?SetupMillis():900000;
    if(key==ORDER_TIME_SETUP)return replacementLive?setupSecond:900;
    if(EditingRemainder())
@@ -117,11 +122,14 @@ long OrderValue(const ENUM_ORDER_PROPERTY_INTEGER key)
 string OrderText(const ENUM_ORDER_PROPERTY_STRING key){return key==ORDER_SYMBOL?_Symbol:"";}
 double OrderAmount(const ENUM_ORDER_PROPERTY_DOUBLE key)
 {
+   if((key==ORDER_TP && ((fixtureModified && editReply==UNKNOWN_TP_EDIT) || (replacementLive && partialReply==UNKNOWN_ORDER_TP))) ||
+      (key==ORDER_SL && ((fixtureModified && editReply==UNKNOWN_SL_EDIT) || (replacementLive && partialReply==UNKNOWN_ORDER_SL))))
+   {SetUserError(8);return 0;}
    if(EditingRemainder() && key==ORDER_VOLUME_INITIAL)return 0.03;
    if(fixtureModified)
    {
       if(key==ORDER_PRICE_OPEN)return 100+2*editSide;
-      if(key==ORDER_SL)return editReply==STOP_GONE_EDIT || editReply==PARTIAL_SL_EDIT?0:100+editSide;
+      if(key==ORDER_SL)return editReply==STOP_GONE_EDIT || editReply==PARTIAL_SL_EDIT || editReply==UNKNOWN_TP_EDIT?0:100+editSide;
       if(key==ORDER_TP)return 100+4*editSide;
       if(key==ORDER_VOLUME_CURRENT && editReply==FILL_DURING_EDIT)return 0.01;
    }
@@ -170,13 +178,15 @@ double HistoryAmount(const ulong ticket,const ENUM_ORDER_PROPERTY_DOUBLE key)
    return partialReply==CANCELLED_PARTIAL?0.02:0;
 }
 bool FillHistory(const ulong identifier){return identifier==77 && partialReply!=MISSING_EXIT;}
-int HistoryCount(){return partialReply==REDUCED_POSITION || partialReply==CONTRADICTORY_EXIT?2:1;}
-ulong HistoryTicket(const int index){return 101+index;}
+int HistoryCount(){return partialReply==REDUCED_POSITION || partialReply==CONTRADICTORY_EXIT ||
+   partialReply==REPLACED_CLOSED || partialReply==MATCHED_CLOSED?2:1;}
+ulong HistoryTicket(const int index){return (partialReply==REPLACED_FILL || partialReply==REPLACED_CLOSED) && index==0?103:101+index;}
 #define HistorySelectByPosition FillHistory
 #define HistoryDealsTotal HistoryCount
 #define HistoryDealGetTicket HistoryTicket
 #define HistoryDealGetInteger FillValue
 #define HistoryDealGetDouble FillAmount
+#define HistoryDealGetString FillText
 #define OrderSelect FixtureSelect
 #define OrderGetInteger OrderValue
 #define OrderGetDouble OrderAmount
@@ -236,12 +246,14 @@ bool FillValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key,long &val
 double FillAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
 {
    if(key!=DEAL_VOLUME)return 0;
+   if(partialReply==UNKNOWN_DEAL_SIZE){SetUserError(9);return 0;}
+   if(ticket==102 && (partialReply==MATCHED_CLOSED || partialReply==REPLACED_CLOSED))return 0.01;
    if(partialReply==SHORT_FILL || ticket==102)return 0.005;
    return partialReply==DONE_DEAL || partialReply==DONE_CONFLICT || partialReply==DONE_LINK ||
       partialReply==PARTIAL_FULL || partialReply==PLACED_FULL?0.03:0.01;
 }
 string FillText(const ulong ticket,const ENUM_DEAL_PROPERTY_STRING key){return key==DEAL_SYMBOL?_Symbol:"";}
-int OpenFills(){return Unfilled()?0:1;}
+int OpenFills(){return Unfilled() || partialReply==REPLACED_CLOSED || partialReply==MATCHED_CLOSED?0:1;}
 ulong FillPosition(const int index){return index==0?77:0;}
 long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 {
@@ -251,8 +263,13 @@ long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 }
 double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
 {
+   if((key==POSITION_VOLUME && partialReply==UNKNOWN_POSITION_SIZE) ||
+      (key==POSITION_TP && partialReply==UNKNOWN_POSITION_TP) ||
+      (key==POSITION_SL && partialReply==UNKNOWN_POSITION_SL))
+   {SetUserError(10);return 0;}
    if(key==POSITION_VOLUME)
    {
+      if(partialReply==UNKNOWN_DEAL_SIZE)return 0.01;
       if(partialReply==EXCESS_POSITION)return 0.02;
       if(partialReply==REDUCED_POSITION || partialReply==MISSING_EXIT)return 0.005;
       return FillAmount(101,DEAL_VOLUME);
@@ -284,7 +301,7 @@ bool FixtureSend(const MqlTradeRequest &request,MqlTradeResult &result)
                      partialReply==PLACED_PARTIAL || partialReply==PLACED_SHORT?TRADE_RETCODE_PLACED:TRADE_RETCODE_DONE_PARTIAL;
       result.deal=partialReply==NO_FILL_ID || partialReply==NO_IDS?0:101;
       if(partialReply==DEAL_ONLY || partialReply==DONE_DEAL || partialReply==NO_IDS)result.order=0;
-      result.volume=FillAmount(101,DEAL_VOLUME);
+      result.volume=partialReply==UNKNOWN_DEAL_SIZE?0.01:FillAmount(101,DEAL_VOLUME);
       if(request.action==TRADE_ACTION_DEAL)replacementLive=false;
       if(partialReply==DONE_REPORTED_SHORT){result.retcode=TRADE_RETCODE_DONE;result.deal=0;}
       if(partialReply==PLACED_FULL)result.retcode=TRADE_RETCODE_PLACED;
@@ -305,7 +322,6 @@ bool FixtureTrade::OrderDelete(const ulong ticket)
 datetime BrokerSecond(){return 1000;}
 #define TimeCurrent BrokerSecond
 #define HistoryDealSelect FillAvailable
-#define HistoryDealGetString FillText
 #define PositionsTotal OpenFills
 #define PositionGetTicket FillPosition
 #define PositionGetInteger PositionValue
@@ -489,6 +505,15 @@ void CheckMarketAction(const bool quick,const int side,const PartialReply reply)
          StringFind(csmPanelStatus,"Riesgo est.")<0,label+" | "+csmPanelStatus);
    acceptReplacement=replacementLive=false;partialReply=NONE_PARTIAL;editSide=1;
 }
+void CheckUnavailablePending(const bool replace,const int at)
+{
+   converting=true;deleted=false;checks=attempts=0;bid=100;editSide=1;fixtureBefore=0.02;
+   pendingReads=0;checkPendingAt=at;calls="";csmPanelStatus="";
+   AdjustBrokerPendingOrder("Pending_42",replace?99:102,101,100,103);
+   Check(attempts==0 && !deleted && Active(42) && pendingReads==at && csmPanelStatus!="",
+         (replace?"unavailable before replacement ":"unavailable before edit ")+IntegerToString(at));
+   checkPendingAt=0;converting=false;
+}
 void CheckSameTypeEdit(const int side,const EditReply reply=REJECT_EDIT,const string outcome="")
 {
    converting=true;deleted=false;checks=0;attempts=0;bid=100;editSide=side;fixtureBefore=0.02;editReply=reply;
@@ -663,6 +688,17 @@ void OnStart()
       CheckPendingReply(PLACED_VOLUME,"SL/TP no verificado",replace);
       CheckPendingReply(SHORT_VOLUME,"parcial: SL/TP no verificado",replace,true);
       CheckPendingReply(PLACED_VOLUME,"ALERTA:",replace,true,true);
+      CheckPendingReply(UNKNOWN_POSITION_SIZE,"ALERTA: parcial",replace,false,false,true);
+      CheckPendingReply(UNKNOWN_POSITION_TP,"ALERTA: parcial",replace,true,false,true);
+      CheckPendingReply(UNKNOWN_POSITION_TP,"SL/TP no verificado",replace);
+      CheckPendingReply(UNKNOWN_POSITION_SL,"SL/TP no verificado",replace,true);
+      CheckPendingReply(UNKNOWN_ORDER_TP,"ALERTA: parcial",replace,false,true);
+      CheckPendingReply(UNKNOWN_ORDER_SL,"SL/TP no verificado",replace,true);
+      CheckPendingReply(UNKNOWN_DEAL_SIZE,"ALERTA: parcial",replace,true,false,true);
+      CheckPendingReply(REPLACED_CLOSED,"SL/TP no verificado",replace);
+      CheckPendingReply(MATCHED_CLOSED,"SL/TP no verificado",replace);
+      CheckPendingReply(REPLACED_FILL,"SL/TP no verificado",replace);
+      CheckPendingReply(REPLACED_FILL,"SL/TP no verificado",replace,true);
       CheckPendingReply(OVER_REPORTED,"SL/TP no verificado",replace);
    }
    CheckMarketReply(DONE_DEAL,": protegida");
@@ -687,6 +723,9 @@ void OnStart()
       CheckMarketAction(true,side,UNSEEN_FILL);
    }
    CheckSameTypeEdit(1);CheckSameTypeEdit(-1);
+   CheckUnavailablePending(false,1);CheckUnavailablePending(true,1);
+   CheckUnavailablePending(false,2);CheckUnavailablePending(true,2);
+   CheckUnavailablePending(true,3);
    CheckSameTypeEdit(1,REPORTED_EDIT,"no verificado");
    CheckSameTypeEdit(-1,SHORT_EDIT,"parcial: SL/TP no verificado");
    CheckSameTypeEdit(-1,INVALID_EDIT,"no verificado");
@@ -694,6 +733,8 @@ void OnStart()
    CheckSameTypeEdit(-1,UNEXPLAINED_EDIT,"no verificados");
    CheckSameTypeEdit(1,FILL_DURING_EDIT,"parcial");
    CheckSameTypeEdit(-1,STOP_GONE_EDIT,"ALERTA:");
+   CheckSameTypeEdit(1,UNKNOWN_TP_EDIT,"ALERTA:");
+   CheckSameTypeEdit(-1,UNKNOWN_SL_EDIT,"no verificados");
    CheckSameTypeEdit(1,WRONG_EDIT,"no verificados");
    CheckSameTypeEdit(-1,PARTIAL_EDIT,"parcial: orden modificada");
    CheckSameTypeEdit(1,PARTIAL_SL_EDIT,"ALERTA: parcial");

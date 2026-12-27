@@ -112,13 +112,30 @@ class ConnectorSourceTests(unittest.TestCase):
             ea = ea.replace(hint, f'csmPanelStatus="{tag} "+{tag}SideCaption()+" proyectado: pendiente de aplicar";')
         self.assertEqual(git_blob(ea), 'd7b84ce43ebce6a7b09b10cdabd02aaf377488eb')
         orders = (MODULES / 'Orders.mqh').read_text()
+        self.assertEqual(orders.count('OrderSend('), 3)
+        self.assertEqual(orders.count('trade.OrderDelete('), 1)
+        self.assertEqual(orders.count('JournalAcceptedEntry('), 2)
+        edit = orders.split('void AdjustBrokerPendingOrder(', 1)[1]
+        for sequence in (
+            ('OrderCheck(modify,check)', 'GuardianReadyToSend(guardianCandidate,guard)',
+             'ConfirmPreparedPending(ticket,original,guard)', 'OrderSend(modify,result)'),
+            ('OrderCheck(request,check)', 'GuardianReadyToSend(request,replacementGuard,ticket)',
+             'ConfirmPreparedPending(ticket,original,replacementGuard)', 'trade.OrderDelete(ticket)',
+             'GuardianReplacementCancelled(ticket,volume)', 'GuardianReadyToSend(request,replacementGuard,ticket,true)',
+             'OrderSend(request,result)', 'GuardianFinish(replacementGuard,placed,result)',
+             'VerifyEntryProtection(request,result,observed,partial,brokerStart,ticket)',
+             'JournalAcceptedEntry(request,observed,ticket)'),
+        ):
+            offsets = [edit.index(call) for call in sequence]
+            self.assertEqual(offsets, sorted(offsets))
+        orders = self._normalize_checked_reads(orders, git_blob)
         # Normalize only the reviewed 0.20.2 edits. Keep the original trade
         # path digest so this still catches new sends or reordered checks.
         # Pin only the changed post-send verification and reporting blocks.
         # Restore their original text before checking the trade path digest.
         for start, end, digest, previous in (
             ('// Judge each matched leg on its own.', 'bool SendProtectedEntry(',
-             'ae6d89ad672a923c5ee43439491a59b92f6700f4', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
+             'e7deec7dcad3fb067f3271b70d5251d808b5b711', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
 {
    if(result.deal>0 && HistoryDealSelect(result.deal))
    {
@@ -241,6 +258,86 @@ class ConnectorSourceTests(unittest.TestCase):
             self.assertEqual(orders.count(line + '\n'), 1)
             orders = orders.replace(line + '\n', '')
         self.assertEqual(git_blob(orders), '50c06b33523683befa458ca4bcab29060019ccfb')
+
+    def _normalize_checked_reads(self, orders, git_blob):
+        # Keep the original trade-path digest independent of the approved
+        # broker-read changes. Check the exact new blocks before restoring
+        # their predecessors for that comparison.
+        for start, end, digest, previous in (
+            ('int ProtectionMatch(', '// Judge each matched',
+             'c951cfc37671da858895b9785a012c75643bad5a', '''int ProtectionMatch(const double sl,const double tp,const MqlTradeRequest &request)
+{
+   if((request.sl>0 && sl<=0) || (request.tp>0 && tp<=0)) return -1;
+   if(!MathIsValidNumber(sl) || !MathIsValidNumber(tp) || sl<0 || tp<0 ||
+      (request.sl==0 && sl!=0) || (request.tp==0 && tp!=0)) return -2;
+   BrokerRules b;
+   if(!ReadBrokerRules(b)) return 0;
+   if(PriceChanged(sl,request.sl,b) || PriceChanged(tp,request.tp,b)) return -2;
+   return 1;
+}
+'''),
+            ('// A pending edit preserves', 'void AdjustBrokerPendingOrder(',
+             '7098fecaf03ef1846ef2d32c05e0b7abd7030d54', ''),
+            ('   PendingSource original;', '   MqlTick quote;BrokerRules b;',
+             '060a80aaa24955d92c8d577178114ab0c1d1a839', '''   if(ticket==0 || !IsManagedPendingOrder(ticket))
+   {
+      csmPanelStatus="Pendiente ya no disponible o fuera del alcance";
+      return;
+   }
+   ENUM_ORDER_TYPE oldType=(ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+   bool buy=(oldType==ORDER_TYPE_BUY_STOP || oldType==ORDER_TYPE_BUY_LIMIT);
+   double oldPrice=OrderGetDouble(ORDER_PRICE_OPEN);
+   double volume=OrderGetDouble(ORDER_VOLUME_CURRENT);
+   double oldStop=OrderGetDouble(ORDER_SL),oldTarget=OrderGetDouble(ORDER_TP);
+   if(MathAbs(oldPrice-expectedEntry)>_Point/2 || MathAbs(oldStop-expectedSL)>_Point/2 ||
+      MathAbs(oldTarget-expectedTP)>_Point/2)
+   {
+      csmPanelStatus="Pendiente cambio en broker; vuelve a arrastrar";
+      return;
+   }
+   ENUM_ORDER_TYPE_TIME timeType=(ENUM_ORDER_TYPE_TIME)OrderGetInteger(ORDER_TYPE_TIME);
+   datetime expiration=(datetime)OrderGetInteger(ORDER_TIME_EXPIRATION);
+   string comment=OrderGetString(ORDER_COMMENT);
+'''),
+            ('      if(!PendingUnchanged(ticket,original))\n', '      {csmPanelStatus="Pendiente cambio en broker";return;}',
+             'cc9955c7b4b1f867eb09b28511d24c0fb2d7cb1d', '''      if(!IsManagedPendingOrder(ticket) || PriceChanged(OrderGetDouble(ORDER_PRICE_OPEN),oldPrice,b) ||
+         PriceChanged(OrderGetDouble(ORDER_SL),oldStop,b) || PriceChanged(OrderGetDouble(ORDER_TP),oldTarget,b) ||
+         (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE)!=oldType ||
+         MathAbs(OrderGetDouble(ORDER_VOLUME_CURRENT)-volume)>1e-8 ||
+         (ENUM_ORDER_TYPE_TIME)OrderGetInteger(ORDER_TYPE_TIME)!=timeType ||
+         (datetime)OrderGetInteger(ORDER_TIME_EXPIRATION)!=expiration)
+'''),
+            ('   if(!PendingUnchanged(ticket,original))\n   {', '   {\n      csmPanelStatus="Pendiente cambio en broker: reintenta manualmente";',
+             '835a447fce0f4a1acd856486233132a7c2e817af', '''   if(!IsManagedPendingOrder(ticket) ||
+      (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE)!=oldType ||
+      MathAbs(OrderGetDouble(ORDER_PRICE_OPEN)-oldPrice)>_Point/2 ||
+      MathAbs(OrderGetDouble(ORDER_VOLUME_CURRENT)-volume)>1e-8 ||
+      MathAbs(OrderGetDouble(ORDER_SL)-oldStop)>_Point/2 ||
+      MathAbs(OrderGetDouble(ORDER_TP)-oldTarget)>_Point/2 ||
+      (ENUM_ORDER_TYPE_TIME)OrderGetInteger(ORDER_TYPE_TIME)!=timeType ||
+      (datetime)OrderGetInteger(ORDER_TIME_EXPIRATION)!=expiration)
+'''),
+        ):
+            first = orders.index(start)
+            last = orders.index(end, first)
+            self.assertEqual(git_blob(orders[first:last]), digest)
+            orders = orders[:first] + previous + orders[last:]
+        for updated, previous in (
+            ('   ResetLastError();\n   if(OrderGetString(ORDER_SYMBOL)', '   if(OrderGetString(ORDER_SYMBOL)'),
+            ('return GetLastError()==0 && (type==ORDER_TYPE_BUY_STOP', 'return type==ORDER_TYPE_BUY_STOP'),
+            ('type==ORDER_TYPE_SELL_LIMIT);', 'type==ORDER_TYPE_SELL_LIMIT;'),
+            ('      double entry=OrderGetDouble(ORDER_PRICE_OPEN);\n'
+             '      if(GetLastError()!=0 || !MathIsValidNumber(entry) || entry<=0)continue;\n', ''),
+            ('DrawPriceLevel(key,entry,buy?', 'DrawPriceLevel(key,OrderGetDouble(ORDER_PRICE_OPEN),buy?'),
+            ('      if(!ReadEntryOrder(ticket,true,modify.symbol,modify.magic,newType,before))\n'
+             '      {csmPanelStatus="Pendiente cambio en broker";return;}',
+             '      ReadEntryOrder(ticket,true,modify.symbol,modify.magic,newType,before);'),
+            ('      if(guardianNeeded && !ConfirmPreparedPending(ticket,original,guard))return;\n', ''),
+            ('   if(!ConfirmPreparedPending(ticket,original,replacementGuard))return;\n', ''),
+        ):
+            self.assertEqual(orders.count(updated), 1)
+            orders = orders.replace(updated, previous)
+        return orders
 
     def test_recovery_and_version_guards(self):
         storage = (MODULES / 'JournalStorage.mqh').read_text()

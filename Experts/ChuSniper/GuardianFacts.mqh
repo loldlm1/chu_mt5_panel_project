@@ -103,11 +103,14 @@ bool GuardianReadPending(const ulong ticket,GuardianExposure &row)
 }
 bool GuardianInventory(GuardianExposure &rows[],string &fingerprint)
 {
-   ArrayResize(rows,0);fingerprint="";int positions=PositionsTotal(),orders=OrdersTotal();
-   if(positions<0 || orders<0 || positions+orders>GUARDIAN_MAX_INVENTORY || ArrayResize(rows,positions+orders)!=positions+orders)return false;
+   ArrayResize(rows,0);fingerprint="";
+   ResetLastError();
+   int positions=PositionsTotal(),orders=OrdersTotal();
+   if(GetLastError()!=0 || positions<0 || orders<0 || positions+orders>GUARDIAN_MAX_INVENTORY || ArrayResize(rows,positions+orders)!=positions+orders)return false;
    for(int i=0;i<positions;i++)if(!GuardianReadPosition(PositionGetTicket(i),rows[i]))return false;
    for(int i=0;i<orders;i++)if(!GuardianReadPending(OrderGetTicket(i),rows[positions+i]))return false;
-   if(positions!=PositionsTotal() || orders!=OrdersTotal())return false;
+   ResetLastError();
+   if(positions!=PositionsTotal() || orders!=OrdersTotal() || GetLastError()!=0)return false;
    // Stable order is not assumed: a change in ordering conservatively aborts.
    // CryptEncode rejects a zero-byte input. A verified flat account is known.
    string raw=ArraySize(rows)==0?"empty":"";
@@ -156,7 +159,7 @@ bool GuardianHistoryRange(const ulong start,const ulong end)
    long a=(long)start+(long)JournalBrokerOffsetMinutes*60,b=(long)end+(long)JournalBrokerOffsetMinutes*60;
    if(start>=end || end>(ulong)TimeGMT()+10 || JournalBrokerOffsetMinutes<-840 || JournalBrokerOffsetMinutes>840 ||
       a<(long)JournalOffsetFrom || b>(long)JournalOffsetTo || a<=0 || b<=a)return false;
-   return HistorySelect((datetime)a,(datetime)b) && HistoryDealsTotal()<=GUARDIAN_MAX_HISTORY;
+   return HistorySelect((datetime)a,(datetime)b);
 }
 bool GuardianUnique(string &ids[],const string id)
 {
@@ -189,8 +192,11 @@ bool GuardianHistoryRead(const ulong start,const ulong end,const string rule,Gua
    h.net=0;h.cash=0;h.worst=0;h.peak=0;h.drawdown=0;h.groupsKnown=true;h.reviewed=true;h.cashMoves=false;
    ArrayResize(h.ideas,0);ArrayResize(h.stops,0);
    if(!GuardianHistoryRange(start,end))return false;
+   ResetLastError();
+   int count=HistoryDealsTotal();
+   if(GetLastError()!=0 || count<0 || count>GUARDIAN_MAX_HISTORY)return false;
    long previous=0;
-   for(int i=0;i<HistoryDealsTotal();i++)
+   for(int i=0;i<count;i++)
    {
       ulong ticket=HistoryDealGetTicket(i),utc=0;long stamp=0,type=0,entry=0,reason=0;
       double profit=0,commission=0,fee=0,swap=0;
@@ -210,8 +216,9 @@ bool GuardianHistoryRead(const ulong start,const ulong end,const string rule,Gua
       if(!HistoryDealGetInteger(ticket,DEAL_ENTRY,entry) || !HistoryDealGetInteger(ticket,DEAL_REASON,reason))return false;
       if(entry!=DEAL_ENTRY_IN && entry!=DEAL_ENTRY_OUT && entry!=DEAL_ENTRY_OUT_BY)return false;
       h.net+=net;h.worst=MathMax(h.worst,-h.net);h.peak=MathMax(h.peak,h.net);h.drawdown=MathMax(h.drawdown,h.peak-h.net);
-      ulong identifier=(ulong)HistoryDealGetInteger(ticket,DEAL_POSITION_ID),order=(ulong)HistoryDealGetInteger(ticket,DEAL_ORDER);
-      string idea=JournalPositionIdea(identifier);if(idea=="")idea=JournalIdeaGet("o",order);if(idea=="")idea=JournalIdeaGet("d",ticket);
+      long identifier=0,order=0;
+      if(!HistoryDealGetInteger(ticket,DEAL_POSITION_ID,identifier) || !HistoryDealGetInteger(ticket,DEAL_ORDER,order))return false;
+      string idea=JournalPositionIdea((ulong)identifier);if(idea=="")idea=JournalIdeaGet("o",(ulong)order);if(idea=="")idea=JournalIdeaGet("d",ticket);
       if(entry==DEAL_ENTRY_IN || reason==DEAL_REASON_SL)
       {
          if(idea=="")h.groupsKnown=false;
@@ -239,7 +246,8 @@ bool GuardianHistoryRead(const ulong start,const ulong end,const string rule,Gua
          if(hash=="" || !JournalReadText(root+device+"\\cache\\deal-"+JournalUInt(ticket),cache,128) || cache!=hash)h.reviewed=false;
       }
    }
-   return MathIsValidNumber(h.net+h.cash+h.worst+h.drawdown);
+   ResetLastError();
+   return HistoryDealsTotal()==count && GetLastError()==0 && MathIsValidNumber(h.net+h.cash+h.worst+h.drawdown);
 }
 // Produce the complete facts consumed by the pure evaluator. A missing input
 // leaves its known flag false; it is not interpreted as zero.

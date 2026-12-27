@@ -246,6 +246,61 @@ string FixtureTerminal(const ENUM_TERMINAL_INFO_STRING key){return "fixture-term
 datetime gateQuote=0;
 datetime FixtureBrokerQuote(){return gateQuote>0?gateQuote:TimeCurrent();}
 #define TimeCurrent FixtureBrokerQuote
+// Only the observer sees the synthetic manual position, order and exit.
+#include "../Experts/ChuSniper/GuardianFacts.mqh"
+int observationPass=0;
+int PaperInventory(){return observationPass>0?1:0;}
+ulong PaperPosition(const int index){return index==0?77:0;}
+ulong PaperOrder(const int index){return index==0?67:0;}
+long PaperPositionProperty(const ENUM_POSITION_PROPERTY_INTEGER key)
+{return key==POSITION_IDENTIFIER?88:(long)POSITION_REASON_CLIENT;}
+long PaperOrderProperty(const ENUM_ORDER_PROPERTY_INTEGER key){return ORDER_REASON_CLIENT;}
+double PaperStop()
+{
+   if(observationPass==1){SetUserError(11);return 0;}
+   return observationPass==2?95:0;
+}
+double PaperOrderLevel(const ENUM_ORDER_PROPERTY_DOUBLE key){return PaperStop();}
+double PaperPositionLevel(const ENUM_POSITION_PROPERTY_DOUBLE key){return PaperStop();}
+bool PaperWindow(const datetime start,const datetime end){return start>0 && start<=end;}
+ulong PaperDeal(const int index){return index==0?101:0;}
+bool PaperDealProperty(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key,long &value)
+{
+   if(ticket!=101)return false;
+   if(key==DEAL_ENTRY && observationPass==1)return false;
+   if(key==DEAL_TYPE)value=DEAL_TYPE_BUY;
+   else if(key==DEAL_REASON)value=DEAL_REASON_CLIENT;
+   else if(key==DEAL_ENTRY)value=DEAL_ENTRY_OUT;
+   else return false;
+   return true;
+}
+#undef PositionsTotal
+#define PositionsTotal PaperInventory
+#define OrdersTotal PaperInventory
+#define PositionGetTicket PaperPosition
+#define OrderGetTicket PaperOrder
+#define PositionGetInteger PaperPositionProperty
+#define OrderGetInteger PaperOrderProperty
+#define OrderGetDouble PaperOrderLevel
+#define PositionGetDouble PaperPositionLevel
+#define HistorySelect PaperWindow
+#define HistoryDealGetTicket PaperDeal
+#define HistoryDealsTotal PaperInventory
+#define HistoryDealGetInteger PaperDealProperty
+#include "../Experts/ChuSniper/GuardianAudit.mqh"
+#undef HistoryDealGetInteger
+#undef HistoryDealsTotal
+#undef HistoryDealGetTicket
+#undef HistorySelect
+#undef PositionGetDouble
+#undef OrderGetDouble
+#undef OrderGetInteger
+#undef PositionGetInteger
+#undef OrderGetTicket
+#undef PositionGetTicket
+#undef OrdersTotal
+#undef PositionsTotal
+#define PositionsTotal FixturePositions
 #include "../Experts/ChuSniper/GuardianOrders.mqh"
 #undef TimeCurrent
 #undef TimeGMT
@@ -741,6 +796,29 @@ void CheckPublication()
    if(publishDuringRead)FileMove(path+".tmp",0,path,FILE_REWRITE);
    publishDuringRead=false;
    Check(setup && stopped && FileIsExist(path) && GuardianLoad(lease)<0,"temporary to final rename cannot hide continuous denial");
+   EndSender();
+}
+void CheckObservationReads()
+{
+   StartSender("audit-property-reads");
+   GuardianLease lease={};
+   string body=FixtureLease(1,true),root=GuardianDeviceRoot(testDevice),value;
+   bool setup=journalLock!=INVALID_HANDLE && root!="" &&
+      GuardianParseLease(body,testAccount,testDevice,guardianInstance,1,GetTickCount64(),(ulong)FixtureNow(),lease) &&
+      SeedLease(lease,body) && GuardianLoad(lease)==1;
+   string position=root+"seen-"+JournalHash("position-88-missing-stop");
+   string order=root+"seen-"+JournalHash("order-67-missing-stop");
+   ulong now=GetTickCount64();guardianObserveAt=0;
+   observationPass=1;GuardianObserveExternal(now);
+   Check(setup && !FileIsExist(position) && !FileIsExist(order) && !FileIsExist(root+"external-cursor") &&
+      GuardianReadRecord(root+"event-sequence",value) && value=="3","unknown stops and unreadable deal preserve external activity only");
+   observationPass=2;GuardianObserveExternal(now+5000);
+   Check(!FileIsExist(position) && !FileIsExist(order) && FileIsExist(root+"external-cursor") &&
+      GuardianReadRecord(root+"event-sequence",value) && value=="3","positive stops and a verified exit advance history without violations");
+   observationPass=3;GuardianObserveExternal(now+10000);
+   Check(FileIsExist(position) && FileIsExist(order) &&
+      GuardianReadRecord(root+"event-sequence",value) && value=="5","confirmed missing position and pending stops each produce a violation");
+   observationPass=0;guardianObserveAt=0;
    EndSender();
 }
 void CheckAuditCapacity()
@@ -1441,6 +1519,7 @@ void OnStart()
    CheckLostGrant("lease-stricter",true,false);
    CheckLostGrant("lease-wrong-account",true,true);
    CheckPublication();
+   CheckObservationReads();
    CheckAuditCapacity();
    CheckInterruptedObservation(false,false);
    CheckInterruptedObservation(true,false);

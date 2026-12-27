@@ -39,8 +39,7 @@ bool ValidStateNumber(const double v){return MathIsValidNumber(v) && v>=0;}
 string StateNumber(const double v){return DoubleToString(v,16);}
 bool OwnedTrailingTicket(const ulong ticket)
 {
-   return ticket>0 && PositionSelectByTicket(ticket) && PositionGetString(POSITION_SYMBOL)==_Symbol &&
-          (IncludeOtherPositions || PositionGetInteger(POSITION_MAGIC)==(long)Magic);
+   return ticket>0 && SelectManagedTicket(ticket);
 }
 string CurrentPanelScope()
 {

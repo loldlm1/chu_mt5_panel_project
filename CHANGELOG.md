@@ -4,6 +4,9 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Skip unverified protection changes and retain explicit closes. Recheck pending orders before modifying or cancelling them. Require readable charges, size and direction for risk estimates.
+- Match individual entry tickets and volumes before linking a deal. Preserve confirmed protection warnings when another property is unavailable.
+- Record external stop violations only on evidence of a missing stop. Retry incomplete history before advancing Guardian’s cursor.
 - Count only fresh closing orders and fills toward realized profit. Continue explicit closes with an unconfirmed net when history is unavailable. Skip holdings whose side cannot be verified.
 - Use the same final broker quote second for protected entry receipts and recovery. Verify fill chronology in milliseconds and retain uncertainty on unreadable broker evidence.
 - Mark floating and projected P/L unavailable when opening fees cannot be verified. Preserve manual stop adjustments and refresh estimates as history recovers.

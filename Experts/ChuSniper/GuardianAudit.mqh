@@ -279,15 +279,18 @@ bool GuardianObserveOnce(const GuardianLease &lease,const string key,const strin
 bool GuardianObserveEntryRules(const GuardianLease &lease,const ulong ticket,const string key,int &budget)
 {
    long stamp=0,entry=0;double volume=0,stop=0;ulong utc=0;
-   if(!HistoryDealGetInteger(ticket,DEAL_ENTRY,entry) || entry!=DEAL_ENTRY_IN)return true;
-   if(!HistoryDealGetInteger(ticket,DEAL_TIME_MSC,stamp) || stamp<0 || !GuardianUtc(stamp,utc) ||
-      utc<lease.issuedServer || utc>=lease.expiresServer)return true;
+   if(!HistoryDealGetInteger(ticket,DEAL_ENTRY,entry))return false;
+   if(entry!=DEAL_ENTRY_IN)return true;
+   if(!HistoryDealGetInteger(ticket,DEAL_TIME_MSC,stamp) || stamp<=0)return false;
+   if(!GuardianUtc(stamp,utc) || utc<lease.issuedServer || utc>=lease.expiresServer)return true;
    // GuardianUtc validates a whole-minute offset, preserving this remainder.
    if(utc==lease.issuedServer && stamp%1000<lease.firstIssueMillis)return true;
-   if(HistoryDealGetDouble(ticket,DEAL_SL,stop) && stop==0)
+   bool complete=HistoryDealGetDouble(ticket,DEAL_SL,stop) && MathIsValidNumber(stop) && stop>=0;
+   if(complete && stop==0)
       if(!GuardianObserveOnce(lease,key+"-entry-stop","violation","stop",ticket,budget))return false;
+   ResetLastError();
    string symbol=HistoryDealGetString(ticket,DEAL_SYMBOL),rules[];
-   if(symbol=="" || !GuardianArray(lease.rules,rules))return false;
+   if(GetLastError()!=0 || symbol=="" || !GuardianArray(lease.rules,rules))return false;
    bool volumeKnown=HistoryDealGetDouble(ticket,DEAL_VOLUME,volume) && MathIsValidNumber(volume) && volume>0;
    for(int i=0;i<ArraySize(rules);i++)
    {
@@ -302,10 +305,11 @@ bool GuardianObserveEntryRules(const GuardianLease &lease,const ulong ticket,con
       if(code=="window" && JournalField(rule,"satisfied")=="false")
          if(!GuardianObserveOnce(lease,key+"-"+id,"violation","window",ticket,budget))return false;
       double limit=0;
+      if(code=="lotage" && !volumeKnown)complete=false;
       if(code=="lotage" && volumeKnown && GuardianDecimal(JournalField(rule,"limit"),limit) && limit>0 && volume>limit)
          if(!GuardianObserveOnce(lease,key+"-"+id,"violation","lotage",ticket,budget,limit,volume))return false;
    }
-   return true;
+   return complete;
 }
 // A manual entry/exit can open and close between inventory observations. Scan
 // broker history in bounded overlapping intervals; never advance the durable
@@ -324,24 +328,36 @@ bool GuardianObserveHistory(const GuardianLease &lease,int &budget,const bool un
    else cursor=now-900;
    if(cursor==0 || cursor>now)return false;
    ulong end=now-cursor>3600?cursor+3600:now;
-   if(!HistorySelect((datetime)cursor,(datetime)end) || HistoryDealsTotal()>GUARDIAN_MAX_HISTORY)return false;
-   for(int i=0;i<HistoryDealsTotal();i++)
+   if(!HistorySelect((datetime)cursor,(datetime)end))return false;
+   ResetLastError();
+   int count=HistoryDealsTotal();
+   if(GetLastError()!=0 || count<0 || count>GUARDIAN_MAX_HISTORY)return false;
+   for(int i=0;i<count;i++)
    {
       if(budget<=0)return true;
       ulong t=HistoryDealGetTicket(i);if(t==0)return false;
-      long type=HistoryDealGetInteger(t,DEAL_TYPE),reason=HistoryDealGetInteger(t,DEAL_REASON);
+      long type=0,reason=0;
+      if(!HistoryDealGetInteger(t,DEAL_TYPE,type))return false;
       if(type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL)continue;
+      if(!HistoryDealGetInteger(t,DEAL_REASON,reason))return false;
       bool manual=reason==DEAL_REASON_CLIENT || reason==DEAL_REASON_MOBILE || reason==DEAL_REASON_WEB;
       string key="deal-"+JournalUInt(t);
       if(manual)
       {if(!GuardianObserveOnce(lease,key+"-external","external","external",t,budget) || !GuardianObserveEntryRules(lease,t,key,budget))return false;}
-      else if(!unresolved && HistoryDealGetInteger(t,DEAL_ENTRY)==DEAL_ENTRY_IN &&
-              JournalIdeaGet("d",t)=="" && JournalIdeaGet("o",(ulong)HistoryDealGetInteger(t,DEAL_ORDER))=="" &&
-              JournalPositionIdea((ulong)HistoryDealGetInteger(t,DEAL_POSITION_ID))=="")
-      {if(!GuardianObserveOnce(lease,key+"-unknown","discrepancy","external",t,budget))return false;}
+      else if(!unresolved)
+      {
+         long entry=0,order=0,position=0;
+         if(!HistoryDealGetInteger(t,DEAL_ENTRY,entry))return false;
+         if(entry!=DEAL_ENTRY_IN || JournalIdeaGet("d",t)!="")continue;
+         if(!HistoryDealGetInteger(t,DEAL_ORDER,order) || !HistoryDealGetInteger(t,DEAL_POSITION_ID,position))return false;
+         if(JournalIdeaGet("o",(ulong)order)=="" && JournalPositionIdea((ulong)position)=="" &&
+            !GuardianObserveOnce(lease,key+"-unknown","discrepancy","external",t,budget))return false;
+      }
    }
    if(budget<=0 || unresolved)return true; // do not lose unclassified evidence
    if(GuardianAuditWaiting(root))return true;
+   ResetLastError();
+   if(HistoryDealsTotal()!=count || GetLastError()!=0)return false;
    if(!GuardianWriteRecord(path,JournalUInt(end)))return GuardianObservationStorageFailure(lease);
    return true;
 }
@@ -356,33 +372,45 @@ void GuardianObserveExternal(const ulong now)
    string root=GuardianAccountRoot();
    if(root==""){FileClose(lock);return;}
    bool unresolved=FileIsExist(root+"reservation") || FileIsExist(root+"reservation.tmp");
-   int np=PositionsTotal(),no=OrdersTotal(),budget=GUARDIAN_OBSERVE_BUDGET;bool ok=np>=0 && no>=0 && np+no<=GUARDIAN_MAX_INVENTORY;
+   ResetLastError();
+   int np=PositionsTotal(),no=OrdersTotal(),budget=GUARDIAN_OBSERVE_BUDGET;
+   bool ok=GetLastError()==0 && np>=0 && no>=0 && np+no<=GUARDIAN_MAX_INVENTORY;
+   bool complete=true;
    for(int i=0;ok && i<np && budget>0;i++)
    {
       ulong t=PositionGetTicket(i);if(t==0){ok=false;break;}
+      ResetLastError();
       ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
-      if(identifier==0){ok=false;break;}
-      long reason=PositionGetInteger(POSITION_REASON);double sl=PositionGetDouble(POSITION_SL);
+      long reason=PositionGetInteger(POSITION_REASON);
+      if(GetLastError()!=0 || !identifier){complete=false;continue;}
+      double sl=PositionGetDouble(POSITION_SL);
+      bool stopKnown=GetLastError()==0 && MathIsValidNumber(sl) && sl>=0;
       bool manual=reason==POSITION_REASON_CLIENT || reason==POSITION_REASON_MOBILE || reason==POSITION_REASON_WEB;
       if(!manual && (unresolved || JournalPositionIdea(identifier)!=""))continue;
       string key="position-"+JournalUInt(identifier);
       if(manual)ok=GuardianObserveOnce(lease,key+"-external","external","external",t,budget);
       else ok=GuardianObserveOnce(lease,key+"-unknown","discrepancy","external",t,budget);
-      if(ok && sl==0)ok=GuardianObserveOnce(lease,key+"-missing-stop","violation","stop",t,budget);
+      if(!stopKnown)complete=false;
+      else if(ok && sl==0)ok=GuardianObserveOnce(lease,key+"-missing-stop","violation","stop",t,budget);
    }
    for(int i=0;ok && i<no && budget>0;i++)
    {
       ulong t=OrderGetTicket(i);if(t==0){ok=false;break;}
-      long reason=OrderGetInteger(ORDER_REASON);double sl=OrderGetDouble(ORDER_SL);
+      ResetLastError();
+      long reason=OrderGetInteger(ORDER_REASON);
+      if(GetLastError()!=0){complete=false;continue;}
+      double sl=OrderGetDouble(ORDER_SL);
+      bool stopKnown=GetLastError()==0 && MathIsValidNumber(sl) && sl>=0;
       bool manual=reason==ORDER_REASON_CLIENT || reason==ORDER_REASON_MOBILE || reason==ORDER_REASON_WEB;
       if(!manual && (unresolved || JournalIdeaGet("o",t)!=""))continue;
       string key="order-"+JournalUInt(t);
       if(manual)ok=GuardianObserveOnce(lease,key+"-external","external","external",t,budget);
       else ok=GuardianObserveOnce(lease,key+"-unknown","discrepancy","external",t,budget);
-      if(ok && sl==0)ok=GuardianObserveOnce(lease,key+"-missing-stop","violation","stop",t,budget);
+      if(!stopKnown)complete=false;
+      else if(ok && sl==0)ok=GuardianObserveOnce(lease,key+"-missing-stop","violation","stop",t,budget);
    }
    if(ok)ok=GuardianObserveHistory(lease,budget,unresolved);
-   if(!ok)Print("Guardian: external observation incomplete; retrying");
+   if(!ok || !complete)Print("Guardian: external observation incomplete; retrying");
    FileClose(lock);
 }
 // A legacy server-401 marker did not retain the denied event ID. There is
