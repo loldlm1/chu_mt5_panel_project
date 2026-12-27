@@ -722,6 +722,9 @@ void OnStart()
    {Print("SKIP exit fixture: free chart, flat hedging demo and 0.01 minimum lot and step required");return;}
    // Before any account folder or license is available, the recording
    // adapter must still receive a tighter stop and explicit closes.
+   // Give the paper getters a nonempty scenario to search without
+   // contaminating the read error. The account folder stays unavailable.
+   scenario="tighten";
    exitFolder="";tradeSide=1;requests=0;
    ApplyResolvedStop(1,102,true,1,true);
    bool improved=requests==1 && lastModified==1;

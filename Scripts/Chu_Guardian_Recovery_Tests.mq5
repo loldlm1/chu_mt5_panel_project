@@ -14,7 +14,7 @@ string FixtureRoot(){return folder;}
 
 const string deviceId="00000000-0000-0000-0000-000000000001";
 int failures=0,fixtureIndex=0;
-long side=POSITION_TYPE_BUY;
+long fixturePositionSide=POSITION_TYPE_BUY;
 double visibleSL=101,visibleVolume=0.02;
 bool closed=false,positionUnavailable=false;
 int OpenPositions(){return closed || positionUnavailable?0:1;}
@@ -24,7 +24,7 @@ long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 {
    if(key==POSITION_MAGIC)return 11;
    if(key==POSITION_IDENTIFIER)return 88;
-   if(key==POSITION_TYPE)return side;
+   if(key==POSITION_TYPE)return fixturePositionSide;
    return 0;
 }
 double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key){return key==POSITION_SL?visibleSL:key==POSITION_VOLUME?visibleVolume:0;}
@@ -187,7 +187,7 @@ bool StartCase(GuardianReservation &r)
    r.idea="idea-42";r.symbol=_Symbol;r.device=deviceId;r.policy=1;r.magic=11;r.state="uncertain";
    r.action=TRADE_ACTION_SLTP;r.type=ORDER_TYPE_BUY;r.position=77;r.positionIdentifier=88;
    r.volume=0.02;r.price=102;r.stop=100;r.risk=2;r.brokerStart=10;
-   positionUnavailable=closed=selectedHistory=reduced=sellPending=wrongExit=false;visibleSL=101;visibleVolume=0.02;side=POSITION_TYPE_BUY;
+   positionUnavailable=closed=selectedHistory=reduced=sellPending=wrongExit=false;visibleSL=101;visibleVolume=0.02;fixturePositionSide=POSITION_TYPE_BUY;
    availableFills=1;historicalOrders=1;brokerTag="CSG-0123456789abcdef0123456789";
    pendingHistory=false;remainingVolume=0;lateDuplicate=false;historySearches=0;
    wrongSide=false;originalVolume=0.02;linkedPosition=0;activePending=partialOnHistory=rejectedHistory=linkOnHistory=false;
@@ -199,7 +199,7 @@ void CheckRetreat(const bool buy,const bool legacy)
    if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
    if(legacy)r.positionIdentifier=0;
    r.type=buy?ORDER_TYPE_BUY:ORDER_TYPE_SELL;
-   side=buy?POSITION_TYPE_BUY:POSITION_TYPE_SELL;
+   fixturePositionSide=buy?POSITION_TYPE_BUY:POSITION_TYPE_SELL;
    visibleSL=buy?101:99;
    string label=(buy?"BUY":"SELL")+(legacy?" by ticket":" by identifier");
    bool held=GuardianSaveReservation(r) && !GuardianRecoverReservation(deviceId) &&
@@ -356,7 +356,7 @@ void CheckUnfilledLink(const bool active,const bool modify,const bool sell)
    r.position=0;r.positionIdentifier=0;r.state="accepted";r.resultOrder=42;
    r.type=sell?ORDER_TYPE_SELL_LIMIT:ORDER_TYPE_BUY_LIMIT;
    sellPending=sell;
-   if(sell){side=POSITION_TYPE_SELL;r.price=98;visibleSL=99;}
+   if(sell){fixturePositionSide=POSITION_TYPE_SELL;r.price=98;visibleSL=99;}
    r.retcode=modify?TRADE_RETCODE_DONE:TRADE_RETCODE_PLACED;
    activePending=active;pendingHistory=true;pendingState=ORDER_STATE_PLACED;
    remainingVolume=originalVolume=r.volume=0.03;availableFills=0;
@@ -396,7 +396,7 @@ void CheckReducedPending(const bool modify,const bool sell)
    if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
    r.action=modify?TRADE_ACTION_MODIFY:TRADE_ACTION_PENDING;
    sellPending=sell;
-   if(sell){side=POSITION_TYPE_SELL;r.price=98;visibleSL=99;}
+   if(sell){fixturePositionSide=POSITION_TYPE_SELL;r.price=98;visibleSL=99;}
    r.type=sell?ORDER_TYPE_SELL_LIMIT:ORDER_TYPE_BUY_LIMIT;r.position=0;r.positionIdentifier=0;
    r.state="accepted";r.resultOrder=42;
    if(modify){r.order=42;r.brokerStart=16;}
@@ -443,7 +443,7 @@ void CheckPendingReceipt(const bool sell,const uint code,const double reported)
    a.reservation.position=0;a.reservation.positionIdentifier=0;
    a.reservation.type=sell?ORDER_TYPE_SELL_LIMIT:ORDER_TYPE_BUY_LIMIT;
    sellPending=sell;
-   if(sell){side=POSITION_TYPE_SELL;a.reservation.price=98;visibleSL=99;}
+   if(sell){fixturePositionSide=POSITION_TYPE_SELL;a.reservation.price=98;visibleSL=99;}
    activePending=pendingHistory=true;pendingState=ORDER_STATE_PLACED;availableFills=0;positionUnavailable=true;
    remainingVolume=originalVolume=0.03;
    string label=sell?"SELL":"BUY";
