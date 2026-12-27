@@ -243,7 +243,11 @@ string FixtureTerminal(const ENUM_TERMINAL_INFO_STRING key){return "fixture-term
 // Same queue boundary with a small, isolated file set in this script only.
 #define GUARDIAN_OUTBOX_LIMIT 16
 #include "../Experts/ChuSniper/LicenseRuntime.mqh"
+datetime gateQuote=0;
+datetime FixtureBrokerQuote(){return gateQuote>0?gateQuote:TimeCurrent();}
+#define TimeCurrent FixtureBrokerQuote
 #include "../Experts/ChuSniper/GuardianOrders.mqh"
+#undef TimeCurrent
 #undef TimeGMT
 #undef GuardianAccountRoot
 #undef PositionsTotal
@@ -305,7 +309,21 @@ void CheckGate(const string label,const bool protect,const ulong expiry,
             csmPanelStatus=="Guardian: storage",label);
       return;
    }
+   // Keep the license clock separate from an advancing broker quote.
+   // The unsubmitted replacement has already passed cancellation here.
+   bool advanced=label=="new-quote" || label=="replacement-quote";
+   gateQuote=TimeTradeServer();
+   a.reservation.action=TRADE_ACTION_PENDING;
+   a.reservation.brokerStart=(ulong)gateQuote-(advanced?1:0);
    bool allowed=GuardianReadyToSend(candidate,a,replaced,deleted);
+   if(advanced)
+   {
+      GuardianReservation saved;bool exists=false;
+      Check(allowed && GuardianReadReservation(saved,exists) && exists && saved.state=="uncertain" &&
+            saved.brokerStart==(ulong)gateQuote && a.reservation.brokerStart==saved.brokerStart,
+            label+" final quote durable before dispatch");
+   }
+   gateQuote=0;
    if(label=="lease-switched-response")
    {
       string previous=fixtureCase;
@@ -1377,6 +1395,8 @@ void OnStart()
    CheckGate("before-delete",false,expirySecond-1,1,false,false);
    CheckGate("after-delete",false,expirySecond-1,1,true,false);
    CheckGate("protected-valid",true,expirySecond+1,0,false,true);
+   CheckGate("new-quote",true,expirySecond+20,0,false,true);
+   CheckGate("replacement-quote",true,expirySecond+20,1,true,true);
    CheckGate("protected-expiry",true,expirySecond,0,false,false);
    CheckGate("protected-replacement",true,expirySecond,1,true,false);
    CheckGate("lease-expired",true,expirySecond+20,0,false,false);

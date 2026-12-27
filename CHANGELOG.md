@@ -4,6 +4,9 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Count only fresh closing orders and fills toward realized profit. Continue explicit closes with an unconfirmed net when history is unavailable. Skip holdings whose side cannot be verified.
+- Use the same final broker quote second for protected entry receipts and recovery. Verify fill chronology in milliseconds and retain uncertainty on unreadable broker evidence.
+- Mark floating and projected P/L unavailable when opening fees cannot be verified. Preserve manual stop adjustments and refresh estimates as history recovers.
 - Reconcile opening fills, exits and live volume before trusting profit targets, risk, trailing history or a reported position size. Keep explicit closes available when costs are unknown.
 - Leave a new entry or replacement unverified when its order or deal predates the attempt. Keep the original ticket association separate from the raw reply.
 - Bind **Cerrar todo** to the selected positions. Require a new confirmation after the selection changes.

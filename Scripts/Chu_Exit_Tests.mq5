@@ -99,7 +99,9 @@ bool WinnerCosts(){return scenario=="basket offset winner";}
 bool UnequalCosts(){return scenario=="basket offset unequal";}
 bool SplitExits(){return scenario=="basket split exits";}
 bool StepBasket(){return scenario=="basket zero steps" || SplitExits();}
-bool Split(){return First() && scenario!="single" && !Mixed();}
+bool PriorExit(){return StringFind(scenario,"prior ")==0;}
+bool StaleExit(){return StringFind(scenario,"prior stale")==0;}
+bool Split(){return First() && scenario!="single" && !Mixed() && (!PriorExit() || scenario=="prior fresh split");}
 class RecordingTrade
 {
 public:
@@ -116,8 +118,17 @@ public:
       if(unitContract)return TRADE_RETCODE_REJECT;
       return First() && scenario=="partial"?TRADE_RETCODE_DONE_PARTIAL:TRADE_RETCODE_DONE;
    }
-   ulong ResultDeal(){return First()?(scenario=="wrong deal"?13:scenario=="order only"?0:11):currentPosition*1000+1;}
-   ulong ResultOrder(){return First() && scenario=="deal only"?0:currentPosition*100;}
+   ulong ResultDeal()
+   {
+      if(!First())return currentPosition*1000+1;
+      if(PriorExit())return StringFind(scenario,"order only")>=0?0:StaleExit()?41:11;
+      return scenario=="wrong deal"?13:scenario=="order only"?0:11;
+   }
+   ulong ResultOrder()
+   {
+      if(First() && StringFind(scenario,"deal only")>=0)return 0;
+      return First() && StaleExit()?90:currentPosition*100;
+   }
    bool PositionModify(const ulong ticket,const double stop,const double target){requests++;lastModified=ticket;return false;}
    string ResultRetcodeDescription(){return "";}
    void Result(MqlTradeResult &result){ZeroMemory(result);result.retcode=TRADE_RETCODE_REJECT;}
@@ -169,6 +180,8 @@ int Basket(PositionRow &rows[],bool cached=false)
 }
 long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 {
+   if(key==POSITION_TYPE && !First() && scenario=="unknown side")
+   {SetUserError(3);return POSITION_TYPE_BUY;}
    if(key==POSITION_IDENTIFIER)return (long)currentPosition+500;
    if(key==POSITION_MAGIC)return (long)Magic;
    return tradeSide>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL;
@@ -213,9 +226,13 @@ bool SelectPositionHistory(const ulong key)
    entryHistory=key-500==lastClosed && !collectingPair && !openingFills?0:key-500;
    return entryHistory!=0 || key==currentPosition+500;
 }
+int OrderCount(){return PriorExit() && entryHistory==1?2:1;}
+ulong OrderAt(const int i){return i==0?entryHistory+500:90;}
 bool SelectDeal(const ulong ticket){entryHistory=0;return ticket==recorder.ResultDeal();}
 int DealCount()
 {
+   if(PriorExit() && (entryHistory?entryHistory==1:First()))
+      return entryHistory || StaleExit()?2:Split()?4:3;
    if(openingFills)return openingFills;
    if(entryHistory && reducedPosition)return lateEntry?2:3;
    if(entryHistory)return 1;
@@ -225,11 +242,21 @@ int DealCount()
 }
 ulong DealAt(const int i)
 {
+   if(PriorExit() && (entryHistory?entryHistory==1:First()))return i==0?40:i==1?41:11+i-2;
+   if(entryHistory && !reducedPosition && !openingFills)return 4000+entryHistory;
    if(entryHistory && reducedPosition)return i==0?81:i==1 && !lateEntry?82:83;
    return (First()?11:currentPosition*1000+1)+i;
 }
 long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
 {
+   if(key==DEAL_TIME_MSC)return scenario=="prior early deal"?1000749:1000750;
+   if(PriorExit() && (ticket==40 || ticket==41))
+   {
+      if(key==DEAL_ORDER)return ticket==40?501:90;
+      if(key==DEAL_POSITION_ID)return 501;
+      if(key==DEAL_TYPE)return (ticket==40)==(tradeSide>0)?DEAL_TYPE_BUY:DEAL_TYPE_SELL;
+      return ticket==40?DEAL_ENTRY_IN:DEAL_ENTRY_OUT;
+   }
    if(entryHistory && key==DEAL_POSITION_ID)return (long)entryHistory+500;
    if(entryHistory && !(reducedPosition && ticket==83))
    {
@@ -247,6 +274,11 @@ bool DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key,long &val
 string DealText(const ulong ticket,const ENUM_DEAL_PROPERTY_STRING key){return _Symbol;}
 double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
 {
+   if(PriorExit() && (ticket==40 || ticket==41))
+   {
+      if(key==DEAL_VOLUME)return ticket==40?0.20:0.10;
+      return key==DEAL_PROFIT && ticket==41?10:0;
+   }
    if(entryHistory && reducedPosition)
    {
       if(key==DEAL_VOLUME)return ticket==83 && scenario=="excess exit"?0.10000001:0.10;
@@ -323,6 +355,7 @@ bool DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key,double &v
 {value=DealAmount(ticket,key);return !(scenario=="missing fee" && !entryHistory && key==DEAL_FEE);}
 long OrderValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key)
 {
+   if(key==ORDER_TIME_SETUP_MSC)return scenario=="prior early order"?999999:1000750;
    if(First() && scenario=="cancelled")return ORDER_STATE_CANCELED;
    if(First() && scenario=="outstanding")return ORDER_STATE_PARTIAL;
    return ORDER_STATE_FILLED;
@@ -369,6 +402,8 @@ bool Prepare(const MqlTradeRequest &request,GuardianAttempt &a)
    return true;
 }
 #define SymbolInfoTick Quote
+datetime ExitQuoteTime(){return 1000;}
+#define TimeCurrent ExitQuoteTime
 #define GuardianBegin Begin
 #define GuardianReadyToSend Prepare
 #define trade recorder
@@ -383,6 +418,8 @@ bool Prepare(const MqlTradeRequest &request,GuardianAttempt &a)
 #define PositionGetDouble PositionAmount
 #define PositionGetString PositionText
 #define HistorySelectByPosition SelectPositionHistory
+#define HistoryOrdersTotal OrderCount
+#define HistoryOrderGetTicket OrderAt
 #define HistoryOrderGetInteger OrderValue
 #define HistoryDealSelect SelectDeal
 #define HistoryDealsTotal DealCount
@@ -391,6 +428,7 @@ bool Prepare(const MqlTradeRequest &request,GuardianAttempt &a)
 #define HistoryDealGetDouble DealAmount
 #define HistoryDealGetString DealText
 #include "../Experts/ChuSniper/TradeManagement.mqh"
+#undef TimeCurrent
 #undef GuardianBegin
 #undef GuardianReadyToSend
 #undef SymbolInfoTick
@@ -406,6 +444,8 @@ bool Prepare(const MqlTradeRequest &request,GuardianAttempt &a)
 #undef PositionGetDouble
 #undef PositionGetString
 #undef HistorySelectByPosition
+#undef HistoryOrderGetTicket
+#undef HistoryOrdersTotal
 #undef HistoryOrderGetInteger
 #undef HistoryDealSelect
 #undef HistoryDealsTotal
@@ -548,6 +588,19 @@ void CheckReducedPosition(const int direction)
 {
    scenario="reduced";tradeSide=direction;scopeSize=1;groupMode=false;
    reducedPosition=lateEntry=true;lastClosed=0;requests=0;
+   unitContract=true;
+   PositionRow rows[];
+   bool unavailable=CollectManagedPositions(rows)==1 && rows[0].floatPL==EMPTY_VALUE &&
+      CalculateBreakEvenPrice(rows,direction)==0 && ProfitAtPriceLevel(rows,100+10*direction,direction)==EMPTY_VALUE;
+   if(!unavailable)exitFailures++;
+   Print(unavailable?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ","delayed fee hides floating and projected net and BE seed");
+   // A manual level from a previous preview remains usable for protection.
+   breakEvenShown=true;breakEvenSide=direction;breakEvenPrice=100;
+   ApplyBreakEvenStops();
+   bool attempted=requests==1 && lastModified==1;
+   if(!attempted)exitFailures++;
+   Print(attempted?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ","manual BE tightening remains available");
+   breakEvenShown=false;unitContract=false;requests=0;
    savedAmountText="1";percentTargetMode=false;
    CloseManagedPositions(false);
    bool held=requests==0;
@@ -559,8 +612,9 @@ void CheckReducedPosition(const int direction)
    if(!ok)exitFailures++;
    Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ","delayed opening fill blocks targets but permits explicit close");
    lastClosed=0;requests=0;lateEntry=false;
-   PositionRow rows[];
-   bool restored=CollectManagedPositions(rows)==1 && rows[0].costKnown && rows[0].cost==-2 && rows[0].floatPL==-1;
+   unitContract=true;
+   bool restored=CollectManagedPositions(rows)==1 && rows[0].costKnown && rows[0].cost==-2 && rows[0].floatPL==-1 &&
+      ProfitAtPriceLevel(rows,100+10*direction,direction)==-1 && CalculateBreakEvenPrice(rows,direction)==100+20*direction;
    CloseManagedPositions(false);
    ok=restored && requests==0;
    if(!ok)exitFailures++;
@@ -686,8 +740,29 @@ void OnStart()
    CheckMixed("basket offset shortfall","0.045",false,2,"Neto 0.03 | objetivo pendiente");
    CheckMixed("basket offset shortfall","0.045",false,2,"Neto 0.03 | objetivo pendiente",-1);
    CheckMixed("basket","5",true,2,"Neto 10.00");
+   // A failed side read must not turn a second holding into a BUY.
+   scenario="unknown side";tradeSide=1;groupMode=true;scopeSize=2;lastClosed=0;requests=0;
+   CloseManagedPositions(true);CloseManagedPositions(true);
+   bool scoped=requests==1 && lastClosed==1;
+   if(!scoped)exitFailures++;
+   Print(scoped?"PASS ":"FAIL ","explicit close excludes unreadable side");
+   scopeSize=-1;
    for(int side=-1;side<=1;side+=2)
    {
+      tradeSide=side;
+      // Order 90 already closed 0.10 for 10. Only a new 0.10 exit
+      // paying 30 can justify requesting 0.30 of the second position.
+      CheckExit("prior stale pair",false);
+      CheckExit("prior stale order only",false);
+      CheckExit("prior stale deal only",false);
+      CheckExit("prior stale pair",false,true);
+      CheckExit("prior early order",false);
+      CheckExit("prior early deal",false);
+      CheckExit("prior fresh pair",true);
+      CheckExit("prior fresh order only",true);
+      CheckExit("prior fresh deal only",true);
+      CheckExit("prior fresh split",true);
+      CheckMixed("prior fresh pair","60",true,2,"Neto 130.00",side);
       CheckReducedPosition(side);
       CheckCloseScope(side,false);
       CheckCloseScope(side,true);

@@ -31,6 +31,16 @@ struct PositionFeeCache
 };
 PositionFeeCache uiFeeCache[];
 void InvalidatePositionFeeCache(){ArrayResize(uiFeeCache,0);}
+// Side and Magic can be zero. A failed read cannot establish scope.
+int SelectedManagedSide()
+{
+   ResetLastError();
+   if(PositionGetString(POSITION_SYMBOL)!=_Symbol ||
+      (!IncludeOtherPositions && PositionGetInteger(POSITION_MAGIC)!=(long)Magic))return 0;
+   long type=PositionGetInteger(POSITION_TYPE);
+   if(GetLastError()!=0)return 0;
+   return type==POSITION_TYPE_BUY?1:type==POSITION_TYPE_SELL?-1:0;
+}
 // Determine the BE activation side without opening an order or querying history.
 // The same symbol/Magic policy as the managed position collector applies.
 int ResolveBEActivationSide(const int selected)
@@ -38,24 +48,24 @@ int ResolveBEActivationSide(const int selected)
    bool buys=false,sells=false;
    for(int i=0;i<PositionsTotal();i++)
    {
-      if(!PositionGetTicket(i) || PositionGetString(POSITION_SYMBOL)!=_Symbol) continue;
-      if(!IncludeOtherPositions && PositionGetInteger(POSITION_MAGIC)!=(long)Magic) continue;
-      long type=PositionGetInteger(POSITION_TYPE);
-      if(type==POSITION_TYPE_BUY) buys=true;
-      else if(type==POSITION_TYPE_SELL) sells=true;
+      if(!PositionGetTicket(i))continue;
+      int side=SelectedManagedSide();
+      if(side>0)buys=true;
+      else if(side<0)sells=true;
       if(buys && sells) return selected;
    }
    return buys?1:sells?-1:0;
 }
 int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool useUiCache=false)
 {
+   // An action can discover stale or unavailable history before the next
+   // transaction notification. Do not redisplay an older cached estimate.
+   if(!useUiCache)InvalidatePositionFeeCache();
    ArrayResize(rows,0);
    for(int i=0;i<PositionsTotal();i++)
    {
       ulong id=PositionGetTicket(i);
-      if(!id || PositionGetString(POSITION_SYMBOL)!=_Symbol) continue;
-      if(PositionGetInteger(POSITION_TYPE)!=(direction>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL)) continue;
-      if(!IncludeOtherPositions && PositionGetInteger(POSITION_MAGIC)!=(long)Magic) continue;
+      if(!id || SelectedManagedSide()!=direction)continue;
       int n=ArraySize(rows);
       ArrayResize(rows,n+1);
       rows[n].id=id;rows[n].identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
@@ -63,9 +73,13 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
       rows[n].vol=PositionGetDouble(POSITION_VOLUME);
       rows[n].stop=PositionGetDouble(POSITION_SL);
       rows[n].target=PositionGetDouble(POSITION_TP);
-      rows[n].swap=PositionGetDouble(POSITION_SWAP);
       rows[n].cost=0;rows[n].costKnown=false;
+      ResetLastError();
+      rows[n].swap=PositionGetDouble(POSITION_SWAP);
+      if(GetLastError()!=0)rows[n].swap=EMPTY_VALUE;
+      ResetLastError();
       rows[n].gross=PositionGetDouble(POSITION_PROFIT);
+      if(GetLastError()!=0)rows[n].gross=EMPTY_VALUE;
    }
    for(int i=1;i<ArraySize(rows);i++)
       for(int j=i;j>0 && (groupMode?direction*(rows[j].open-rows[j-1].open)>0:rows[j].id>rows[j-1].id);j--)
@@ -102,7 +116,8 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
       }
    }
    for(int i=0;i<ArraySize(rows);i++)
-      rows[i].floatPL=PositionNet(rows[i].gross,rows[i].swap,rows[i].cost);
+      rows[i].floatPL=rows[i].costKnown && rows[i].gross!=EMPTY_VALUE && rows[i].swap!=EMPTY_VALUE?
+         PositionNet(rows[i].gross,rows[i].swap,rows[i].cost):EMPTY_VALUE;
    return ArraySize(rows);
 }
 int CollectManagedPositions(PositionRow &rows[],bool useUiCache=false)
@@ -144,33 +159,43 @@ struct ProfitTotal
    }
    double Net() const {return NetAfterRoundoff(balance.Value(),magnitude);}
 };
-double PositionProfitAtLevel(const PositionRow &row,const double level,const int direction,const bool requireKnownCost=false)
-{
-   double value=0;
-   if((requireKnownCost && !row.costKnown) ||
-      !OrderCalcProfit(direction>0?ORDER_TYPE_BUY:ORDER_TYPE_SELL,_Symbol,row.vol,row.open,level,value) ||
-      !MathIsValidNumber(value+row.swap+row.cost)) return EMPTY_VALUE;
-   return NetAfterRoundoff(PositionNet(value,row.swap,row.cost),MathAbs(value)+MathAbs(row.swap)+MathAbs(row.cost));
-}
-double ProfitAtPriceLevel(PositionRow &rows[],double level,const int direction,const bool requireKnownCost=false)
+double FloatingProfit(const PositionRow &rows[])
 {
    ProfitTotal total={};
    for(int i=0;i<ArraySize(rows);i++)
    {
-      double value=PositionProfitAtLevel(rows[i],level,direction,requireKnownCost);
+      if(!rows[i].costKnown || rows[i].floatPL==EMPTY_VALUE)return EMPTY_VALUE;
+      total.AddFloating(rows[i]);
+   }
+   return MathIsValidNumber(total.Net())?total.Net():EMPTY_VALUE;
+}
+double PositionProfitAtLevel(const PositionRow &row,const double level,const int direction)
+{
+   double value=0;
+   if(!row.costKnown || row.swap==EMPTY_VALUE ||
+      !OrderCalcProfit(direction>0?ORDER_TYPE_BUY:ORDER_TYPE_SELL,_Symbol,row.vol,row.open,level,value) ||
+      !MathIsValidNumber(value+row.swap+row.cost)) return EMPTY_VALUE;
+   return NetAfterRoundoff(PositionNet(value,row.swap,row.cost),MathAbs(value)+MathAbs(row.swap)+MathAbs(row.cost));
+}
+double ProfitAtPriceLevel(PositionRow &rows[],double level,const int direction)
+{
+   ProfitTotal total={};
+   for(int i=0;i<ArraySize(rows);i++)
+   {
+      double value=PositionProfitAtLevel(rows[i],level,direction);
       if(value==EMPTY_VALUE) return EMPTY_VALUE;
       total.Add(rows[i],value);
    }
    return MathIsValidNumber(total.Net())?total.Net():EMPTY_VALUE;
 }
-double CalculateBreakEvenPrice(PositionRow &rows[],const int direction,const bool requireKnownCost=false)
+double CalculateBreakEvenPrice(PositionRow &rows[],const int direction)
 {
    double sum=0,vol=0;
    for(int i=0;i<ArraySize(rows);i++){sum+=rows[i].open*rows[i].vol;vol+=rows[i].vol;}
    if(vol<=0) return 0;
    double base=sum/vol, move=MathMax(_Point*100,SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE));
-   double a=ProfitAtPriceLevel(rows,base,direction,requireKnownCost), b=ProfitAtPriceLevel(rows,base+move,direction,requireKnownCost);
+   double a=ProfitAtPriceLevel(rows,base,direction), b=ProfitAtPriceLevel(rows,base+move,direction);
    if(a==EMPTY_VALUE || b==EMPTY_VALUE || MathAbs(a-b)<1e-10)
-      return requireKnownCost?0:NormalizeTradePrice(base);
+      return 0;
    return NormalizeTradePrice(base-a*move/(b-a));
 }

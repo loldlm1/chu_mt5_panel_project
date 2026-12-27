@@ -128,9 +128,10 @@ bool RefreshTPRow(PositionRow &row,const int direction)
       PositionGetInteger(POSITION_TYPE)!=(direction>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL) ||
       !SameBrokerVolume(PositionGetDouble(POSITION_VOLUME),row.vol) ||
       MathAbs(PositionGetDouble(POSITION_PRICE_OPEN)-row.open)>_Point*1e-6) return false;
+   ResetLastError();
    row.stop=PositionGetDouble(POSITION_SL);row.target=PositionGetDouble(POSITION_TP);
    row.swap=PositionGetDouble(POSITION_SWAP);
-   return row.costKnown && MathIsValidNumber(row.swap);
+   return GetLastError()==0 && row.costKnown && MathIsValidNumber(row.swap);
 }
 // Pure candidate calculation shared with the live read-only panel snapshot.
 int EvaluateTPRow(const PositionRow &row,const int direction,const double wanted,
@@ -139,7 +140,7 @@ int EvaluateTPRow(const PositionRow &row,const int direction,const double wanted
    plan.sl=row.stop;plan.oldTP=row.target;
    int decision=ResolvePositionTarget(direction,q,b,wanted,row.stop,row.target,plan.level);
    if(decision<1 || decision>3) return decision;
-   plan.net=PositionProfitAtLevel(row,plan.level,direction,true);
+   plan.net=PositionProfitAtLevel(row,plan.level,direction);
    if(plan.net==EMPTY_VALUE) return -1;
    return decision;
 }
@@ -179,7 +180,7 @@ bool RevalidateTPBasket(PositionRow &rows[],TPApplyPlan &plans[],const int direc
       {
          if(!RefreshTPRow(rows[i],direction) ||
             MathAbs(rows[i].target-plans[i].level)>_Point*1e-6) return false;
-         plans[i].net=PositionProfitAtLevel(rows[i],plans[i].level,direction,true);
+         plans[i].net=PositionProfitAtLevel(rows[i],plans[i].level,direction);
          if(plans[i].net==EMPTY_VALUE) return false;
       }
       else
@@ -210,7 +211,7 @@ void BuildManagementPreview(PositionRow &rows[],const bool active,const bool isT
    view.permitted=permitted;
    if(!active || view.total==0 || !MathIsValidNumber(wanted) || wanted<=0 || !rulesKnown) return;
    bool quoteKnown=ValidBrokerQuote(q);
-   view.requested=isTP?ProfitAtPriceLevel(rows,wanted,direction,true):0;
+   if(isTP)view.requested=ProfitAtPriceLevel(rows,wanted,direction);
    ProfitTotal profit={};
    bool unknownProfit=false;
    for(int i=0;i<view.total;i++)
@@ -254,7 +255,7 @@ void ApplyTakeProfitTargets()
    if(n==0){csmPanelStatus="TP: no hay posiciones elegibles";return;}
    double wanted=takeProfitPrice;
    int direction=takeProfitSide;
-   double requested=ProfitAtPriceLevel(rows,wanted,direction,true);
+   double requested=ProfitAtPriceLevel(rows,wanted,direction);
    if(requested==EMPTY_VALUE || requested<=0)
    {csmPanelStatus="TP: proyeccion neta no positiva o desconocida";return;}
    TPApplyPlan plans[];ArrayResize(plans,n);
@@ -310,24 +311,57 @@ void ApplyTakeProfitTargets()
    PrintFormat("CSM TP %s: exactos=%d adaptados=%d iguales=%d freeze=%d omitidos=%d desconocidos=%d rechazados=%d no verificados=%d detenidos=%d; no atomico",
                TPSideCaption(),exact,adapted,same,blocked,skipped,unknown,rejected,unverified,halted);
 }
-// ResultDeal identifies only one fill. A profit target needs the complete
-// order before the next ticket can be sized against the realized net.
-bool VerifiedCloseNet(const PositionRow &row,const ulong identifier,const double requested,ProfitTotal &total)
+// Prior order and deal IDs distinguish a new close from earlier exits
+// within the same broker second. An order can be visible before its deals.
+struct PriorClose
 {
-   ulong order=trade.ResultOrder(),result=trade.ResultDeal();
-   if(!identifier || !row.costKnown || row.vol<=0 || trade.ResultRetcode()!=TRADE_RETCODE_DONE)return false;
-   if(!order && result && HistoryDealSelect(result))order=(ulong)HistoryDealGetInteger(result,DEAL_ORDER);
-   if(!order || !HistorySelectByPosition(identifier) || HistoryOrderGetInteger(order,ORDER_STATE)!=ORDER_STATE_FILLED)return false;
-   double filled=0,correction=0;
-   bool found=result==0;
-   for(int i=0;i<HistoryDealsTotal();i++)
+   ulong order,deal;
+};
+bool CaptureSelectedCloses(PriorClose &prior[])
+{
+   ResetLastError();
+   int orders=HistoryOrdersTotal(),deals=HistoryDealsTotal();
+   if(GetLastError()!=0 || orders<0 || deals<=0 || orders>INT_MAX-deals || ArrayResize(prior,orders+deals)!=orders+deals)return false;
+   for(int i=0;i<orders;i++)
+   {
+      prior[i].order=HistoryOrderGetTicket(i);prior[i].deal=0;
+      if(!prior[i].order)return false;
+   }
+   for(int i=0;i<deals;i++)
    {
       ulong deal=HistoryDealGetTicket(i);
-      if(!deal)return false;
-      if((ulong)HistoryDealGetInteger(deal,DEAL_ORDER)!=order)continue;
-      if((ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID)!=identifier ||
+      long order=0;
+      if(!deal || !HistoryDealGetInteger(deal,DEAL_ORDER,order))return false;
+      prior[orders+i].order=(ulong)order;prior[orders+i].deal=deal;
+   }
+   return HistoryOrdersTotal()==orders && HistoryDealsTotal()==deals && GetLastError()==0;
+}
+// ResultDeal identifies only one fill. A profit target needs the complete
+// order before the next ticket can be sized against the realized net.
+bool VerifiedCloseNet(const PositionRow &row,const PriorClose &prior[],const long brokerStart,
+                      const double requested,ProfitTotal &total)
+{
+   ulong order=trade.ResultOrder(),result=trade.ResultDeal(),identifier=row.identifier;
+   if(!identifier || !row.costKnown || row.vol<=0 || brokerStart<=0 || trade.ResultRetcode()!=TRADE_RETCODE_DONE)return false;
+   if(!order && result && HistoryDealSelect(result))order=(ulong)HistoryDealGetInteger(result,DEAL_ORDER);
+   for(int j=0;j<ArraySize(prior);j++)if(prior[j].order==order)return false;
+   if(!order || !HistorySelectByPosition(identifier))return false;
+   ResetLastError();
+   long setup=HistoryOrderGetInteger(order,ORDER_TIME_SETUP_MSC);
+   if(setup/1000<brokerStart || HistoryOrderGetInteger(order,ORDER_STATE)!=ORDER_STATE_FILLED)return false;
+   int count=HistoryDealsTotal();
+   double filled=0,correction=0;
+   bool found=result==0;
+   for(int i=0;i<count;i++)
+   {
+      ulong deal=HistoryDealGetTicket(i);
+      long linked=0,type=0;
+      if(!deal || !HistoryDealGetInteger(deal,DEAL_ORDER,linked))return false;
+      if((ulong)linked!=order)continue;
+      for(int j=0;j<ArraySize(prior);j++)if(prior[j].deal==deal)return false;
+      if(HistoryDealGetInteger(deal,DEAL_TIME_MSC)<setup || (ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID)!=identifier ||
          HistoryDealGetString(deal,DEAL_SYMBOL)!=_Symbol || HistoryDealGetInteger(deal,DEAL_ENTRY)!=DEAL_ENTRY_OUT ||
-         HistoryDealGetInteger(deal,DEAL_TYPE)!=(tradeSide>0?DEAL_TYPE_SELL:DEAL_TYPE_BUY))return false;
+         !HistoryDealGetInteger(deal,DEAL_TYPE,type) || type!=(tradeSide>0?DEAL_TYPE_SELL:DEAL_TYPE_BUY))return false;
       double volume=0,profit=0,swap=0,commission=0,fee=0;
       if(!HistoryDealGetDouble(deal,DEAL_VOLUME,volume) || !MathIsValidNumber(volume) || volume<=0 ||
          !HistoryDealGetDouble(deal,DEAL_PROFIT,profit) || !HistoryDealGetDouble(deal,DEAL_SWAP,swap) ||
@@ -336,7 +370,7 @@ bool VerifiedCloseNet(const PositionRow &row,const ulong identifier,const double
       total.Add(profit);total.Add(swap);total.Add(commission);total.Add(fee);
       if(deal==result)found=true;
    }
-   if(!found || !SameBrokerVolume(filled,requested))return false;
+   if(HistoryDealsTotal()!=count || GetLastError()!=0 || !found || !SameBrokerVolume(filled,requested))return false;
    total.Add(row.cost*(filled/row.vol));
    return MathIsValidNumber(total.Net()) && MathIsValidNumber(total.magnitude);
 }
@@ -364,20 +398,25 @@ double TargetCloseVolume(const PositionRow &row,const double target,const Profit
 }
 bool KnownCloseProjection(const PositionRow &row)
 {
-   return row.costKnown && MathIsValidNumber(row.floatPL) && MathIsValidNumber(row.vol) && row.vol>0;
+   return row.costKnown && row.floatPL!=EMPTY_VALUE && MathIsValidNumber(row.floatPL) && MathIsValidNumber(row.vol) && row.vol>0;
 }
 bool SelectClosePosition(const PositionRow &row)
 {
-   return SelectManagedTicket(row.id) && (ulong)PositionGetInteger(POSITION_IDENTIFIER)==row.identifier &&
-      PositionGetInteger(POSITION_TYPE)==(tradeSide>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL);
+   return PositionSelectByTicket(row.id) && SelectedManagedSide()==tradeSide &&
+      (ulong)PositionGetInteger(POSITION_IDENTIFIER)==row.identifier;
 }
-bool RefreshCloseProjection(PositionRow &row)
+bool RefreshCloseProjection(PositionRow &row,PriorClose &prior[],const bool capture)
 {
-   if(!KnownCloseProjection(row) || !OpeningCostForRemainder(row.identifier,tradeSide>0,row.vol,row.cost) ||
-      !SelectClosePosition(row) ||
+   // Remember exactly the history that supported this projection. A
+   // second selection could already omit a previously counted exit.
+   if(!KnownCloseProjection(row) || !row.identifier || !HistorySelectByPosition(row.identifier) ||
+      !OpeningCostFromSelection(row.identifier,tradeSide>0,row.vol,row.cost) ||
+      (capture && !CaptureSelectedCloses(prior)) || !SelectClosePosition(row) ||
       !SameBrokerVolume(PositionGetDouble(POSITION_VOLUME),row.vol))return false;
+   ResetLastError();
    row.swap=PositionGetDouble(POSITION_SWAP);
    row.gross=PositionGetDouble(POSITION_PROFIT);
+   if(GetLastError()!=0)return false;
    row.floatPL=PositionNet(row.gross,row.swap,row.cost);
    return KnownCloseProjection(row);
 }
@@ -391,7 +430,11 @@ bool CanRealizeProfit(const PositionRow &rows[],const double target,const double
    {
       PositionRow row=rows[i];
       if(!KnownCloseProjection(row))return false;
-      if(recheck && i>start && !RefreshCloseProjection(row))return false;
+      if(recheck && i>start)
+      {
+         PriorClose unused[];
+         if(!RefreshCloseProjection(row,unused,false))return false;
+      }
       double amount=TargetCloseVolume(row,target,projected,minimum);
       if(amount<=0)break;
       projected.AddFloating(row,amount/row.vol);
@@ -452,7 +495,8 @@ void CloseManagedPositions(bool all)
       {
          // A percentage depends on the entire basket, even if a single
          // position could cover the resulting amount.
-         if(percentTargetMode && !KnownCloseProjection(rows[i]))
+         if(rows[i].gross==EMPTY_VALUE || rows[i].swap==EMPTY_VALUE ||
+            (percentTargetMode && !KnownCloseProjection(rows[i])))
          {csmPanelStatus="Flotante sin verificar: revisa costes";return;}
          available.AddFloating(rows[i]);
       }
@@ -471,22 +515,33 @@ void CloseManagedPositions(bool all)
       if(!all && CompareCloseTarget(executed,target)>=0) break;
       // A verified close can leave a shortfall after the original plan
       // stopped. Check the new participant before sizing any further exit.
-      if(!all && (!RefreshCloseProjection(rows[i]) ||
-         (rows[i].floatPL<=0 && !CanRealizeProfit(rows,target,min,i,executed,true))))
+      // A target needs verifiable proceeds. Explicit closes remain
+      // available even if the broker cannot supply a history boundary.
+      PriorClose prior[];
+      bool known=RefreshCloseProjection(rows[i],prior,true);
+      if(!all && (!known || (rows[i].floatPL<=0 && !CanRealizeProfit(rows,target,min,i,executed,true))))
       {csmPanelStatus=StringFormat("Neto %.2f | objetivo pendiente | revisa posiciones y costes",executed.Net());return;}
       // Checking contributors may have selected another position.
       if(!TradePermissionsAllowed() || scope!=CurrentPanelScope() || !SelectClosePosition(rows[i]))
       {failures++;if(!all)break;continue;}
+      ResetLastError();
       double vol=PositionGetDouble(POSITION_VOLUME);
-      if(!all && !SameBrokerVolume(vol,rows[i].vol))break;
+      if(GetLastError()!=0 || !MathIsValidNumber(vol) || vol<=0)
+      {failures++;if(!all)break;continue;}
+      if(!SameBrokerVolume(vol,rows[i].vol))
+      {
+         if(!all)break;
+         known=false;
+      }
       double amount=all?vol:TargetCloseVolume(rows[i],target,executed,min);
       if(amount<=0)break;
       bool full=amount>=vol-1e-9;
       if(!full && AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
       {csmPanelStatus="El cierre parcial de esta version requiere cuenta hedging";return;}
+      long brokerStart=(long)TimeCurrent();
       bool sent=full?trade.PositionClose(rows[i].id):trade.PositionClosePartial(rows[i].id,amount);
       ProfitTotal net={};
-      if(!sent || !VerifiedCloseNet(rows[i],rows[i].identifier,amount,net))
+      if(!sent || !known || !VerifiedCloseNet(rows[i],prior,brokerStart,amount,net))
       {
          incomplete=true;
          if(!all) break;

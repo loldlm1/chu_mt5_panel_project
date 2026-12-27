@@ -141,18 +141,28 @@ bool BrokerPositionLink(const ulong linked,const ulong identifier)
 struct BrokerEntryOrder
 {
    ulong linked;
-   long state,setup;
+   long state,setup,setupMillis;
    double initial,remaining;
 };
-bool ReadEntryOrder(const ulong order,const bool active,const string symbol,const ulong magic,
-                    const int type,BrokerEntryOrder &row)
+bool SelectedEntryMatches(const string symbol,const ulong magic,const int type)
 {
+   ResetLastError();
+   return OrderGetString(ORDER_SYMBOL)==symbol && (ulong)OrderGetInteger(ORDER_MAGIC)==magic &&
+      OrderGetInteger(ORDER_TYPE)==type && GetLastError()==0;
+}
+bool ReadEntryOrder(const ulong order,const bool active,const string symbol,const ulong magic,
+                    const int type,BrokerEntryOrder &out)
+{
+   // BUY, zero magic, no position link and a fully consumed volume can
+   // all be zero. Publish the snapshot only after every read succeeded.
+   BrokerEntryOrder row;
+   ResetLastError();
    if(active)
    {
-      if(OrderGetString(ORDER_SYMBOL)!=symbol || (ulong)OrderGetInteger(ORDER_MAGIC)!=magic ||
-         OrderGetInteger(ORDER_TYPE)!=type)return false;
+      if(!SelectedEntryMatches(symbol,magic,type))return false;
       row.linked=(ulong)OrderGetInteger(ORDER_POSITION_ID);
       row.state=OrderGetInteger(ORDER_STATE);row.setup=OrderGetInteger(ORDER_TIME_SETUP);
+      row.setupMillis=OrderGetInteger(ORDER_TIME_SETUP_MSC);
       row.initial=OrderGetDouble(ORDER_VOLUME_INITIAL);row.remaining=OrderGetDouble(ORDER_VOLUME_CURRENT);
    }
    else
@@ -161,13 +171,16 @@ bool ReadEntryOrder(const ulong order,const bool active,const string symbol,cons
          HistoryOrderGetInteger(order,ORDER_TYPE)!=type)return false;
       row.linked=(ulong)HistoryOrderGetInteger(order,ORDER_POSITION_ID);
       row.state=HistoryOrderGetInteger(order,ORDER_STATE);row.setup=HistoryOrderGetInteger(order,ORDER_TIME_SETUP);
+      row.setupMillis=HistoryOrderGetInteger(order,ORDER_TIME_SETUP_MSC);
       row.initial=HistoryOrderGetDouble(order,ORDER_VOLUME_INITIAL);row.remaining=HistoryOrderGetDouble(order,ORDER_VOLUME_CURRENT);
    }
+   if(GetLastError()!=0 || row.setup<=0 || row.setupMillis/1000!=row.setup)return false;
+   out=row;
    return true;
 }
 bool SameEntryOrder(const BrokerEntryOrder &a,const BrokerEntryOrder &b)
 {
-   return a.linked==b.linked && a.state==b.state && a.setup==b.setup &&
+   return a.linked==b.linked && a.state==b.state && a.setup==b.setup && a.setupMillis==b.setupMillis &&
       SameBrokerVolume(a.initial,b.initial) && SameBrokerVolume(a.remaining,b.remaining);
 }
 // A failed integer getter can look like BUY or IN because both are
@@ -180,11 +193,13 @@ bool BrokerEntrySide(const ulong deal,const bool buy)
 }
 // A smaller live volume can reflect a genuine reduction. Verify the
 // difference from this position's exits before accepting it or a closure.
-bool BrokerPositionBalance(const ulong order,const ulong identifier,const double expected,const double live,const bool buy)
+bool BrokerPositionBalance(const ulong order,const ulong identifier,const double expected,const double live,
+                           const bool buy,const long earliest)
 {
    if(!identifier || !HistorySelectByPosition(identifier))return false;
    int count=HistoryDealsTotal();
    if(count<=0 || count>GUARDIAN_MAX_HISTORY)return false;
+   ResetLastError();
    PositionVolumeBalance balance={};
    for(int i=0;i<count;i++)
    {
@@ -195,33 +210,43 @@ bool BrokerPositionBalance(const ulong order,const ulong identifier,const double
       if(!HistoryDealGetInteger(deal,DEAL_ENTRY,kind) ||
          (ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID)!=identifier ||
          !balance.Add(type,kind,buy,HistoryDealGetDouble(deal,DEAL_VOLUME)))return false;
-      if(order!=0 && kind==DEAL_ENTRY_IN && (ulong)HistoryDealGetInteger(deal,DEAL_ORDER)!=order)return false;
+      if(order!=0 && kind==DEAL_ENTRY_IN &&
+         ((ulong)HistoryDealGetInteger(deal,DEAL_ORDER)!=order || HistoryDealGetInteger(deal,DEAL_TIME_MSC)<earliest))return false;
    }
-   return HistoryDealsTotal()==count && balance.Matches(live) &&
+   return HistoryDealsTotal()==count && GetLastError()==0 && balance.Matches(live) &&
       (order==0 || SameBrokerVolume(balance.entered.Value(),expected));
 }
-bool BrokerPositionVolume(const ulong order,const ulong identifier,const double entered,const double live,const bool buy)
+bool BrokerPositionVolume(const ulong order,const ulong identifier,const double entered,const double live,
+                          const bool buy,const long earliest)
 {
    // An apparently exact live size can still contradict a visible exit.
-   return MathIsValidNumber(live) && live>0 && BrokerPositionBalance(order,identifier,entered,live,buy);
+   return MathIsValidNumber(live) && live>0 && BrokerPositionBalance(order,identifier,entered,live,buy,earliest);
 }
 bool GuardianPositionObserved(const ulong identifier,const GuardianReservation &r,
-                              const ulong order=0,const double entered=0)
+                              const ulong order=0,const double entered=0,const long earliest=0)
 {
    if(identifier==0)return false;
    bool buy=JournalBuyOrder((ENUM_ORDER_TYPE)r.type);
-   for(int i=0;i<PositionsTotal();i++)
+   ResetLastError();
+   int count=PositionsTotal();
+   if(GetLastError()!=0 || count<0)return false;
+   for(int i=0;i<count;i++)
    {
-      if(PositionGetTicket(i)==0 || (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=identifier)continue;
-      if(order!=0 && !BrokerPositionVolume(order,identifier,entered,PositionGetDouble(POSITION_VOLUME),buy))return false;
-      return PositionGetString(POSITION_SYMBOL)==r.symbol && (ulong)PositionGetInteger(POSITION_MAGIC)==r.magic &&
-         (PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY)==buy &&
-         // For a retreat the old, stronger SL is not evidence that the
-         // requested change ever took effect. Entries may tighten meanwhile.
-         (r.action==TRADE_ACTION_SLTP?GuardianSameLevel(r.symbol,PositionGetDouble(POSITION_SL),r.stop):
-          GuardianStopAtLeastAsProtective(r.symbol,buy,PositionGetDouble(POSITION_SL),r.stop));
+      if(PositionGetTicket(i)==0)return false;
+      ResetLastError();
+      ulong current=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
+      if(!current || GetLastError()!=0)return false;
+      if(current!=identifier)continue;
+      double volume=PositionGetDouble(POSITION_VOLUME),sl=PositionGetDouble(POSITION_SL);
+      if(PositionGetString(POSITION_SYMBOL)!=r.symbol || (ulong)PositionGetInteger(POSITION_MAGIC)!=r.magic ||
+         PositionGetInteger(POSITION_TYPE)!=(buy?POSITION_TYPE_BUY:POSITION_TYPE_SELL) || GetLastError()!=0)return false;
+      if(order!=0 && !BrokerPositionVolume(order,identifier,entered,volume,buy,earliest))return false;
+      // For a retreat the old, stronger SL is not evidence that the
+      // requested change ever took effect. Entries may tighten meanwhile.
+      return r.action==TRADE_ACTION_SLTP?GuardianSameLevel(r.symbol,sl,r.stop):
+         GuardianStopAtLeastAsProtective(r.symbol,buy,sl,r.stop);
    }
-   return BrokerPositionBalance(order,identifier,entered,0,buy);
+   return BrokerPositionBalance(order,identifier,entered,0,buy,earliest);
 }
 struct GuardianEntryPosition
 {
@@ -233,7 +258,12 @@ struct GuardianEntryPosition
 bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=false)
 {
    ulong order=r.resultOrder;
-   if(order==0 && r.resultDeal>0 && HistoryDealSelect(r.resultDeal))order=(ulong)HistoryDealGetInteger(r.resultDeal,DEAL_ORDER);
+   if(order==0 && r.resultDeal>0)
+   {
+      long parent=0;
+      if(!HistoryDealSelect(r.resultDeal) || !HistoryDealGetInteger(r.resultDeal,DEAL_ORDER,parent))return false;
+      order=(ulong)parent;
+   }
    if(order==0)return false;
    bool active=OrderSelect(order);
    BrokerEntryOrder row;
@@ -262,7 +292,10 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
    if(r.action!=TRADE_ACTION_MODIFY && (r.brokerStart==0 || (ulong)setup<r.brokerStart))return false;
    double filled=0,correction=0;
    datetime end=TimeTradeServer();
-   if(end<setup || !HistorySelect((datetime)setup,end) || HistoryDealsTotal()>GUARDIAN_MAX_HISTORY)return false;
+   if(end<setup || !HistorySelect((datetime)setup,end))return false;
+   ResetLastError();
+   int count=HistoryDealsTotal();
+   if(GetLastError()!=0 || count<0 || count>GUARDIAN_MAX_HISTORY)return false;
    ulong deals[];GuardianEntryPosition positions[];
    // A positive reported volume describes a deal, never just a placement.
    // Match the exact response deal when known. Other fills may arrive later.
@@ -272,14 +305,20 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
    // nothing executed, unless a known fill claim still needs proof.
    bool responseSeen=(!r.missingVolume || !active) && !partial && r.resultDeal==0 && r.reportedVolume==0;
    bool reachedRemainder=r.action!=TRADE_ACTION_MODIFY || SameBrokerVolume(r.volume,initial);
-   for(int i=0;i<HistoryDealsTotal();i++)
+   for(int i=0;i<count;i++)
    {
-      ulong t=HistoryDealGetTicket(i);if(t==0)return false;
-      if((ulong)HistoryDealGetInteger(t,DEAL_ORDER)!=order)continue;
-      if(!BrokerEntrySide(t,JournalBuyOrder((ENUM_ORDER_TYPE)r.type)) ||
+      ulong t=HistoryDealGetTicket(i);
+      long parent=0;
+      if(!t || !HistoryDealGetInteger(t,DEAL_ORDER,parent) || GetLastError()!=0)return false;
+      if((ulong)parent!=order)continue;
+      // HistorySelect bounds use whole seconds. A fill in that first
+      // second still has to follow the actual order setup.
+      long timeMillis=0;
+      if(!HistoryDealGetInteger(t,DEAL_TIME_MSC,timeMillis) || timeMillis<row.setupMillis ||
+         !BrokerEntrySide(t,JournalBuyOrder((ENUM_ORDER_TYPE)r.type)) ||
          (ulong)HistoryDealGetInteger(t,DEAL_MAGIC)!=r.magic || HistoryDealGetString(t,DEAL_SYMBOL)!=r.symbol)return false;
       double v=HistoryDealGetDouble(t,DEAL_VOLUME);ulong identifier=(ulong)HistoryDealGetInteger(t,DEAL_POSITION_ID);
-      if(!MathIsValidNumber(v) || v<=0 || !BrokerPositionLink(linked,identifier))return false;
+      if(GetLastError()!=0 || !MathIsValidNumber(v) || v<=0 || !BrokerPositionLink(linked,identifier))return false;
       int n=ArraySize(deals);if(ArrayResize(deals,n+1)!=n+1)return false;
       // A modify reserves the remaining volume. Fills that already
       // account for the difference cannot corroborate a new reply.
@@ -299,6 +338,7 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
       }
       AddBrokerVolume(v,positions[slot].entered,positions[slot].correction);
    }
+   if(HistoryDealsTotal()!=count || GetLastError()!=0)return false;
    // A nonzero link implies a fill even on a seemingly untouched ticket.
    // Without its entry deal there is no position or closure to reconcile.
    if(linked!=0 && ArraySize(deals)==0)return false;
@@ -309,7 +349,7 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
    if(state==ORDER_STATE_REJECTED && filled>0)return false;
    if(active && (remaining<=0 || (state==ORDER_STATE_PARTIAL)!=(filled>0)))return false;
    for(int i=0;i<ArraySize(positions);i++)
-      if(!GuardianPositionObserved(positions[i].identifier,r,order,positions[i].entered))return false;
+      if(!GuardianPositionObserved(positions[i].identifier,r,order,positions[i].entered,row.setupMillis))return false;
    if(inferred)
    {
       GuardianReservation current=r;
@@ -320,8 +360,10 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
       !ReadEntryOrder(order,active,r.symbol,r.magic,r.type,latest) || !SameEntryOrder(row,latest))return false;
    if(active)
    {
-      if(!GuardianStopAtLeastAsProtective(r.symbol,JournalBuyOrder((ENUM_ORDER_TYPE)r.type),OrderGetDouble(ORDER_SL),r.stop))return false;
-      if(r.action==TRADE_ACTION_MODIFY && !GuardianSameLevel(r.symbol,OrderGetDouble(ORDER_PRICE_OPEN),r.price))return false;
+      ResetLastError();
+      double sl=OrderGetDouble(ORDER_SL),price=r.action==TRADE_ACTION_MODIFY?OrderGetDouble(ORDER_PRICE_OPEN):0;
+      if(GetLastError()!=0 || !GuardianStopAtLeastAsProtective(r.symbol,JournalBuyOrder((ENUM_ORDER_TYPE)r.type),sl,r.stop))return false;
+      if(r.action==TRADE_ACTION_MODIFY && !GuardianSameLevel(r.symbol,price,r.price))return false;
    }
    if(!JournalIdeaPut("o",order,r.idea))return false;
    for(int i=0;i<ArraySize(deals);i++)
@@ -344,26 +386,33 @@ bool GuardianFindTaggedOrder(GuardianReservation &r)
    string tag=GuardianReservationTag(r);ulong candidate=0;
    if(tag=="" || r.brokerStart==0 || !TerminalInfoInteger(TERMINAL_CONNECTED))return false;
    datetime end=TimeTradeServer();if(end<(datetime)r.brokerStart)return false;
-   int count=OrdersTotal();if(count<0 || count>GUARDIAN_MAX_INVENTORY)return false;
+   ResetLastError();
+   int count=OrdersTotal();if(GetLastError()!=0 || count<0 || count>GUARDIAN_MAX_INVENTORY)return false;
    for(int i=0;i<count;i++)
    {
       ulong t=OrderGetTicket(i);if(t==0)return false;
-      if(OrderGetString(ORDER_COMMENT)!=tag)continue;
+      string comment=OrderGetString(ORDER_COMMENT);if(GetLastError()!=0)return false;
+      if(comment!=tag)continue;
       if(OrderGetString(ORDER_SYMBOL)!=r.symbol || (ulong)OrderGetInteger(ORDER_MAGIC)!=r.magic ||
          OrderGetInteger(ORDER_TYPE)!=r.type || !SameBrokerVolume(OrderGetDouble(ORDER_VOLUME_INITIAL),r.volume) ||
-         (ulong)OrderGetInteger(ORDER_TIME_SETUP)<r.brokerStart || (candidate!=0 && candidate!=t))return false;
+         (ulong)OrderGetInteger(ORDER_TIME_SETUP)<r.brokerStart || GetLastError()!=0 || (candidate!=0 && candidate!=t))return false;
       candidate=t;
    }
-   if(OrdersTotal()!=count || !HistorySelect((datetime)r.brokerStart,end) || HistoryOrdersTotal()>GUARDIAN_MAX_HISTORY)return false;
-   for(int i=0;i<HistoryOrdersTotal();i++)
+   if(OrdersTotal()!=count || GetLastError()!=0 || !HistorySelect((datetime)r.brokerStart,end))return false;
+   ResetLastError();
+   int past=HistoryOrdersTotal();
+   if(GetLastError()!=0 || past<0 || past>GUARDIAN_MAX_HISTORY)return false;
+   for(int i=0;i<past;i++)
    {
       ulong t=HistoryOrderGetTicket(i);if(t==0)return false;
-      if(HistoryOrderGetString(t,ORDER_COMMENT)!=tag)continue;
+      string comment=HistoryOrderGetString(t,ORDER_COMMENT);if(GetLastError()!=0)return false;
+      if(comment!=tag)continue;
       if(HistoryOrderGetString(t,ORDER_SYMBOL)!=r.symbol || (ulong)HistoryOrderGetInteger(t,ORDER_MAGIC)!=r.magic ||
          HistoryOrderGetInteger(t,ORDER_TYPE)!=r.type || !SameBrokerVolume(HistoryOrderGetDouble(t,ORDER_VOLUME_INITIAL),r.volume) ||
-         (ulong)HistoryOrderGetInteger(t,ORDER_TIME_SETUP)<r.brokerStart || (candidate!=0 && candidate!=t))return false;
+         (ulong)HistoryOrderGetInteger(t,ORDER_TIME_SETUP)<r.brokerStart || GetLastError()!=0 || (candidate!=0 && candidate!=t))return false;
       candidate=t;
    }
+   if(HistoryOrdersTotal()!=past || GetLastError()!=0)return false;
    if(candidate==0)return false;
    // This is an inferred candidate, never a response ID. If proof is
    // incomplete the next pass must check tag uniqueness again.
@@ -396,11 +445,15 @@ bool GuardianRecoverReservation(const string device)
    else if(r.action==TRADE_ACTION_SLTP)
    {
       if(r.reportedVolume!=0 || r.resultDeal!=0 || r.retcode==TRADE_RETCODE_DONE_PARTIAL)return false;
-      observed=r.positionIdentifier>0?GuardianPositionObserved(r.positionIdentifier,r):
-         PositionSelectByTicket(r.position) && PositionGetString(POSITION_SYMBOL)==r.symbol &&
-         (ulong)PositionGetInteger(POSITION_MAGIC)==r.magic &&
-         (PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY)==JournalBuyOrder((ENUM_ORDER_TYPE)r.type) &&
-         GuardianSameLevel(r.symbol,PositionGetDouble(POSITION_SL),r.stop);
+      if(r.positionIdentifier>0)observed=GuardianPositionObserved(r.positionIdentifier,r);
+      else if(PositionSelectByTicket(r.position))
+      {
+         ResetLastError();
+         double sl=PositionGetDouble(POSITION_SL);
+         observed=PositionGetString(POSITION_SYMBOL)==r.symbol && (ulong)PositionGetInteger(POSITION_MAGIC)==r.magic &&
+            (PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY)==JournalBuyOrder((ENUM_ORDER_TYPE)r.type) &&
+            GetLastError()==0 && GuardianSameLevel(r.symbol,sl,r.stop);
+      }
    }
    else observed=GuardianEntryObserved(r,inferred);
    if(!observed)return false;
@@ -442,6 +495,14 @@ string GuardianRequestKey(const MqlTradeRequest &r)
 {
    return JournalHash(IntegerToString((int)r.action)+"|"+r.symbol+"|"+JournalUInt(r.magic)+"|"+IntegerToString((int)r.type)+"|"+
       JournalDecimal(r.volume)+"|"+JournalDecimal(r.price)+"|"+JournalDecimal(r.sl)+"|"+JournalDecimal(r.tp)+"|"+JournalUInt(r.order)+"|"+JournalUInt(r.position));
+}
+// Only broker quote seconds provide an entry lower bound. The server
+// estimate checks freshness but can be ahead of an actual execution.
+bool GuardianEntryClock(datetime &quote)
+{
+   quote=TimeCurrent();
+   datetime estimate=TimeTradeServer();
+   return quote>0 && estimate>=quote && estimate-quote<=10;
 }
 bool GuardianBegin(const MqlTradeRequest &request,GuardianAttempt &a,const ulong replacement=0)
 {
@@ -492,16 +553,16 @@ bool GuardianBegin(const MqlTradeRequest &request,GuardianAttempt &a,const ulong
    a.reservation.symbol=request.symbol;a.reservation.magic=request.magic;a.reservation.order=request.order;a.reservation.position=request.position;
    a.reservation.action=(int)request.action;a.reservation.type=(int)request.type;a.reservation.volume=request.volume;
    a.reservation.price=request.price;a.reservation.stop=request.sl;a.reservation.tp=request.tp;a.reservation.risk=freshRisk;a.reservation.state="prepared";
-   // TimeTradeServer is a local estimate. Using it as the lower bound can
-   // exclude the actual fill on a fast host. Take the last broker timestamp
-   // and require the same freshness window as GuardianQuote.
    bool entry=request.action==TRADE_ACTION_DEAL || request.action==TRADE_ACTION_PENDING;
-   datetime start=entry?TimeCurrent():TimeTradeServer();
-   if(start<=0)return GuardianBlock(a,"unknown");
+   datetime start=0;
    if(entry)
    {
-      datetime estimate=TimeTradeServer();
-      if(estimate<start || estimate-start>10)return GuardianBlock(a,"unknown");
+      if(!GuardianEntryClock(start))return GuardianBlock(a,"unknown");
+   }
+   else
+   {
+      start=TimeTradeServer();
+      if(start<=0)return GuardianBlock(a,"unknown");
    }
    a.reservation.brokerStart=(ulong)start;
    if(request.action==TRADE_ACTION_SLTP)
@@ -554,6 +615,25 @@ bool GuardianSubmissionCurrent(const GuardianLease &lease)
    string failure;
    return GuardianSubmissionCurrent(lease,failure);
 }
+// Preparation, cancellation and writing intent can span broker seconds.
+// Persist the last sample used by both the receipt and crash recovery.
+// If that write crosses another boundary, leave this attempt unsent.
+bool GuardianConfirmEntryClock(GuardianAttempt &a,string &reason)
+{
+   datetime quote=0;
+   if(GuardianEntryClock(quote) && (ulong)quote>=a.reservation.brokerStart)
+   {
+      if((ulong)quote==a.reservation.brokerStart)return true;
+      a.reservation.brokerStart=(ulong)quote;
+      if(!GuardianSaveReservation(a.reservation))
+      {reason="storage";csmPanelStatus="Guardian: storage";panelDirty=true;return false;}
+      if(!GuardianSubmissionCurrent(a.lease,reason))return false;
+      datetime verified=0;
+      if(GuardianEntryClock(verified) && verified==quote)return true;
+   }
+   reason="unknown";csmPanelStatus="Guardian: unknown";panelDirty=true;
+   return false;
+}
 // Final revalidation after the reservation/audit disk writes, immediately before send.
 // A larger projection requires a new deliberate attempt; no silent risk increase.
 bool GuardianReadyToSend(const MqlTradeRequest &request,GuardianAttempt &a,const ulong replacement=0,const bool afterCancellation=false)
@@ -592,7 +672,11 @@ bool GuardianReadyToSend(const MqlTradeRequest &request,GuardianAttempt &a,const
       {
          if(beforeDelete)return true;
          if(!GuardianMarkSending(a))reason="storage";
-         else if(GuardianSubmissionCurrent(a.lease,reason))return true;
+         else if(GuardianSubmissionCurrent(a.lease,reason))
+         {
+            if(request.action!=TRADE_ACTION_PENDING && request.action!=TRADE_ACTION_DEAL)return true;
+            if(GuardianConfirmEntryClock(a,reason))return true;
+         }
       }
       GuardianFinalizeReservation(a.reservation,"cancelled",reason);GuardianRelease(a);return false;
    }

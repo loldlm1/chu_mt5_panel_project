@@ -40,6 +40,9 @@ int historySearches=0;
 string brokerTag="";
 bool activePending=false,partialOnHistory=false,rejectedHistory=false,linkOnHistory=false;
 long pendingState=ORDER_STATE_PLACED,linkedPosition=0;
+long setupMillis=15000,dealMillis=15000;
+bool setupRevised=false,paidEarlier=false,unknownParent=false;
+int setupReads=0,failedLinkRead=0,linkReads=0;
 bool HistoryWindow(const datetime start,const datetime end)
 {
    selectedHistory=false;
@@ -56,11 +59,17 @@ ulong OrderAt(const int index){return 42+index;}
 long OrderValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key)
 {
    if(key==ORDER_MAGIC)return 11;
-   if(key==ORDER_POSITION_ID)return linkedPosition;
+   if(key==ORDER_POSITION_ID)
+   {
+      linkReads++;
+      if(failedLinkRead==3 || failedLinkRead==linkReads){SetUserError(1);return 0;}
+      return linkedPosition;
+   }
    if(key==ORDER_TYPE)return sellPending?ORDER_TYPE_SELL_LIMIT:pendingHistory?ORDER_TYPE_BUY_LIMIT:ORDER_TYPE_BUY;
    if(key==ORDER_STATE && rejectedHistory)return ORDER_STATE_REJECTED;
    if(key==ORDER_STATE)return pendingHistory?ORDER_STATE_CANCELED:ORDER_STATE_FILLED;
    if(key==ORDER_TIME_SETUP)return 15;
+   if(key==ORDER_TIME_SETUP_MSC)return setupMillis+(setupRevised && ++setupReads>1?1:0);
    return 0;
 }
 string OrderText(const ulong ticket,const ENUM_ORDER_PROPERTY_STRING key)
@@ -78,14 +87,16 @@ long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
       if(exit?wrongExit:wrongSide)sell=!sell;
       return sell?DEAL_TYPE_SELL:DEAL_TYPE_BUY;
    }
+   if(key==DEAL_TIME_MSC)return selectedHistory && paidEarlier?15749:dealMillis;
    if(key==DEAL_ENTRY)return exit?DEAL_ENTRY_OUT:DEAL_ENTRY_IN;
    if(key==DEAL_POSITION_ID)return 88;
    if(key==DEAL_MAGIC)return 11;
+   if(key==DEAL_ORDER && unknownParent){SetUserError(2);return 0;}
    if(key==DEAL_ORDER)return exit?43:42;
    return 0;
 }
 bool DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key,long &value)
-{value=DealValue(ticket,key);return true;}
+{value=DealValue(ticket,key);return key!=DEAL_ORDER || !unknownParent;}
 double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
 {return key==DEAL_VOLUME?(closed && ticket==101?closedEntry:pendingHistory || availableFills>1?0.01:0.02):0;}
 string DealText(const ulong ticket,const ENUM_DEAL_PROPERTY_STRING key){return key==DEAL_SYMBOL?_Symbol:"";}
@@ -239,7 +250,7 @@ void CheckTag(const string state,const string scenario,const bool resolve)
    Check(ok && FileIsExist(GuardianReservationPath())!=resolve &&
          (availableFills>=100 || JournalIdeaGet("o",42)==(resolve?"idea-42":"")),state+" "+scenario);
 }
-// Broker setup is second-resolution. A positive response ID still needs
+// The attempt lower bound is in seconds. A positive response ID still needs
 // chronology for a new order. MODIFY targets the original, older ticket.
 void CheckChronology(const bool pending,const bool byDeal,const ulong start,const bool resolve,const bool modify=false)
 {
@@ -258,7 +269,8 @@ void CheckChronology(const bool pending,const bool byDeal,const ulong start,cons
    string idea=resolve?"idea-42":"";
    string label=modify?"modify":pending?"pending":"market";
    Check(ok && JournalIdeaGet("o",42)==idea && JournalIdeaGet("d",101)==idea && JournalIdeaGet("p",88)==idea,
-         label+(byDeal?" deal":" order")+" setup 15 start "+JournalUInt(start));
+         label+(byDeal?" deal":" order")+" setup "+IntegerToString(setupMillis)+" fill "+IntegerToString(dealMillis)+
+         " start "+JournalUInt(start));
 }
 // Simulate different synchronization orders for a PLACED response.
 void CheckActivePending(const bool modify)
@@ -345,7 +357,18 @@ void CheckUnfilledLink(const bool active,const bool modify,const bool sell)
    linkedPosition=0;linkOnHistory=true;
    Check(!GuardianRecoverReservation(deviceId) && FileIsExist(GuardianReservationPath()) &&
          JournalIdeaGet("o",42)=="",label+" link changed during history read");
-   linkedPosition=0;linkOnHistory=false;
+   linkOnHistory=false;
+   for(int read=1;read<=3;read++)
+   {
+      failedLinkRead=read;linkReads=0;linkedPosition=read==3?88:0;
+      Check(!GuardianRecoverReservation(deviceId) && FileIsExist(GuardianReservationPath()) &&
+            JournalIdeaGet("o",42)=="" && JournalIdeaGet("p",88)=="",label+" unavailable link "+IntegerToString(read));
+   }
+   failedLinkRead=0;linkedPosition=0;
+   availableFills=1;unknownParent=true;
+   Check(!GuardianRecoverReservation(deviceId) && FileIsExist(GuardianReservationPath()) &&
+         JournalIdeaGet("o",42)=="",label+" unavailable deal parent");
+   availableFills=0;unknownParent=false;
    Check(GuardianRecoverReservation(deviceId) && !FileIsExist(GuardianReservationPath()) &&
          JournalIdeaGet("o",42)=="idea-42" && JournalIdeaGet("p",88)=="",label+" genuinely unfilled");
 }
@@ -487,6 +510,17 @@ void OnStart()
       CheckChronology(pending,byDeal,14,true);
       CheckChronology(pending,byDeal,0,false);
    }
+   setupMillis=15750;
+   dealMillis=15100;CheckChronology(true,false,15,false);
+   dealMillis=15749;CheckChronology(false,true,15,false);
+   dealMillis=15750;CheckChronology(true,true,15,true);
+   dealMillis=15751;CheckChronology(false,false,15,true);
+   paidEarlier=true;CheckChronology(true,false,15,false);
+   paidEarlier=false;
+   setupRevised=true;setupReads=0;CheckChronology(true,false,15,false);
+   setupRevised=false;setupMillis=0;CheckChronology(true,false,15,false);
+   setupMillis=15750;dealMillis=0;CheckChronology(true,false,15,false);
+   setupMillis=dealMillis=15000;
    CheckChronology(true,false,16,true,true);
    CheckActivePending(false);CheckActivePending(true);
    CheckReducedPending(false,false);CheckReducedPending(false,true);

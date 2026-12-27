@@ -443,6 +443,14 @@ void CheckProjectionDrag()
    RenderPanel();DragControl("title",62,4);
    fixtureHolding=true;breakEvenShown=true;breakEvenPrice=100;
    RenderPanel();
+   Check(StringFind(PanelInputText("scopeinfo"),"Flotante sin verificar")>=0 &&
+         StringFind(PanelInputText("beinfo"),"estimacion no disponible")>=0,
+         "unavailable opening costs suppress floating and restored BE estimates");
+   chartLineDragging=true;chartDragKey="BE";
+   RefreshManagementProjectionDuringDrag(true);
+   Check(breakEvenShown && StringFind(PanelInputText("beinfo"),"estimacion no disponible")>=0,
+         "drag keeps manual BE without an unverified profit figure");
+   chartLineDragging=false;chartDragKey="";
    Check(ControlPosition("bg",OBJPROP_YDISTANCE)==24 && ControlPosition("bg",OBJPROP_YSIZE)==442 &&
          ControlPosition("beinfo",OBJPROP_XDISTANCE)>534,"BE caption initially fits beside panel");
    DragControl("title",126,0);

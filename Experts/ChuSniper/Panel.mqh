@@ -229,12 +229,19 @@ void RefreshManagementApply(const bool isTP,PositionRow &rows[])
    else {ReadManagementPreview(rows,false,bePreview);DrawManagementApply(false,120,y,bePreview);}
 }
 bool ManagementApplyEnabled(const bool isTP){return isTP?tpPreview.canApply:bePreview.canApply;}
-void RenderManagementProjection(PositionRow &rows[],const bool isTP,const double floating)
+string ScopeCaption(const PositionRow &rows[])
+{
+   double floating=FloatingProfit(rows);
+   string net=floating==EMPTY_VALUE?"sin verificar":StringFormat("%+.2f",floating);
+   return StringFormat("%s %s | %d posiciones | Flotante %s",_Symbol,tradeSide>0?"Compras":"Ventas",ArraySize(rows),net);
+}
+void RenderManagementProjection(PositionRow &rows[],const bool isTP)
 {
    int direction=isTP?takeProfitSide:breakEvenSide;
    double level=isTP?takeProfitPrice:breakEvenPrice;
    string tag=isTP?"TP":"BE",side=direction>0?"BUY":"SELL";
-   double at=ArraySize(rows)>0?ProfitAtPriceLevel(rows,level,direction,isTP):EMPTY_VALUE;
+   double floating=FloatingProfit(rows);
+   double at=ArraySize(rows)>0 && floating!=EMPTY_VALUE?ProfitAtPriceLevel(rows,level,direction):EMPTY_VALUE;
    double bal=AccountInfoDouble(ACCOUNT_BALANCE);
    string preview=at==EMPTY_VALUE?tag+" "+side+": estimacion no disponible":
       StringFormat("%s %s proy. %+.2f %s (%+.2f%%) | Retroceso %.2f",tag,side,at,
@@ -246,6 +253,24 @@ void RenderManagementProjection(PositionRow &rows[],const bool isTP,const double
    DrawPanelObjectRaw(key,OBJ_BUTTON,r.x,r.y,r.w,r.h,preview,PanelAccent(CSM_PANEL_NAVY),ink,
       (int)MathMax(6,MathMin(10,MathRound(r.h*0.4))));
    ObjectSetInteger(0,PanelObjectName(key),OBJPROP_STATE,false);
+}
+// Refresh each visible side once. The floating row and both captions
+// must agree when a fee disappears or becomes available during a drag.
+void RefreshProjectionSide(const int direction)
+{
+   PositionRow rows[];
+   CollectManagedPositionsForSide(rows,direction,true);
+   if(direction==tradeSide)DrawPanelButton("scopeinfo",8,268+CSM_QUICK_EXTRA,444,ScopeCaption(rows));
+   if(breakEvenShown && breakEvenSide==direction)
+   {
+      RenderManagementProjection(rows,false);
+      RefreshManagementApply(false,rows);
+   }
+   if(takeProfitShown && takeProfitSide==direction)
+   {
+      RenderManagementProjection(rows,true);
+      RefreshManagementApply(true,rows);
+   }
 }
 void RefreshManagementProjectionDuringDrag(const bool force=false)
 {
@@ -268,29 +293,10 @@ void RefreshManagementProjectionDuringDrag(const bool force=false)
    }
    if(oldMask!=projectionFallbackMask)
       DrawPanelObject("bg",OBJ_RECTANGLE_LABEL,0,0,460,PanelBaseHeight(),"",PanelBackground(),PanelBorder());
-   PositionRow rows[];
-   int count=CollectManagedPositionsForSide(rows,isTP?takeProfitSide:breakEvenSide,true);
-   double floating=0;
-   for(int i=0;i<count;i++) floating+=rows[i].floatPL;
-   RenderManagementProjection(rows,isTP,floating);
-   RefreshManagementApply(isTP,rows);
-   if(breakEvenShown && takeProfitShown)
-   {
-      if(breakEvenSide==takeProfitSide)
-      {
-         RenderManagementProjection(rows,!isTP,floating);
-         RefreshManagementApply(!isTP,rows);
-      }
-      else
-      {
-         PositionRow otherRows[];
-         int otherCount=CollectManagedPositionsForSide(otherRows,isTP?breakEvenSide:takeProfitSide,true);
-         double otherFloating=0;
-         for(int i=0;i<otherCount;i++) otherFloating+=otherRows[i].floatPL;
-         RenderManagementProjection(otherRows,!isTP,otherFloating);
-         RefreshManagementApply(!isTP,otherRows);
-      }
-   }
+   InvalidatePositionFeeCache();
+   RefreshProjectionSide(tradeSide);
+   if((breakEvenShown && breakEvenSide!=tradeSide) || (takeProfitShown && takeProfitSide!=tradeSide))
+      RefreshProjectionSide(-tradeSide);
    ChartRedraw();
 }
 // A missing response cannot prove that the broker rejected a request.
@@ -466,9 +472,8 @@ void DrawPanelTitle(const int x,const int y)
 void RenderPanel()
 {
    PositionRow rows[];
+   if(breakEvenShown || takeProfitShown || panelDirty)InvalidatePositionFeeCache();
    int count=CollectManagedPositions(rows,true);
-   double floating=0;
-   for(int i=0;i<count;i++) floating+=rows[i].floatPL;
    PositionRow beRows[],tpRows[];
    int beCount=0,tpCount=0;
    if(breakEvenShown)
@@ -558,7 +563,7 @@ void RenderPanel()
    if(panelTimerSlow)trailCaption="Timer 1 s | "+trailCaption;
    DrawPanelButton("trail",x,y,444,trailCaption,trailingMode?highlightColor:CSM_PANEL_NAVY);
    y+=29;
-   DrawPanelButton("scopeinfo",x,y,444,StringFormat("%s %s | %d posiciones | Flotante %+.2f",_Symbol,tradeSide>0?"Compras":"Ventas",count,floating));
+   DrawPanelButton("scopeinfo",x,y,444,ScopeCaption(rows));
    y+=29;
    ReadManagementPreview(beRows,false,bePreview);
    ReadManagementPreview(tpRows,true,tpPreview);
@@ -586,18 +591,14 @@ void RenderPanel()
    else ForgetPanelObject("journal");
    if(breakEvenShown)
    {
-      double beFloating=0;
-      for(int i=0;i<beCount;i++) beFloating+=beRows[i].floatPL;
       bool fresh=PriceLevelSlot("BE")<0;
       DrawPriceLevel("BE",breakEvenPrice,highlightColor,true);
       if(fresh) ObjectSetString(0,PanelObjectName("BE"),OBJPROP_TOOLTIP,"BE "+BESideCaption()+" proyectado; arrastra linea o resumen");
-      RenderManagementProjection(beRows,false,beFloating);
+      RenderManagementProjection(beRows,false);
    }
    else {ForgetPriceLevel("BE");ForgetPanelObject("beinfo");}
    if(takeProfitShown)
    {
-      double tpFloating=0;
-      for(int i=0;i<tpCount;i++) tpFloating+=tpRows[i].floatPL;
       bool fresh=PriceLevelSlot("ManagedTP")<0;
       DrawPriceLevel("ManagedTP",takeProfitPrice,infoColor,true);
       if(fresh)
@@ -606,7 +607,7 @@ void RenderPanel()
          ObjectSetInteger(0,PanelObjectName("ManagedTP"),OBJPROP_WIDTH,3);
          ObjectSetInteger(0,PanelObjectName("ManagedTP"),OBJPROP_STYLE,STYLE_SOLID);
       }
-      RenderManagementProjection(tpRows,true,tpFloating);
+      RenderManagementProjection(tpRows,true);
    }
    else {ForgetPriceLevel("ManagedTP");ForgetPanelObject("tpinfo");}
    RenderBrokerPendingLines();

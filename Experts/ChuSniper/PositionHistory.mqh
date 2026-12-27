@@ -40,10 +40,10 @@ struct PositionVolumeBalance
 enum OpeningFeePolicy { NET_OPENING_FEES, OPENING_CHARGES_ONLY };
 // In a hedging account an opening fill can be missing even if the
 // visible entries cover the current volume. Account for every exit first.
-bool OpeningCostForRemainder(const ulong identifier,const bool buy,const double live,double &cost,
+bool OpeningCostFromSelection(const ulong identifier,const bool buy,const double live,double &cost,
                              const OpeningFeePolicy policy=NET_OPENING_FEES,const int maxDeals=INT_MAX)
 {
-   if(!identifier || !MathIsValidNumber(live) || live<=0 || !HistorySelectByPosition(identifier))return false;
+   if(!identifier || !MathIsValidNumber(live) || live<=0)return false;
    int count=HistoryDealsTotal();
    if(count<=0 || count>maxDeals)return false;
    PositionVolumeBalance balance={};
@@ -70,5 +70,10 @@ bool OpeningCostForRemainder(const ulong identifier,const bool buy,const double 
    if(HistoryDealsTotal()!=count || !balance.Matches(live))return false;
    cost=fees.Value()*(live/balance.entered.Value());
    return MathIsValidNumber(cost);
+}
+bool OpeningCostForRemainder(const ulong identifier,const bool buy,const double live,double &cost,
+                             const OpeningFeePolicy policy=NET_OPENING_FEES,const int maxDeals=INT_MAX)
+{
+   return identifier && HistorySelectByPosition(identifier) && OpeningCostFromSelection(identifier,buy,live,cost,policy,maxDeals);
 }
 #endif

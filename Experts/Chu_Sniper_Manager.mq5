@@ -252,7 +252,7 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
          PositionRow rows[];
          if(direction!=0 && CollectManagedPositionsForSide(rows,direction)>0)
          {
-            double level=CalculateBreakEvenPrice(rows,direction,true);
+            double level=CalculateBreakEvenPrice(rows,direction);
             if(MathIsValidNumber(level) && level>0 && level!=EMPTY_VALUE)
             {
                takeProfitSide=direction;takeProfitPrice=level;takeProfitShown=true;

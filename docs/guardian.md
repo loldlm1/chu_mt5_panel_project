@@ -18,7 +18,9 @@ For entries in the second a grant starts, Manager checks the precise UTC issue t
 
 After an uncertain manual stop retreat, a stronger stop can still be the original one. Guardian waits for the requested level on the same position or proof of its closure. If the level changes again before confirmation, the reservation can remain unresolved. Never move a stop to force reconciliation. Entry recovery still accepts tighter protection.
 
-For a new entry or replacement, the broker order must have been set up in the reservation start second or later, even with an explicit order or deal ID. Manager uses the last broker quote time, since the local server-time estimate can run ahead of execution. A missing quote time, or one outside the same ten-second freshness window used for Guardian quotes, blocks a new protected entry. A missing reservation start time leaves the reservation open. An edit can target an existing older order.
+For a new entry or replacement, the broker order must have been set up in the reservation start second or later, even with an explicit order or deal ID. Manager uses the last broker quote time, since the local server-time estimate can run ahead of execution. A missing quote time, or one outside the same ten-second freshness window used for Guardian quotes, blocks a new protected entry. Immediately before sending, Manager checks the last quote again, including after cancellation of the original order. If the second advanced, Manager saves the new lower bound and rechecks authorization. A further change during that write stops the unsent attempt. The immediate receipt and recovery use the same saved second. A missing reservation start time leaves the reservation open. An edit can target an existing older order.
+
+Order setup and deal times must also agree at millisecond precision. Every matched fill must be at or after setup. An unreadable order property, including a failed position ID read, leaves the reservation unresolved. A verified zero position ID can support an unfilled order when the remaining volume and deal history agree.
 
 Even a positive acknowledgment can lack both ticket IDs. Guardian then checks the full reference again before mapping an entry and after any incomplete attempt. A partial response or a live partial order needs actual fill evidence and matching remaining volume. Guardian checks the active or historical order again after reading fill history, including when recovering a pending edit. Missing history, ambiguous references or conflicting IDs leave the reservation open.
 
@@ -102,7 +104,7 @@ As of 0.20.1, the fingerprint represents a successfully read empty account as we
 
 ## Verification
 
-Run [Chu_Guardian_Recovery_Tests.mq5](../Scripts/Chu_Guardian_Recovery_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. Expect 170 passes and zero failures. This no-order script simulates history and positions, using a unique `SJ007_T02_Recovery_*` folder under MQL5 Files for reservation and audit records. Check actual broker recovery separately.
+Run [Chu_Guardian_Recovery_Tests.mq5](../Scripts/Chu_Guardian_Recovery_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. Expect 210 passes and zero failures. This no-order script simulates history and positions, using a unique `SJ007_T02_Recovery_*` folder under MQL5 Files for reservation and audit records. Check actual broker recovery separately.
 
 For the consumption regression, start with an empty audit queue and a freshly refreshed protected lease in a demo sandbox. Call `GuardianPublishConsumption` during the UTC second of issue, then again at least one second later under the same valid lease. The first call should defer the sample. Flush the next event and check that Journal shows the new consumption with its actual observation time. After 120 seconds without new samples the view should return to unknown.
 

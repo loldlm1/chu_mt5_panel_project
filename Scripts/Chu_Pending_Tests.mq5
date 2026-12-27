@@ -74,6 +74,13 @@ bool EditingRemainder()
 bool Active(const ulong ticket){return (converting && ticket==42 && !deleted) || (ticket==43 && replacementLive);}
 int remainderReads=0;
 long setupSecond=1000,fillMillis=1000000;
+int setupFraction=0,failedLinkRead=0;
+bool setupRevised=false;
+long SetupMillis()
+{
+   if(setupFraction<0)return 0;
+   return setupSecond*1000+setupFraction+(setupRevised && remainderReads>1?1:0);
+}
 bool FixtureSelect(const ulong ticket)
 {
    if(ticket==43 && ++remainderReads>1 && partialReply==REMAINDER_VANISHES)return false;
@@ -81,6 +88,7 @@ bool FixtureSelect(const ulong ticket)
 }
 long OrderValue(const ENUM_ORDER_PROPERTY_INTEGER key)
 {
+   if(key==ORDER_TIME_SETUP_MSC)return replacementLive?SetupMillis():900000;
    if(key==ORDER_TIME_SETUP)return replacementLive?setupSecond:900;
    if(EditingRemainder())
    {
@@ -93,6 +101,8 @@ long OrderValue(const ENUM_ORDER_PROPERTY_INTEGER key)
    if(key==ORDER_TYPE && replacementLive)return (editSide<0)!=(partialReply==WRONG_REMAINDER_TYPE)?ORDER_TYPE_SELL_LIMIT:ORDER_TYPE_BUY_LIMIT;
    if(key==ORDER_POSITION_ID && replacementLive)
    {
+      if(failedLinkRead==3 || (failedLinkRead>0 && failedLinkRead==remainderReads))
+      {SetUserError(1);return 0;}
       if(partialReply==PLACED_LINK)return 77;
       if(partialReply==PLACED_NEW_LINK)return remainderReads==1?0:77;
       if(Unfilled() || partialReply==NO_LINK)return 0;
@@ -142,6 +152,7 @@ long HistoryValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key)
 {
    if(ticket==43)
    {
+      if(key==ORDER_TIME_SETUP_MSC)return SetupMillis();
       if(key==ORDER_TIME_SETUP)return setupSecond;
       if(key==ORDER_MAGIC)return partialReply==UNRELATED_HISTORY?(long)Magic+1:(long)Magic;
       if(key==ORDER_POSITION_ID)return partialReply==DONE_LINK?78:77;
@@ -562,6 +573,27 @@ void OnStart()
    for(int path=0;path<2;path++)
    {
       bool replace=path==1;
+      failedLinkRead=1;
+      CheckPendingReply(NONE_PARTIAL,"SL/TP no verificado",replace);
+      failedLinkRead=2;
+      CheckPendingReply(NONE_PARTIAL,"SL/TP no verificado",replace,true);
+      failedLinkRead=3;
+      CheckPendingReply(PLACED_LINK,"SL/TP no verificado",replace);
+      CheckPendingReply(PLACED_LINK,"ALERTA:",replace,true,true);
+      failedLinkRead=0;
+      setupFraction=750;fillMillis=1000100;
+      CheckPendingReply(VERIFIED_FILL,"SL/TP no verificado",replace);
+      fillMillis=1000749;
+      CheckPendingReply(VERIFIED_FILL,"SL/TP no verificado",replace,true);
+      fillMillis=1000750;
+      CheckPendingReply(VERIFIED_FILL,"SL/TP verificado",replace);
+      fillMillis=1000751;
+      CheckPendingReply(VERIFIED_FILL,"SL/TP verificado",replace,true);
+      setupRevised=true;
+      CheckPendingReply(VERIFIED_FILL,"SL/TP no verificado",replace);
+      setupRevised=false;setupFraction=-1;
+      CheckPendingReply(VERIFIED_FILL,"SL/TP no verificado",replace);
+      setupFraction=0;fillMillis=1000000;
       setupSecond=900;
       CheckPendingReply(NONE_PARTIAL,"SL/TP no verificado",replace);
       CheckPendingReply(NONE_PARTIAL,"SL/TP no verificado",replace,true);

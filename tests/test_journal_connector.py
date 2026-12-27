@@ -48,6 +48,13 @@ class ConnectorSourceTests(unittest.TestCase):
             value = text.encode('utf-8')
             return hashlib.sha1(f'blob {len(value)}\0'.encode() + value).hexdigest()
         ea = EA.read_text()
+        # Both projections now require known costs. Restore the original
+        # explicit TP argument for the historical trade-path comparison.
+        seed = 'double level=CalculateBreakEvenPrice(rows,direction);'
+        self.assertEqual(ea.count(seed), 2)
+        tp_start = ea.index('   if(k=="tp")')
+        self.assertEqual(ea[tp_start:].count(seed), 1)
+        ea = ea[:tp_start] + ea[tp_start:].replace(seed, 'double level=CalculateBreakEvenPrice(rows,direction,true);')
         # Normalize reviewed panel changes at the event boundaries.
         layer_changes = [
             ('if(!TradePermissionsAllowed())\n'
@@ -111,7 +118,7 @@ class ConnectorSourceTests(unittest.TestCase):
         # Restore their original text before checking the trade path digest.
         for start, end, digest, previous in (
             ('// Judge each matched leg on its own.', 'bool SendProtectedEntry(',
-             '9627c2414c46bb59356e7e7dee25b840e960c311', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
+             'ae6d89ad672a923c5ee43439491a59b92f6700f4', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
 {
    if(result.deal>0 && HistoryDealSelect(result.deal))
    {
@@ -168,10 +175,11 @@ class ConnectorSourceTests(unittest.TestCase):
             last = orders.index(end, first)
             self.assertEqual(git_blob(orders[first:last]), digest)
             orders = orders[:first] + previous + orders[last:]
-        # Keep both clock samples immediately adjacent to their sends.
-        for result in ('sent', 'placed'):
+        # Protected receipts must use the durable sample. Classic mode
+        # still samples the quote immediately before each send.
+        for result, guard in (('sent', 'guard'), ('placed', 'replacementGuard')):
             send = f'   bool {result}=OrderSend(request,result);'
-            sampled = '   long brokerStart=(long)TimeCurrent();\n' + send
+            sampled = f'   long brokerStart={guard}.protectedMode?(long){guard}.reservation.brokerStart:(long)TimeCurrent();\n' + send
             self.assertEqual(orders.count(sampled), 1)
             orders = orders.replace(sampled, send)
         panel_hooks = [
