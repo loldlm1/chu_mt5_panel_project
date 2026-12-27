@@ -202,6 +202,8 @@ struct EntryFill
 // Equal-time deals need not be returned in the same order.
 struct BrokerEntries
 {
+   // One ticket cannot belong to two positions, even as an exit.
+   BrokerTickets observed;
    EntryFill fills[];
    ulong tickets[];
    int slots[];
@@ -234,10 +236,10 @@ struct BrokerEntries
          SameBrokerVolume(fills[i].volume,volume) && HistoryDealGetString(ticket,DEAL_SYMBOL)==symbol &&
          (ulong)HistoryDealGetInteger(ticket,DEAL_MAGIC)==magic && GetLastError()==0;
    }
-   bool Complete() const
+   bool Complete()
    {
       for(int i=0;i<ArraySize(slots);i++)if(slots[i]>=0)return false;
-      return true;
+      return observed.Distinct();
    }
 };
 // A smaller live volume can reflect a genuine reduction. Verify the
@@ -254,7 +256,7 @@ bool BrokerPositionBalance(const ulong order,const ulong identifier,const double
    {
       ulong deal=HistoryDealGetTicket(i);
       long type=0,kind=0;
-      if(!deal || !HistoryDealGetInteger(deal,DEAL_TYPE,type))return false;
+      if(!entries.observed.Add(deal) || !HistoryDealGetInteger(deal,DEAL_TYPE,type))return false;
       if(type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL)continue;
       double volume=HistoryDealGetDouble(deal,DEAL_VOLUME);
       if(!HistoryDealGetInteger(deal,DEAL_ENTRY,kind) ||
@@ -347,6 +349,7 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
    ResetLastError();
    int count=HistoryDealsTotal();
    if(GetLastError()!=0 || count<0 || count>GUARDIAN_MAX_HISTORY)return false;
+   BrokerTickets window;
    BrokerEntries entries;GuardianEntryPosition positions[];
    // A positive reported volume describes a deal, never just a placement.
    // Match the exact response deal when known. Other fills may arrive later.
@@ -360,7 +363,7 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
    {
       ulong t=HistoryDealGetTicket(i);
       long parent=0;
-      if(!t || !HistoryDealGetInteger(t,DEAL_ORDER,parent) || GetLastError()!=0)return false;
+      if(!window.Add(t) || !HistoryDealGetInteger(t,DEAL_ORDER,parent) || GetLastError()!=0)return false;
       if((ulong)parent!=order)continue;
       // HistorySelect bounds use whole seconds. A fill in that first
       // second still has to follow the actual order setup.
@@ -391,7 +394,7 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
       }
       AddBrokerVolume(v,positions[slot].entered,positions[slot].correction);
    }
-   if(HistoryDealsTotal()!=count || GetLastError()!=0)return false;
+   if(HistoryDealsTotal()!=count || GetLastError()!=0 || !window.Distinct())return false;
    // A nonzero link implies a fill even on a seemingly untouched ticket.
    // Without its entry deal there is no position or closure to reconcile.
    if(linked!=0 && ArraySize(entries.fills)==0)return false;
@@ -443,9 +446,12 @@ bool GuardianFindTaggedOrder(GuardianReservation &r)
    datetime end=TimeTradeServer();if(end<(datetime)r.brokerStart)return false;
    ResetLastError();
    int count=OrdersTotal();if(GetLastError()!=0 || count<0 || count>GUARDIAN_MAX_INVENTORY)return false;
+   // One order can move from live to history during the two scans.
+   // Within either selection a repeated ticket makes the set uncertain.
+   BrokerTickets activeOrders,priorOrders;
    for(int i=0;i<count;i++)
    {
-      ulong t=OrderGetTicket(i);if(t==0)return false;
+      ulong t=OrderGetTicket(i);if(!activeOrders.Add(t))return false;
       string comment=OrderGetString(ORDER_COMMENT);if(GetLastError()!=0)return false;
       if(comment!=tag)continue;
       if(OrderGetString(ORDER_SYMBOL)!=r.symbol || (ulong)OrderGetInteger(ORDER_MAGIC)!=r.magic ||
@@ -453,13 +459,13 @@ bool GuardianFindTaggedOrder(GuardianReservation &r)
          (ulong)OrderGetInteger(ORDER_TIME_SETUP)<r.brokerStart || GetLastError()!=0 || (candidate!=0 && candidate!=t))return false;
       candidate=t;
    }
-   if(OrdersTotal()!=count || GetLastError()!=0 || !HistorySelect((datetime)r.brokerStart,end))return false;
+   if(OrdersTotal()!=count || GetLastError()!=0 || !activeOrders.Distinct() || !HistorySelect((datetime)r.brokerStart,end))return false;
    ResetLastError();
    int past=HistoryOrdersTotal();
    if(GetLastError()!=0 || past<0 || past>GUARDIAN_MAX_HISTORY)return false;
    for(int i=0;i<past;i++)
    {
-      ulong t=HistoryOrderGetTicket(i);if(t==0)return false;
+      ulong t=HistoryOrderGetTicket(i);if(!priorOrders.Add(t))return false;
       string comment=HistoryOrderGetString(t,ORDER_COMMENT);if(GetLastError()!=0)return false;
       if(comment!=tag)continue;
       if(HistoryOrderGetString(t,ORDER_SYMBOL)!=r.symbol || (ulong)HistoryOrderGetInteger(t,ORDER_MAGIC)!=r.magic ||
@@ -467,7 +473,7 @@ bool GuardianFindTaggedOrder(GuardianReservation &r)
          (ulong)HistoryOrderGetInteger(t,ORDER_TIME_SETUP)<r.brokerStart || GetLastError()!=0 || (candidate!=0 && candidate!=t))return false;
       candidate=t;
    }
-   if(HistoryOrdersTotal()!=past || GetLastError()!=0)return false;
+   if(HistoryOrdersTotal()!=past || GetLastError()!=0 || !priorOrders.Distinct())return false;
    if(candidate==0)return false;
    // This is an inferred candidate, never a response ID. If proof is
    // incomplete the next pass must check tag uniqueness again.
@@ -501,7 +507,7 @@ bool GuardianRecoverReservation(const string device)
    {
       if(r.reportedVolume!=0 || r.resultDeal!=0 || r.retcode==TRADE_RETCODE_DONE_PARTIAL)return false;
       BrokerEntries none;
-      if(r.positionIdentifier>0)observed=GuardianPositionObserved(r.positionIdentifier,r,none);
+      if(r.positionIdentifier>0)observed=GuardianPositionObserved(r.positionIdentifier,r,none) && none.Complete();
       else if(PositionSelectByTicket(r.position))
       {
          ResetLastError();

@@ -81,7 +81,7 @@ If Guardian refuses a stop change, the status shows the covered tickets and the 
 
 The TP preview starts at estimated BE for the selected positions, independently of existing targets. **Individual** requires a positive projected net result per ticket. **Grupo** includes losses and zeros in the total and requires both a positive total and a profitable executable subset.
 
-Manager rechecks targets before each request. A reached target is rejected. A target still ahead but too close may move outward. Partial application is possible. Existing SL and pending orders stay unchanged. There is no rollback, automatic retry or compensating close. Check the panel counts and Experts log for each outcome.
+Manager rechecks the profitable subset with a single quote before each request. When an earlier match or applied target freezes, is reached or needs a different price, Manager stops the batch. A reached target is rejected. A target still ahead but too close may move outward. Partial application is possible. Existing SL and pending orders stay unchanged. There is no rollback, automatic retry or compensating close. Check the panel counts and Experts log for each outcome.
 
 ### Read the display
 
@@ -111,7 +111,7 @@ Both **Aplicar TP** and **Realizar ganancia** require a positive estimated net r
 
 The profit target allows a difference of 0.005 in account currency. For example, a final gain of 0.25 fits a target of 0.245. A verified total of 0.03 already meets a target of 0.035. Manager applies the same rule before the first close and after each verified order.
 
-Run [Chu_Exit_Tests](../Scripts/Chu_Exit_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off, minimum lot 0.01 and step, tick and point 0.01. Expect 182 passes and zero failures. The script records simulated closes and protection changes, including changed confirmation targets, shortfalls with missing or lost cost history, Guardian refusals on BUY and SELL, a tighter stop and closes without account identity, split fills, delayed entry costs, contradictory exit volume, fractional fees, zero-net plans, target boundaries and a rejected group contributor. It uses isolated `SJ007_T02_Stop_*` folders for the cancellation audit. Verify broker fills, costs and concurrent changes separately.
+Run [Chu_Exit_Tests](../Scripts/Chu_Exit_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off, minimum lot 0.01 and step, tick and point 0.01. Expect 204 passes and zero failures. The script records simulated closes and protection changes, including changed confirmation targets, shortfalls with missing or lost cost history, Guardian refusals on BUY and SELL, a tighter stop and closes without account identity, split fills, delayed entry costs, contradictory exit volume, fractional fees, repeated orders or fills, frozen winners, zero-net plans, target boundaries and a rejected group contributor. It uses isolated `SJ007_T02_Stop_*` folders for the cancellation audit. Verify broker fills, costs and concurrent changes separately.
 
 ### Trailing at 1R
 

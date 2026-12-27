@@ -195,12 +195,13 @@ bool GuardianHistoryRead(const ulong start,const ulong end,const string rule,Gua
    ResetLastError();
    int count=HistoryDealsTotal();
    if(GetLastError()!=0 || count<0 || count>GUARDIAN_MAX_HISTORY)return false;
+   BrokerTickets selected;
    long previous=0;
    for(int i=0;i<count;i++)
    {
       ulong ticket=HistoryDealGetTicket(i),utc=0;long stamp=0,type=0,entry=0,reason=0;
       double profit=0,commission=0,fee=0,swap=0;
-      if(ticket==0 || !HistoryDealGetInteger(ticket,DEAL_TIME_MSC,stamp) || stamp<previous ||
+      if(!selected.Add(ticket) || !HistoryDealGetInteger(ticket,DEAL_TIME_MSC,stamp) || stamp<previous ||
          !GuardianUtc(stamp,utc))return false;
       previous=stamp;
       if(utc<start || utc>=end)continue;
@@ -247,7 +248,8 @@ bool GuardianHistoryRead(const ulong start,const ulong end,const string rule,Gua
       }
    }
    ResetLastError();
-   return HistoryDealsTotal()==count && GetLastError()==0 && MathIsValidNumber(h.net+h.cash+h.worst+h.drawdown);
+   return HistoryDealsTotal()==count && GetLastError()==0 && selected.Distinct() &&
+      MathIsValidNumber(h.net+h.cash+h.worst+h.drawdown);
 }
 // Produce the complete facts consumed by the pure evaluator. A missing input
 // leaves its known flag false; it is not interpreted as zero.

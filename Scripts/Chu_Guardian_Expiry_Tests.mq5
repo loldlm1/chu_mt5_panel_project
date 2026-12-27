@@ -249,6 +249,9 @@ datetime FixtureBrokerQuote(){return gateQuote>0?gateQuote:TimeCurrent();}
 // Only the observer sees the synthetic manual position, order and exit.
 #include "../Experts/ChuSniper/GuardianFacts.mqh"
 int observationPass=0;
+datetime observedTime=0;
+datetime PaperTime(){return observedTime?observedTime:TimeTradeServer();}
+bool selectedDeal=false;
 int PaperInventory(){return observationPass>0?1:0;}
 ulong PaperPosition(const int index){return index==0?77:0;}
 ulong PaperOrder(const int index){return index==0?67:0;}
@@ -257,17 +260,22 @@ long PaperPositionProperty(const ENUM_POSITION_PROPERTY_INTEGER key)
 long PaperOrderProperty(const ENUM_ORDER_PROPERTY_INTEGER key){return ORDER_REASON_CLIENT;}
 double PaperStop()
 {
-   if(observationPass==1){SetUserError(11);return 0;}
+   if(observationPass==1 || observationPass==4){SetUserError(11);return 0;}
    return observationPass==2?95:0;
 }
 double PaperOrderLevel(const ENUM_ORDER_PROPERTY_DOUBLE key){return PaperStop();}
 double PaperPositionLevel(const ENUM_POSITION_PROPERTY_DOUBLE key){return PaperStop();}
-bool PaperWindow(const datetime start,const datetime end){return start>0 && start<=end;}
+bool PaperWindow(const datetime start,const datetime end)
+{
+   selectedDeal=observationPass>0 && start<=99101 && end>=99101;
+   return start>0 && start<=end;
+}
+int PaperDeals(){return selectedDeal?1:0;}
 ulong PaperDeal(const int index){return index==0?101:0;}
 bool PaperDealProperty(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key,long &value)
 {
    if(ticket!=101)return false;
-   if(key==DEAL_ENTRY && observationPass==1)return false;
+   if((key==DEAL_ENTRY && observationPass==1) || (key==DEAL_REASON && observationPass==4))return false;
    if(key==DEAL_TYPE)value=DEAL_TYPE_BUY;
    else if(key==DEAL_REASON)value=DEAL_REASON_CLIENT;
    else if(key==DEAL_ENTRY)value=DEAL_ENTRY_OUT;
@@ -285,10 +293,12 @@ bool PaperDealProperty(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key,l
 #define PositionGetDouble PaperPositionLevel
 #define HistorySelect PaperWindow
 #define HistoryDealGetTicket PaperDeal
-#define HistoryDealsTotal PaperInventory
+#define HistoryDealsTotal PaperDeals
+#define TimeTradeServer PaperTime
 #define HistoryDealGetInteger PaperDealProperty
 #include "../Experts/ChuSniper/GuardianAudit.mqh"
 #undef HistoryDealGetInteger
+#undef TimeTradeServer
 #undef HistoryDealsTotal
 #undef HistoryDealGetTicket
 #undef HistorySelect
@@ -809,16 +819,26 @@ void CheckObservationReads()
    string position=root+"seen-"+JournalHash("position-88-missing-stop");
    string order=root+"seen-"+JournalHash("order-67-missing-stop");
    ulong now=GetTickCount64();guardianObserveAt=0;
+   observedTime=100000;
+   observationPass=4;GuardianObserveExternal(now);
+   Check(setup && GuardianReadRecord(root+"external-cursor",value) && value=="99100" &&
+      GuardianReadRecord(root+"event-sequence",value) && value=="2","first unavailable reason retains the initial history bound");
+   EndSender();
+   StartSender("audit-property-reads");
+   observedTime+=5;guardianObserveAt=0;
    observationPass=1;GuardianObserveExternal(now);
-   Check(setup && !FileIsExist(position) && !FileIsExist(order) && !FileIsExist(root+"external-cursor") &&
+   Check(setup && !FileIsExist(position) && !FileIsExist(order) &&
+      GuardianReadRecord(root+"external-cursor",value) && value=="99100" &&
       GuardianReadRecord(root+"event-sequence",value) && value=="3","unknown stops and unreadable deal preserve external activity only");
-   observationPass=2;GuardianObserveExternal(now+5000);
-   Check(!FileIsExist(position) && !FileIsExist(order) && FileIsExist(root+"external-cursor") &&
+   observedTime+=5;observationPass=2;GuardianObserveExternal(now+5000);
+   Check(!FileIsExist(position) && !FileIsExist(order) &&
+      GuardianReadRecord(root+"external-cursor",value) && value=="100010" &&
+      GuardianReadRecord(root+"seen-"+JournalHash("deal-101-external"),value) && value=="deal-101-external" &&
       GuardianReadRecord(root+"event-sequence",value) && value=="3","positive stops and a verified exit advance history without violations");
    observationPass=3;GuardianObserveExternal(now+10000);
    Check(FileIsExist(position) && FileIsExist(order) &&
       GuardianReadRecord(root+"event-sequence",value) && value=="5","confirmed missing position and pending stops each produce a violation");
-   observationPass=0;guardianObserveAt=0;
+   observationPass=0;observedTime=0;guardianObserveAt=0;
    EndSender();
 }
 void CheckAuditCapacity()

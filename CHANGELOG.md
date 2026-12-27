@@ -4,6 +4,8 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Require distinct broker tickets before using fills in recovery, profit, risk or trailing calculations. Keep Guardian’s first audit window through restarts.
+- Recheck earlier TP matches and applied targets against the same executable quote as the next change. Stop the batch if a winner becomes ineligible.
 - Skip unverified protection changes and retain explicit closes. Recheck pending orders before modifying or cancelling them. Require readable charges, size and direction for risk estimates.
 - Match individual entry tickets and volumes before linking a deal. Preserve confirmed protection warnings when another property is unavailable.
 - Record external stop violations only on evidence of a missing stop. Retry incomplete history before advancing Guardian’s cursor.

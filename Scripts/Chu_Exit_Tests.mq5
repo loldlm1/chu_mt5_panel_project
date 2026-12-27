@@ -91,6 +91,9 @@ double currentSwap=0,currentCost=0;
 double targetEntries[]={111,107,106,88};
 double stepProfits[]={-0.30,0.10,0.20,10.00};
 int targetCount=0;
+bool basketTP=false,moveQuote=false;
+double winnerTarget=0;
+int winnerReads=0;
 const string deviceId="00000000-0000-0000-0000-000000000001";
 bool First(){return currentPosition==1;}
 bool Mixed(){return StringFind(scenario,"basket")==0;}
@@ -130,7 +133,14 @@ public:
       if(First() && StringFind(scenario,"deal only")>=0)return 0;
       return First() && StaleExit()?90:currentPosition*100;
    }
-   bool PositionModify(const ulong ticket,const double stop,const double target){requests++;lastModified=ticket;return false;}
+   bool PositionModify(const ulong ticket,const double stop,const double target)
+   {
+      requests++;lastModified=ticket;
+      if(!basketTP)return false;
+      if(ticket==1)winnerTarget=target;
+      else currentTarget=target;
+      return true;
+   }
    string ResultRetcodeDescription(){return "";}
    void Result(MqlTradeResult &result){ZeroMemory(result);result.retcode=TRADE_RETCODE_REJECT;}
 };
@@ -220,6 +230,7 @@ double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
    if(Mixed() && key==POSITION_PROFIT)return First()?-5:15;
    if(key==POSITION_SL && scenario=="BE denial" && !First())return breakEvenPrice;
    if(key==POSITION_SL)return currentStop;
+   if(key==POSITION_TP && basketTP && First()){winnerReads++;return winnerTarget;}
    if(key==POSITION_TP)return currentTarget;
    if(targetCount>0 && key==POSITION_PRICE_OPEN)return targetEntries[currentPosition-1];
    if(targetCount>0 && key==POSITION_VOLUME)return 0.1;
@@ -231,20 +242,27 @@ double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
 string PositionText(const ENUM_POSITION_PROPERTY_STRING key){return _Symbol;}
 // Before a paper close, supply the opening history used to recheck fees.
 // After it, return the recorded execution for that same position.
+bool capturingOrders=false;
 bool SelectPositionHistory(const ulong key)
 {
    if(key<=500 || (scenario=="shortfall lost" && key==502 && lastClosed==1))return false;
+   capturingOrders=false;
    entryHistory=key-500==lastClosed && !collectingPair && !openingFills?0:key-500;
    return entryHistory!=0 || key==currentPosition+500;
 }
-int OrderCount(){return PriorExit() && entryHistory==1?2:1;}
-ulong OrderAt(const int i){return i==0?entryHistory+500:90;}
+int OrderCount()
+{
+   capturingOrders=true;
+   return PriorExit() && entryHistory==1?2:1;
+}
+ulong OrderAt(const int i){return i==0 || scenario=="prior repeated order"?entryHistory+500:90;}
 bool SelectDeal(const ulong ticket){entryHistory=0;return ticket==recorder.ResultDeal();}
 int DealCount()
 {
    if(PriorExit() && (entryHistory?entryHistory==1:First()))
       return entryHistory || StaleExit()?2:Split()?4:3;
    if(openingFills)return openingFills;
+   if(entryHistory && reducedPosition && scenario=="repeated reduction")return 4;
    if(entryHistory && reducedPosition)return lateEntry?2:3;
    if(entryHistory)return 1;
    if(OffsetPair())return First() && SplitPair()?2:1;
@@ -253,8 +271,11 @@ int DealCount()
 }
 ulong DealAt(const int i)
 {
+   if(capturingOrders && entryHistory==1 && scenario=="prior repeated deal")return 40;
+   if(!entryHistory && First() && scenario=="duplicate exit")return 11;
    if(PriorExit() && (entryHistory?entryHistory==1:First()))return i==0?40:i==1?41:11+i-2;
    if(entryHistory && !reducedPosition && !openingFills)return 4000+entryHistory;
+   if(entryHistory && reducedPosition && scenario=="repeated entry" && i==1)return 81;
    if(entryHistory && reducedPosition)return i==0?81:i==1 && !lateEntry?82:83;
    return (First()?11:currentPosition*1000+1)+i;
 }
@@ -292,6 +313,7 @@ double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
    }
    if(entryHistory && reducedPosition)
    {
+      if(key==DEAL_VOLUME && scenario=="repeated reduction" && ticket==83)return 0.05;
       if(key==DEAL_VOLUME)return ticket==83 && scenario=="excess exit"?0.10000001:0.10;
       if(key==DEAL_PRICE)return 100;
       if(key==DEAL_SL)return 100-4*tradeSide;
@@ -340,6 +362,8 @@ double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
       if(Mixed())return entryHistory==2 && scenario=="basket rounded"?0.02:0.01;
       return entryHistory==1?0.10:1;
    }
+   if(First() && scenario=="duplicate exit")
+      return key==DEAL_VOLUME?0.05:key==DEAL_PROFIT?15:0;
    if(SplitExits() && First())
    {
       if(key==DEAL_VOLUME)return 0.01;
@@ -373,12 +397,25 @@ long OrderValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key)
 }
 bool OrderValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key,long &value)
 {value=OrderValue(ticket,key);return true;}
+bool PaperRules(BrokerRules &b)
+{
+   if(!ReadBrokerRules(b))return false;
+   if(basketTP){b.stopGap=0.01;b.freezeGap=0.10;}
+   return true;
+}
 bool Quote(const string symbol,MqlTick &q)
 {
    q.bid=105;q.ask=105.02;q.time_msc=1;
    if(reducedPosition && tradeSide<0){q.ask=95;q.bid=94.98;}
    if(scenario=="last SL unavailable" && ++targetQuotes==3)currentStop=101;
    if(scenario=="moving SL")currentStop+=0.01;
+   if(basketTP)
+   {
+      bool nearTarget=moveQuote && (scenario=="applied winner"?requests>0:winnerReads>3);
+      double distance=nearTarget?0.05:1;
+      q.bid=tradeSide>0?100-distance:100+distance-0.02;
+      q.ask=q.bid+0.02;
+   }
    return symbol==_Symbol;
 }
 int PositionsForSide(PositionRow &rows[],const int direction,const bool cached=false)
@@ -389,7 +426,7 @@ int PositionsForSide(PositionRow &rows[],const int direction,const bool cached=f
    for(int i=0;i<n;i++)
    {
       rows[i].id=i+1;rows[i].identifier=i+501;rows[i].open=targetCount>0?targetEntries[i]:100;rows[i].vol=0.1;
-      rows[i].stop=currentStop;rows[i].target=currentTarget;
+      rows[i].stop=currentStop;rows[i].target=basketTP && i==0?winnerTarget:currentTarget;
       rows[i].cost=currentCost;rows[i].swap=currentSwap;rows[i].costKnown=true;
    }
    return n;
@@ -414,6 +451,7 @@ bool Prepare(const MqlTradeRequest &request,GuardianAttempt &a)
    return true;
 }
 #define SymbolInfoTick Quote
+#define ReadBrokerRules PaperRules
 datetime ExitQuoteTime(){return 1000;}
 #define TimeCurrent ExitQuoteTime
 #define GuardianBegin Begin
@@ -441,6 +479,7 @@ datetime ExitQuoteTime(){return 1000;}
 #define HistoryDealGetString DealText
 #include "../Experts/ChuSniper/TradeManagement.mqh"
 #undef TimeCurrent
+#undef ReadBrokerRules
 #undef GuardianBegin
 #undef GuardianReadyToSend
 #undef SymbolInfoTick
@@ -529,6 +568,26 @@ void CheckTarget(const bool changed)
    if(!ok)exitFailures++;
    Print(ok?"PASS ":"FAIL ",scenario," during TP update");
    takeProfitShown=false;
+}
+// In the first snapshot the winner contributes +0.50 and the other
+// position -0.20. A frozen target must no longer fund the second change.
+void CheckWinner(const int direction,const bool matched,const bool moving)
+{
+   double first=targetEntries[0],second=targetEntries[1];
+   scenario=matched?"matched winner":"applied winner";
+   tradeSide=takeProfitSide=direction;takeProfitShown=true;takeProfitPrice=100;
+   targetEntries[0]=100-5*direction;targetEntries[1]=100+2*direction;
+   currentStop=100-10*direction;currentTarget=100+10*direction;
+   winnerTarget=matched?100:currentTarget;
+   basketTP=unitContract=true;moveQuote=moving;targetCount=2;
+   requests=winnerReads=0;
+   ApplyTakeProfitTargets();
+   bool ok=requests==(matched?0:1)+(moving?0:1) && winnerTarget==100 &&
+      currentTarget==(moving?100+10*direction:100);
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ",scenario,moving?" freezes":" stays eligible");
+   targetEntries[0]=first;targetEntries[1]=second;
+   basketTP=unitContract=takeProfitShown=false;targetCount=0;
 }
 void CheckAbsentStop(const bool unreadable)
 {
@@ -698,6 +757,18 @@ void CheckReducedPosition(const int direction)
       if(!ok)exitFailures++;
       Print(ok?"PASS ":"FAIL ","1R skips unreadable initial side");
    }
+   // Both corrupted selections still balance to the visible 0.10 lots.
+   for(int i=0;i<2;i++)
+   {
+      scenario=i==0?"repeated entry":"repeated reduction";
+      bool hidden=CollectManagedPositions(rows)==1 && !rows[0].costKnown && !GuardianInventory(inventory,fingerprint);
+      requests=0;
+      ArrayResize(initialRiskCache,0);
+      UpdateTrailingStops();
+      ok=hidden && requests==0 && trailingUnknown==1;
+      if(!ok)exitFailures++;
+      Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ",scenario," invalidates costs and 1R");
+   }
    scenario="excess exit";requests=0;
    ArrayResize(initialRiskCache,0);
    UpdateTrailingStops();
@@ -740,6 +811,8 @@ void OnStart()
    CheckAbsentStop(false);CheckAbsentStop(true);
    for(int side=-1;side<=1;side+=2)
    {
+      CheckWinner(side,true,false);CheckWinner(side,true,true);
+      CheckWinner(side,false,false);CheckWinner(side,false,true);
       CheckStopRead("retreat",side,false,false);
       for(int be=0;be<=1;be++)
       {
@@ -829,6 +902,11 @@ void OnStart()
       tradeSide=side;
       // Order 90 already closed 0.10 for 10. Only a new 0.10 exit
       // paying 30 can justify requesting 0.30 of the second position.
+      CheckExit("duplicate exit",false);
+      CheckExit("duplicate exit",false,true);
+      CheckMixed("prior repeated order","60",false,0,"costes",side);
+      CheckMixed("prior repeated deal","60",false,0,"costes",side);
+      CheckMixed("prior repeated deal","60",true,2,"sin confirmar",side);
       CheckExit("prior stale pair",false);
       CheckExit("prior stale order only",false);
       CheckExit("prior stale deal only",false);

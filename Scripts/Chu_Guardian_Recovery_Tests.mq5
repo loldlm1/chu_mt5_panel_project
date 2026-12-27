@@ -30,6 +30,7 @@ long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key){return key==POSITION_SL?visibleSL:key==POSITION_VOLUME?visibleVolume:0;}
 string PositionText(const ENUM_POSITION_PROPERTY_STRING key){return key==POSITION_SYMBOL?_Symbol:"";}
 string changeSet="";
+bool splitExit=false,duplicateExit=false,closeBy=false;
 bool selectedHistory=false,reduced=false,sellPending=false,wrongExit=false;
 bool SelectPositionHistory(const ulong identifier){selectedHistory=true;return identifier==88;}
 int availableFills=1,historicalOrders=1;
@@ -56,7 +57,7 @@ bool RecordedOrder(const ulong ticket){return ticket==42;}
 bool RecordedDeal(const ulong ticket){return ticket==101;}
 bool ActiveOrder(const ulong ticket){return activePending && ticket==42;}
 int CountOrders(){return lateDuplicate && historySearches>1?2:historicalOrders;}
-ulong OrderAt(const int index){return 42+index;}
+ulong OrderAt(const int index){return changeSet=="repeated order"?42:42+index;}
 long OrderValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key)
 {
    if(key==ORDER_MAGIC)return 11;
@@ -66,6 +67,7 @@ long OrderValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key)
       if(failedLinkRead==3 || failedLinkRead==linkReads){SetUserError(1);return 0;}
       return linkedPosition;
    }
+   if(key==ORDER_TYPE && splitExit && sellPending)return ORDER_TYPE_SELL;
    if(key==ORDER_TYPE)return sellPending?ORDER_TYPE_SELL_LIMIT:pendingHistory?ORDER_TYPE_BUY_LIMIT:ORDER_TYPE_BUY;
    if(key==ORDER_STATE && rejectedHistory)return ORDER_STATE_REJECTED;
    if(key==ORDER_STATE)return pendingHistory?ORDER_STATE_CANCELED:ORDER_STATE_FILLED;
@@ -77,9 +79,15 @@ string OrderText(const ulong ticket,const ENUM_ORDER_PROPERTY_STRING key)
 {return key==ORDER_SYMBOL?_Symbol:brokerTag;}
 double OrderAmount(const ulong ticket,const ENUM_ORDER_PROPERTY_DOUBLE key)
 {return key==ORDER_VOLUME_INITIAL?originalVolume:remainingVolume;}
-int DealCount(){return closed?2:availableFills+(selectedHistory && reduced?1:0);}
+int DealCount()
+{
+   if(splitExit)return selectedHistory?3:1;
+   if(changeSet=="overlapping window" && !selectedHistory)return 3;
+   return closed?2:availableFills+(selectedHistory && reduced?1:0);
+}
 ulong DealAt(const int index)
 {
+   if((duplicateExit || changeSet=="overlapping window") && index==2)return 102;
    if(selectedHistory && changeSet=="substitution")return 102;
    if(selectedHistory && changeSet=="duplicate entry")return 101;
    if(selectedHistory && changeSet=="reordered")return 102-index;
@@ -96,10 +104,11 @@ long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
       return sell?DEAL_TYPE_SELL:DEAL_TYPE_BUY;
    }
    if(key==DEAL_TIME_MSC)return selectedHistory && paidEarlier?15749:dealMillis;
-   if(key==DEAL_ENTRY)return exit?DEAL_ENTRY_OUT:DEAL_ENTRY_IN;
+   if(key==DEAL_ENTRY)return exit?(closeBy?DEAL_ENTRY_OUT_BY:DEAL_ENTRY_OUT):DEAL_ENTRY_IN;
    if(key==DEAL_POSITION_ID)return 88;
    if(key==DEAL_MAGIC)return selectedHistory && changeSet=="changed magic"?12:11;
    if(key==DEAL_ORDER && unknownParent){SetUserError(2);return 0;}
+   if(key==DEAL_ORDER && changeSet=="overlapping window" && ticket==102)return 43;
    if(key==DEAL_ORDER)return exit?43:42;
    return 0;
 }
@@ -108,6 +117,7 @@ bool DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key,long &val
 double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
 {
    if(key!=DEAL_VOLUME)return 0;
+   if(splitExit)return ticket==101?0.02:0.01;
    if(selectedHistory && changeSet=="redistributed")return ticket==101?0.005:0.015;
    return closed && ticket==101?closedEntry:pendingHistory || availableFills>1?0.01:0.02;
 }
@@ -220,7 +230,7 @@ void CheckTag(const string state,const string scenario,const bool resolve)
    }
    if(scenario=="missing")brokerTag="";
    if(scenario=="truncated")brokerTag="CSG-012345";
-   if(scenario=="duplicate")historicalOrders=2;
+   if(scenario=="duplicate" || scenario=="repeated order")historicalOrders=2;
    if(scenario=="wrong ticket")r.resultOrder=43;
    if(scenario=="wrong deal")r.resultDeal=102;
    if(scenario=="authoritative"){r.resultOrder=42;brokerTag="";}
@@ -417,6 +427,23 @@ void CheckReducedPending(const bool modify,const bool sell)
          JournalIdeaGet("d",101)=="idea-42" && JournalIdeaGet("d",102)=="idea-42" && JournalIdeaGet("d",103)=="",
          label+" matching reduction resolves");
 }
+void CheckSplitExit(const bool sell,const bool byPosition)
+{
+   GuardianReservation r={};
+   if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
+   r.action=TRADE_ACTION_DEAL;r.type=sell?ORDER_TYPE_SELL:ORDER_TYPE_BUY;
+   r.position=0;r.positionIdentifier=0;r.resultOrder=42;
+   sellPending=sell;closed=splitExit=duplicateExit=true;closeBy=byPosition;
+   string label=sell?"SELL":"BUY";
+   label+=byPosition?" OUT_BY":" OUT";
+   Check(GuardianSaveReservation(r) && !GuardianRecoverReservation(deviceId) &&
+         FileIsExist(GuardianReservationPath()) && JournalIdeaGet("o",42)=="" &&
+         JournalIdeaGet("d",101)=="" && JournalIdeaGet("p",88)=="",label+" duplicate exit cannot prove closure");
+   duplicateExit=false;
+   Check(GuardianRecoverReservation(deviceId) && !FileIsExist(GuardianReservationPath()) &&
+         JournalIdeaGet("d",101)=="idea-42" && JournalIdeaGet("d",102)=="",label+" distinct exits prove closure");
+   closed=splitExit=closeBy=false;
+}
 void CheckClosedPending()
 {
    GuardianReservation r={};
@@ -503,6 +530,7 @@ void OnStart()
    CheckTag("accepted","weak stop",false);
    CheckTag("partial","missing fill",false);
    CheckTag("uncertain","late duplicate",false);
+   CheckTag("uncertain","repeated order",false);
    CheckTag("accepted","pending",true);
    CheckTag("partial","pending",true);
    CheckTag("partial","empty pending",false);
@@ -522,6 +550,7 @@ void OnStart()
    CheckTag("uncertain","explicit deal",true);
    CheckTag("uncertain","substitution",false);
    CheckTag("accepted","redistributed",false);
+   CheckTag("accepted","overlapping window",false);
    CheckTag("accepted","duplicate entry",false);
    CheckTag("accepted","duplicate both",false);
    CheckTag("accepted","reordered",true);
@@ -550,6 +579,7 @@ void OnStart()
    CheckActivePending(false);CheckActivePending(true);
    CheckReducedPending(false,false);CheckReducedPending(false,true);
    CheckReducedPending(true,false);CheckReducedPending(true,true);
+   for(int i=0;i<4;i++)CheckSplitExit(i%2==1,i>=2);
    CheckClosedPending();
    for(int i=0;i<8;i++)CheckUnfilledLink(i<4,i%4>=2,i%2==1);
    for(int i=0;i<4;i++)

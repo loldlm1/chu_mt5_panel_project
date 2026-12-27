@@ -149,13 +149,6 @@ int EvaluateTPRow(const PositionRow &row,const int direction,const double wanted
    if(plan.net==EMPTY_VALUE) return -1;
    return decision;
 }
-int ReadTPPlan(PositionRow &row,const int direction,const double wanted,TPApplyPlan &plan)
-{
-   if(!TradePermissionsAllowed() || !RefreshTPRow(row,direction)) return -1;
-   BrokerRules b;MqlTick q;
-   if(!ReadBrokerRules(b) || !SymbolInfoTick(_Symbol,q) || !ValidBrokerQuote(q)) return -1;
-   return EvaluateTPRow(row,direction,wanted,q,b,plan);
-}
 void ExcludeTPPlan(TPApplyPlan &plan,const int decision,int &blocked,int &skipped,int &unknown)
 {
    plan.state=2;plan.decision=decision;
@@ -163,39 +156,36 @@ void ExcludeTPPlan(TPApplyPlan &plan,const int decision,int &blocked,int &skippe
    else if(decision<0) unknown++;
    else skipped++;
 }
-// Rebuild from current participants, including verified matches. Subtracting
-// the previous quote from a rounded total can leave a spurious positive net.
-bool ProfitableTPBasket(const PositionRow &rows[],const TPApplyPlan &plans[],double &total)
-{
-   ProfitTotal profit={};
-   for(int i=0;i<ArraySize(rows);i++)
-      if(plans[i].state!=2) profit.Add(rows[i],plans[i].net);
-   total=profit.Net();
-   return MathIsValidNumber(total) && total>0;
-}
-// Recheck verified participants and all still-executable candidates before
-// each request. Closed/changed verified positions make the outcome uncertain.
+// Use one quote for the entire executable subset. A previous match or
+// successful request can become frozen or require a different target.
+// In that case stop the batch without retrying an earlier ticket.
 bool RevalidateTPBasket(PositionRow &rows[],TPApplyPlan &plans[],const int direction,const double wanted,
                         double &total,int &blocked,int &skipped,int &unknown)
 {
+   if(!TradePermissionsAllowed())return false;
    for(int i=0;i<ArraySize(rows);i++)
    {
-      if(plans[i].state==2) continue;
-      if(plans[i].state==1)
-      {
-         if(!RefreshTPRow(rows[i],direction) ||
-            MathAbs(rows[i].target-plans[i].level)>_Point*1e-6) return false;
-         plans[i].net=PositionProfitAtLevel(rows[i],plans[i].level,direction);
-         if(plans[i].net==EMPTY_VALUE) return false;
-      }
-      else
-      {
-         int decision=ReadTPPlan(rows[i],direction,wanted,plans[i]);
-         if(decision<1 || decision>3){ExcludeTPPlan(plans[i],decision,blocked,skipped,unknown);continue;}
-         plans[i].decision=decision;
-      }
+      if(plans[i].state==2)continue;
+      if(!RefreshTPRow(rows[i],direction)){ExcludeTPPlan(plans[i],-1,blocked,skipped,unknown);return false;}
+      if(plans[i].state==1 && MathAbs(rows[i].target-plans[i].level)>_Point*1e-6)return false;
    }
-   return ProfitableTPBasket(rows,plans,total);
+   BrokerRules b;MqlTick q;
+   if(!ReadBrokerRules(b) || !SymbolInfoTick(_Symbol,q) || !ValidBrokerQuote(q))return false;
+   double requested=ProfitAtPriceLevel(rows,wanted,direction);
+   if(requested==EMPTY_VALUE || requested<=0)return false;
+   ProfitTotal profit={};
+   for(int i=0;i<ArraySize(rows);i++)
+   {
+      if(plans[i].state==2)continue;
+      int decision=EvaluateTPRow(rows[i],direction,wanted,q,b,plans[i]);
+      if(plans[i].state==1 && decision!=3)return false;
+      if(decision<0){ExcludeTPPlan(plans[i],decision,blocked,skipped,unknown);return false;}
+      if(decision<1 || decision>3){ExcludeTPPlan(plans[i],decision,blocked,skipped,unknown);continue;}
+      plans[i].decision=decision;
+      profit.Add(rows[i],plans[i].net);
+   }
+   total=profit.Net();
+   return MathIsValidNumber(total) && total>0;
 }
 // Read-only view of the current scope. Exact coverage is distinct from
 // broker-valid participation (an equal but frozen ticket cannot fund a TP plan).
@@ -265,7 +255,8 @@ void ApplyTakeProfitTargets()
    double requested=ProfitAtPriceLevel(rows,wanted,direction);
    if(requested==EMPTY_VALUE || requested<=0)
    {csmPanelStatus="TP: proyeccion neta no positiva o desconocida";return;}
-   TPApplyPlan plans[];ArrayResize(plans,n);
+   TPApplyPlan plans[];
+   if(ArrayResize(plans,n)!=n){csmPanelStatus="TP: grupo modificable no rentable o desconocido";return;}
    for(int i=0;i<n;i++){plans[i].state=0;plans[i].decision=0;}
    int exact=0,adapted=0,same=0,blocked=0,skipped=0,unknown=0,rejected=0,unverified=0,halted=0;
    double total=0;
@@ -284,9 +275,9 @@ void ApplyTakeProfitTargets()
       for(int j=0;j<n;j++)
          if(plans[j].state==0 && (i<0 || plans[j].net>plans[i].net)) i=j;
       if(i<0) break;
-      int decision=ReadTPPlan(rows[i],direction,wanted,plans[i]);
-      if(decision<1 || decision>3){ExcludeTPPlan(plans[i],decision,blocked,skipped,unknown);continue;}
-      if(!ProfitableTPBasket(rows,plans,total)) break;
+      if(!RevalidateTPBasket(rows,plans,direction,wanted,total,blocked,skipped,unknown))break;
+      if(plans[i].state==2)continue;
+      int decision=plans[i].decision;
       if(decision==3){plans[i].state=1;same++;continue;}
       // Never replace a counterpart protection changed after the last snapshot.
       if(!TradePermissionsAllowed() || !UnchangedProtection(rows[i],direction))
@@ -328,19 +319,21 @@ bool CaptureSelectedCloses(PriorClose &prior[])
    ResetLastError();
    int orders=HistoryOrdersTotal(),deals=HistoryDealsTotal();
    if(GetLastError()!=0 || orders<0 || deals<=0 || orders>INT_MAX-deals || ArrayResize(prior,orders+deals)!=orders+deals)return false;
+   BrokerTickets priorOrders,priorDeals;
    for(int i=0;i<orders;i++)
    {
       prior[i].order=HistoryOrderGetTicket(i);prior[i].deal=0;
-      if(!prior[i].order)return false;
+      if(!priorOrders.Add(prior[i].order))return false;
    }
    for(int i=0;i<deals;i++)
    {
       ulong deal=HistoryDealGetTicket(i);
       long order=0;
-      if(!deal || !HistoryDealGetInteger(deal,DEAL_ORDER,order))return false;
+      if(!priorDeals.Add(deal) || !HistoryDealGetInteger(deal,DEAL_ORDER,order))return false;
       prior[orders+i].order=(ulong)order;prior[orders+i].deal=deal;
    }
-   return HistoryOrdersTotal()==orders && HistoryDealsTotal()==deals && GetLastError()==0;
+   return HistoryOrdersTotal()==orders && HistoryDealsTotal()==deals && GetLastError()==0 &&
+      priorOrders.Distinct() && priorDeals.Distinct();
 }
 // ResultDeal identifies only one fill. A profit target needs the complete
 // order before the next ticket can be sized against the realized net.
@@ -358,11 +351,12 @@ bool VerifiedCloseNet(const PositionRow &row,const PriorClose &prior[],const lon
    int count=HistoryDealsTotal();
    double filled=0,correction=0;
    bool found=result==0;
+   BrokerTickets received;
    for(int i=0;i<count;i++)
    {
       ulong deal=HistoryDealGetTicket(i);
       long linked=0,type=0;
-      if(!deal || !HistoryDealGetInteger(deal,DEAL_ORDER,linked))return false;
+      if(!received.Add(deal) || !HistoryDealGetInteger(deal,DEAL_ORDER,linked))return false;
       if((ulong)linked!=order)continue;
       for(int j=0;j<ArraySize(prior);j++)if(prior[j].deal==deal)return false;
       if(HistoryDealGetInteger(deal,DEAL_TIME_MSC)<setup || (ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID)!=identifier ||
@@ -376,7 +370,7 @@ bool VerifiedCloseNet(const PositionRow &row,const PriorClose &prior[],const lon
       total.Add(profit);total.Add(swap);total.Add(commission);total.Add(fee);
       if(deal==result)found=true;
    }
-   if(HistoryDealsTotal()!=count || GetLastError()!=0 || !found || !SameBrokerVolume(filled,requested))return false;
+   if(HistoryDealsTotal()!=count || GetLastError()!=0 || !received.Distinct() || !found || !SameBrokerVolume(filled,requested))return false;
    total.Add(row.cost*(filled/row.vol));
    return MathIsValidNumber(total.Net()) && MathIsValidNumber(total.magnitude);
 }
@@ -573,6 +567,7 @@ int RecoverInitialRisk(const ulong identifier,const int direction,const double c
    long orderState=0;
    if(!HistoryOrderGetInteger(identifier,ORDER_STATE,orderState) ||
       (orderState!=ORDER_STATE_FILLED && orderState!=ORDER_STATE_CANCELED && orderState!=ORDER_STATE_EXPIRED)) return -1;
+   BrokerTickets selected;
    PositionVolumeBalance balance={};
    CompensatedSum weighted={};
    double initialSL=-1;
@@ -584,7 +579,7 @@ int RecoverInitialRisk(const ulong identifier,const int direction,const double c
    {
       ulong deal=HistoryDealGetTicket(i);
       long type=0,kind=0;
-      if(!deal || !HistoryDealGetInteger(deal,DEAL_TYPE,type))return -1;
+      if(!selected.Add(deal) || !HistoryDealGetInteger(deal,DEAL_TYPE,type))return -1;
       if(type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL) continue;
       if((ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID)!=identifier ||
          HistoryDealGetString(deal,DEAL_SYMBOL)!=_Symbol || !HistoryDealGetInteger(deal,DEAL_ENTRY,kind))return -1;
@@ -598,7 +593,7 @@ int RecoverInitialRisk(const ulong identifier,const int direction,const double c
       if(initialSL>=0 && MathAbs(sl-initialSL)>tick*1e-6) return -1;
       initialSL=sl;weighted.Add(price*volume);
    }
-   if(HistoryDealsTotal()!=count || GetLastError()!=0 || !balance.Matches(currentVolume))return -1;
+   if(HistoryDealsTotal()!=count || GetLastError()!=0 || !selected.Distinct() || !balance.Matches(currentVolume))return -1;
    entry=weighted.Value()/balance.entered.Value();
    if(!MathIsValidNumber(entry) || MathAbs(entry-currentEntry)>tick+1e-9) return -1;
    if(initialSL==0) return 0;

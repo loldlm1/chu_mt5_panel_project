@@ -121,6 +121,14 @@ bool GuardianReadWaiting(const string root,string &record,string &fields[],ulong
    }
    return true;
 }
+// Save the first lower bound before live inventory, queue pressure or an
+// unavailable deal property can interrupt the scan. Retries reuse it.
+bool GuardianAnchorHistory(const string root,const ulong now)
+{
+   string path=root+"external-cursor";
+   if(FileIsExist(path))return true;
+   return now>900 && !FileIsExist(path+".tmp") && GuardianWriteRecord(path,JournalUInt(now-900));
+}
 int GuardianResumeExternal(const string root,const string &names[]);
 bool GuardianAppend(const string device,const ulong policy,const string kind,const string reason,
                     const string reservation="",const string state="",const string idea="",const ulong ticket=0,const double risk=-1,
@@ -154,14 +162,7 @@ bool GuardianAppend(const string device,const ulong policy,const string kind,con
          pending=JournalHash(root);
          if(StringLen(pending)!=64)return false;
          pending+="\n"+JournalUInt(sequence+1)+"\nwaiting";
-         // Anchor the first history scan even if live objects consume the
-         // entire budget and this batch waits longer than the lookback.
-         string cursor=root+"external-cursor";
-         if(!FileIsExist(cursor))
-         {
-            ulong now=(ulong)TimeTradeServer();
-            if(now<=900 || FileIsExist(cursor+".tmp") || !GuardianWriteRecord(cursor,JournalUInt(now-900)))return false;
-         }
+         if(!GuardianAnchorHistory(root,(ulong)TimeTradeServer()))return false;
       }
    }
    else if(GuardianAuditWaiting(root))return false;
@@ -317,25 +318,25 @@ bool GuardianObserveEntryRules(const GuardianLease &lease,const ulong ticket,con
 // begins at the recent lease horizon, not an invented complete past history.
 bool GuardianObserveHistory(const GuardianLease &lease,int &budget,const bool unresolved=false)
 {
-   if(budget<=0)return true;
    string root=GuardianDeviceRoot(lease.device);
    if(root=="")return false;
    string path=root+"external-cursor",record;
    ulong now=(ulong)TimeTradeServer(),cursor=0;
    if(now<=900)return false;
-   if(FileIsExist(path) || FileIsExist(path+".tmp"))
-   {if(!GuardianReadRecord(path,record) || !JournalParseUInt(record,cursor))return GuardianObservationStorageFailure(lease);}
-   else cursor=now-900;
+   if(!GuardianAnchorHistory(root,now) || !GuardianReadRecord(path,record) || !JournalParseUInt(record,cursor))
+      return GuardianObservationStorageFailure(lease);
+   if(budget<=0)return true;
    if(cursor==0 || cursor>now)return false;
    ulong end=now-cursor>3600?cursor+3600:now;
    if(!HistorySelect((datetime)cursor,(datetime)end))return false;
    ResetLastError();
    int count=HistoryDealsTotal();
    if(GetLastError()!=0 || count<0 || count>GUARDIAN_MAX_HISTORY)return false;
+   BrokerTickets selected;
    for(int i=0;i<count;i++)
    {
       if(budget<=0)return true;
-      ulong t=HistoryDealGetTicket(i);if(t==0)return false;
+      ulong t=HistoryDealGetTicket(i);if(!selected.Add(t))return false;
       long type=0,reason=0;
       if(!HistoryDealGetInteger(t,DEAL_TYPE,type))return false;
       if(type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL)continue;
@@ -357,7 +358,7 @@ bool GuardianObserveHistory(const GuardianLease &lease,int &budget,const bool un
    if(budget<=0 || unresolved)return true; // do not lose unclassified evidence
    if(GuardianAuditWaiting(root))return true;
    ResetLastError();
-   if(HistoryDealsTotal()!=count || GetLastError()!=0)return false;
+   if(HistoryDealsTotal()!=count || GetLastError()!=0 || !selected.Distinct())return false;
    if(!GuardianWriteRecord(path,JournalUInt(end)))return GuardianObservationStorageFailure(lease);
    return true;
 }
@@ -371,6 +372,10 @@ void GuardianObserveExternal(const ulong now)
    // Do not attribute an entry while the durable Manager reservation is unresolved.
    string root=GuardianAccountRoot();
    if(root==""){FileClose(lock);return;}
+   string deviceRoot=GuardianDeviceRoot(lease.device);
+   ulong brokerTime=(ulong)TimeTradeServer();
+   if(deviceRoot=="" || (brokerTime>900 && !GuardianAnchorHistory(deviceRoot,brokerTime)))
+   {GuardianObservationStorageFailure(lease);FileClose(lock);return;}
    bool unresolved=FileIsExist(root+"reservation") || FileIsExist(root+"reservation.tmp");
    ResetLastError();
    int np=PositionsTotal(),no=OrdersTotal(),budget=GUARDIAN_OBSERVE_BUDGET;

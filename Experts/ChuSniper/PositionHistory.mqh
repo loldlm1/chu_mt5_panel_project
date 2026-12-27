@@ -18,6 +18,27 @@ bool SameBrokerVolume(const double a,const double b)
    return MathIsValidNumber(a) && MathIsValidNumber(b) &&
       MathAbs(a-b)<=MathMin(1e-10,4*DBL_EPSILON*MathMax(MathAbs(a),MathAbs(b)));
 }
+// A stable count cannot prove distinct fills. Sort a copy of the IDs
+// only after reading the deals in broker order, before accepting any sum.
+struct BrokerTickets
+{
+   ulong tickets[];
+   bool Add(const ulong ticket)
+   {
+      int n=ArraySize(tickets);
+      if(!ticket || ArrayResize(tickets,n+1,128)!=n+1)return false;
+      tickets[n]=ticket;
+      return true;
+   }
+   bool Distinct()
+   {
+      int n=ArraySize(tickets);
+      if(n<2)return true;
+      if(!ArraySort(tickets))return false;
+      for(int i=1;i<n;i++)if(tickets[i-1]==tickets[i])return false;
+      return true;
+   }
+};
 // Hedging positions do not reverse. Validate every volume transition
 // before trusting opening costs, an entry receipt or the original risk.
 struct PositionVolumeBalance
@@ -44,15 +65,17 @@ bool OpeningCostFromSelection(const ulong identifier,const bool buy,const double
                              const OpeningFeePolicy policy=NET_OPENING_FEES,const int maxDeals=INT_MAX)
 {
    if(!identifier || !MathIsValidNumber(live) || live<=0)return false;
+   ResetLastError();
    int count=HistoryDealsTotal();
-   if(count<=0 || count>maxDeals)return false;
+   if(GetLastError()!=0 || count<=0 || count>maxDeals)return false;
+   BrokerTickets selected;
    PositionVolumeBalance balance={};
    CompensatedSum fees={};
    for(int i=0;i<count;i++)
    {
       ulong deal=HistoryDealGetTicket(i);
       long type=0,kind=0,position=0;
-      if(!deal || !HistoryDealGetInteger(deal,DEAL_TYPE,type))return false;
+      if(!selected.Add(deal) || !HistoryDealGetInteger(deal,DEAL_TYPE,type))return false;
       if(type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL)continue;
       double volume=0;
       if(!HistoryDealGetInteger(deal,DEAL_POSITION_ID,position) || (ulong)position!=identifier ||
@@ -67,7 +90,7 @@ bool OpeningCostFromSelection(const ulong identifier,const bool buy,const double
       {fees.Add(MathMax(0,-commission));fees.Add(MathMax(0,-fee));}
       else{fees.Add(commission);fees.Add(fee);}
    }
-   if(HistoryDealsTotal()!=count || !balance.Matches(live))return false;
+   if(HistoryDealsTotal()!=count || GetLastError()!=0 || !selected.Distinct() || !balance.Matches(live))return false;
    cost=fees.Value()*(live/balance.entered.Value());
    return MathIsValidNumber(cost);
 }
