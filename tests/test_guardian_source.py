@@ -115,7 +115,11 @@ class GuardianSourceTests(unittest.TestCase):
         entry=source.split('bool GuardianEntryObserved(',1)[1].split('bool GuardianRecoverReservation',1)[0]
         self.assertIn('HistorySelect(',entry)
         self.assertIn('DEAL_ORDER',entry)
-        self.assertIn('DEAL_TYPE',entry)
+        side=source.split('bool BrokerEntrySide(',1)[1].split('\n}',1)[0]
+        self.assertIn('HistoryDealGetInteger(deal,DEAL_TYPE,type)',side)
+        self.assertIn('HistoryDealGetInteger(deal,DEAL_ENTRY,kind)',side)
+        self.assertIn('kind==DEAL_ENTRY_IN',side)
+        self.assertLess(entry.index('BrokerEntrySide(t,'),entry.index('JournalIdeaPut('))
         self.assertLess(entry.index('SameBrokerVolume(filled+remaining,initial)'),entry.index('JournalIdeaPut('))
         self.assertIn('GuardianPositionObserved(',entry)
 

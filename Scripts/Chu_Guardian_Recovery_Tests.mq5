@@ -84,6 +84,8 @@ long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
    if(key==DEAL_ORDER)return exit?43:42;
    return 0;
 }
+bool DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key,long &value)
+{value=DealValue(ticket,key);return true;}
 double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
 {return key==DEAL_VOLUME?(closed && ticket==101?closedEntry:pendingHistory || availableFills>1?0.01:0.02):0;}
 string DealText(const ulong ticket,const ENUM_DEAL_PROPERTY_STRING key){return key==DEAL_SYMBOL?_Symbol:"";}
@@ -159,7 +161,7 @@ bool StartCase(GuardianReservation &r)
    if(GuardianReservationPath()!=folder+"reservation" || FileIsExist(GuardianReservationPath()))return false;
    r.id="g-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
    r.idea="idea-42";r.symbol=_Symbol;r.device=deviceId;r.policy=1;r.magic=11;r.state="uncertain";
-   r.action=TRADE_ACTION_SLTP;r.position=77;r.positionIdentifier=88;
+   r.action=TRADE_ACTION_SLTP;r.type=ORDER_TYPE_BUY;r.position=77;r.positionIdentifier=88;
    r.volume=0.02;r.price=102;r.stop=100;r.risk=2;r.brokerStart=10;
    positionUnavailable=closed=selectedHistory=reduced=sellPending=wrongExit=false;visibleSL=101;visibleVolume=0.02;side=POSITION_TYPE_BUY;
    availableFills=1;historicalOrders=1;brokerTag="CSG-0123456789abcdef0123456789";
@@ -364,7 +366,10 @@ void CheckReducedPending(const bool modify,const bool sell)
    label+=sell?" SELL":" BUY";
    Check(GuardianSaveReservation(r) && !GuardianRecoverReservation(deviceId) &&
          FileIsExist(GuardianReservationPath()) && JournalIdeaGet("o",42)=="",label+" waits for missing exit volume");
-   reduced=true;wrongExit=true;
+   reduced=true;visibleVolume=0.02;
+   Check(!GuardianRecoverReservation(deviceId) && JournalIdeaGet("o",42)=="",
+         label+" visible exit contradicts unreduced live volume");
+   visibleVolume=0.01;wrongExit=true;
    Check(!GuardianRecoverReservation(deviceId) && JournalIdeaGet("o",42)=="",label+" waits for opposing exit");
    wrongExit=false;
    Check(GuardianRecoverReservation(deviceId) && !FileIsExist(GuardianReservationPath()) &&

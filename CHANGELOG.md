@@ -4,6 +4,8 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Reconcile opening fills, exits and live volume before trusting profit targets, risk, trailing history or a reported position size. Keep explicit closes available when costs are unknown.
+- Leave a new entry or replacement unverified when its order or deal predates the attempt. Keep the original ticket association separate from the raw reply.
 - Bind **Cerrar todo** to the selected positions. Require a new confirmation after the selection changes.
 - Recheck opening costs before each profit-target close. Require verified costs for the whole selection when using a percentage.
 - Log the original ticket and raw order and deal IDs for every attempted replacement after cancellation.

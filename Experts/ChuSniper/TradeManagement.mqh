@@ -115,7 +115,7 @@ void ApplyBreakEvenStops()
                BESideCaption(),exact,adapted,same,notCrossed,unchanged,frozen,failed);
 }
 // The per-ticket snapshot is refreshed before each modification; the initial
-// fee allocation is reused only while the same volume/entry remain open.
+// fee allocation belongs to the same position, volume and entry.
 struct TPApplyPlan
 {
    int decision,state; // state: 0 candidate, 1 verified, 2 excluded
@@ -123,9 +123,10 @@ struct TPApplyPlan
 };
 bool RefreshTPRow(PositionRow &row,const int direction)
 {
-   if(!SelectManagedTicket(row.id) ||
+   if(!SelectManagedTicket(row.id) || !row.identifier ||
+      (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=row.identifier ||
       PositionGetInteger(POSITION_TYPE)!=(direction>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL) ||
-      MathAbs(PositionGetDouble(POSITION_VOLUME)-row.vol)>1e-8 ||
+      !SameBrokerVolume(PositionGetDouble(POSITION_VOLUME),row.vol) ||
       MathAbs(PositionGetDouble(POSITION_PRICE_OPEN)-row.open)>_Point*1e-6) return false;
    row.stop=PositionGetDouble(POSITION_SL);row.target=PositionGetDouble(POSITION_TP);
    row.swap=PositionGetDouble(POSITION_SWAP);
@@ -280,7 +281,8 @@ void ApplyTakeProfitTargets()
       if(!ProfitableTPBasket(rows,plans,total)) break;
       if(decision==3){plans[i].state=1;same++;continue;}
       // Never replace a counterpart protection changed after the last snapshot.
-      if(!UnchangedProtection(rows[i].id,direction,rows[i].vol,plans[i].sl,plans[i].oldTP))
+      if(!UnchangedProtection(rows[i].id,direction,rows[i].vol,plans[i].sl,plans[i].oldTP) ||
+         (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=rows[i].identifier)
       {ExcludeTPPlan(plans[i],0,blocked,skipped,unknown);continue;}
       if(!trade.PositionModify(rows[i].id,plans[i].sl,plans[i].level) || !TradeResultCompleted())
       {
@@ -371,7 +373,8 @@ bool SelectClosePosition(const PositionRow &row)
 }
 bool RefreshCloseProjection(PositionRow &row)
 {
-   if(!KnownCloseProjection(row) || !ReadOpeningCost(row) || !SelectClosePosition(row) ||
+   if(!KnownCloseProjection(row) || !OpeningCostForRemainder(row.identifier,tradeSide>0,row.vol,row.cost) ||
+      !SelectClosePosition(row) ||
       !SameBrokerVolume(PositionGetDouble(POSITION_VOLUME),row.vol))return false;
    row.swap=PositionGetDouble(POSITION_SWAP);
    row.gross=PositionGetDouble(POSITION_PROFIT);
@@ -509,31 +512,32 @@ int RecoverInitialRisk(const ulong identifier,const int direction,const double c
    long orderState=0;
    if(!HistoryOrderGetInteger(identifier,ORDER_STATE,orderState) ||
       (orderState!=ORDER_STATE_FILLED && orderState!=ORDER_STATE_CANCELED && orderState!=ORDER_STATE_EXPIRED)) return -1;
-   double sum=0,opened=0,closed=0,initialSL=0;
+   PositionVolumeBalance balance={};
+   CompensatedSum weighted={};
+   double initialSL=-1;
+   int count=HistoryDealsTotal();
    double tick=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE);
    if(tick<=0) return -1;
-   for(int i=0;i<HistoryDealsTotal();i++)
+   for(int i=0;i<count;i++)
    {
       ulong deal=HistoryDealGetTicket(i);
-      if(!deal) return -1;
-      long type=HistoryDealGetInteger(deal,DEAL_TYPE);
+      long type=0,kind=0;
+      if(!deal || !HistoryDealGetInteger(deal,DEAL_TYPE,type))return -1;
       if(type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL) continue;
       if((ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID)!=identifier ||
-         HistoryDealGetString(deal,DEAL_SYMBOL)!=_Symbol) return -1;
+         HistoryDealGetString(deal,DEAL_SYMBOL)!=_Symbol || !HistoryDealGetInteger(deal,DEAL_ENTRY,kind))return -1;
       double volume=HistoryDealGetDouble(deal,DEAL_VOLUME);
-      if(!MathIsValidNumber(volume) || volume<=0) return -1;
-      long kind=HistoryDealGetInteger(deal,DEAL_ENTRY);
-      if(kind==DEAL_ENTRY_OUT || kind==DEAL_ENTRY_OUT_BY){closed+=volume;continue;}
-      if(kind!=DEAL_ENTRY_IN || type!=(direction>0?DEAL_TYPE_BUY:DEAL_TYPE_SELL) ||
-         (ulong)HistoryDealGetInteger(deal,DEAL_ORDER)!=identifier) return -1;
+      if(!balance.Add(type,kind,direction>0,volume))return -1;
+      if(kind!=DEAL_ENTRY_IN)continue;
+      if((ulong)HistoryDealGetInteger(deal,DEAL_ORDER)!=identifier)return -1;
       double price=0,sl=0;
       if(!HistoryDealGetDouble(deal,DEAL_PRICE,price) || !HistoryDealGetDouble(deal,DEAL_SL,sl) ||
          !MathIsValidNumber(price) || price<=0 || !MathIsValidNumber(sl) || sl<0) return -1;
-      if(opened>0 && MathAbs(sl-initialSL)>tick*1e-6) return -1;
-      initialSL=sl;opened+=volume;sum+=price*volume;
+      if(initialSL>=0 && MathAbs(sl-initialSL)>tick*1e-6) return -1;
+      initialSL=sl;weighted.Add(price*volume);
    }
-   if(opened<=0 || MathAbs(opened-closed-currentVolume)>1e-7) return -1;
-   entry=sum/opened;
+   if(HistoryDealsTotal()!=count || !balance.Matches(currentVolume))return -1;
+   entry=weighted.Value()/balance.entered.Value();
    if(!MathIsValidNumber(entry) || MathAbs(entry-currentEntry)>tick+1e-9) return -1;
    if(initialSL==0) return 0;
    distance=direction*(entry-initialSL);

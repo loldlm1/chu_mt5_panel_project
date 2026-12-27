@@ -170,37 +170,40 @@ bool SameEntryOrder(const BrokerEntryOrder &a,const BrokerEntryOrder &b)
    return a.linked==b.linked && a.state==b.state && a.setup==b.setup &&
       SameBrokerVolume(a.initial,b.initial) && SameBrokerVolume(a.remaining,b.remaining);
 }
+// A failed integer getter can look like BUY or IN because both are
+// zero-valued. Never infer a trade direction from the default value.
+bool BrokerEntrySide(const ulong deal,const bool buy)
+{
+   long type=0,kind=0;
+   return HistoryDealGetInteger(deal,DEAL_TYPE,type) && type==(buy?DEAL_TYPE_BUY:DEAL_TYPE_SELL) &&
+          HistoryDealGetInteger(deal,DEAL_ENTRY,kind) && kind==DEAL_ENTRY_IN;
+}
 // A smaller live volume can reflect a genuine reduction. Verify the
 // difference from this position's exits before accepting it or a closure.
 bool BrokerPositionBalance(const ulong order,const ulong identifier,const double expected,const double live,const bool buy)
 {
-   if(!HistorySelectByPosition(identifier) || HistoryDealsTotal()>GUARDIAN_MAX_HISTORY)return false;
-   double exited=0,entered=0,inCorrection=0,outCorrection=0;
-   for(int i=0;i<HistoryDealsTotal();i++)
+   if(!identifier || !HistorySelectByPosition(identifier))return false;
+   int count=HistoryDealsTotal();
+   if(count<=0 || count>GUARDIAN_MAX_HISTORY)return false;
+   PositionVolumeBalance balance={};
+   for(int i=0;i<count;i++)
    {
-      ulong t=HistoryDealGetTicket(i);long entry=HistoryDealGetInteger(t,DEAL_ENTRY),type=HistoryDealGetInteger(t,DEAL_TYPE);
-      if(t==0)return false;
+      ulong deal=HistoryDealGetTicket(i);
+      long type=0,kind=0;
+      if(!deal || !HistoryDealGetInteger(deal,DEAL_TYPE,type))return false;
       if(type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL)continue;
-      double volume=HistoryDealGetDouble(t,DEAL_VOLUME);
-      if(!MathIsValidNumber(volume) || volume<=0)return false;
-      if((ulong)HistoryDealGetInteger(t,DEAL_POSITION_ID)!=identifier)return false;
-      if(order!=0 && (type==DEAL_TYPE_BUY)!=(entry==DEAL_ENTRY_IN?buy:!buy))return false;
-      if(entry==DEAL_ENTRY_IN)
-      {
-         if(order!=0 && (ulong)HistoryDealGetInteger(t,DEAL_ORDER)!=order)return false;
-         AddBrokerVolume(volume,entered,inCorrection);
-      }
-      else if(entry==DEAL_ENTRY_OUT || entry==DEAL_ENTRY_OUT_BY)AddBrokerVolume(volume,exited,outCorrection);
-      else return false;
-      if(exited>entered && !SameBrokerVolume(entered,exited))return false;
+      if(!HistoryDealGetInteger(deal,DEAL_ENTRY,kind) ||
+         (ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID)!=identifier ||
+         !balance.Add(type,kind,buy,HistoryDealGetDouble(deal,DEAL_VOLUME)))return false;
+      if(order!=0 && kind==DEAL_ENTRY_IN && (ulong)HistoryDealGetInteger(deal,DEAL_ORDER)!=order)return false;
    }
-   return entered>0 && (order==0 || SameBrokerVolume(entered,expected)) && SameBrokerVolume(entered,exited+live);
+   return HistoryDealsTotal()==count && balance.Matches(live) &&
+      (order==0 || SameBrokerVolume(balance.entered.Value(),expected));
 }
 bool BrokerPositionVolume(const ulong order,const ulong identifier,const double entered,const double live,const bool buy)
 {
-   if(!MathIsValidNumber(live) || live<=0)return false;
-   if(SameBrokerVolume(live,entered))return true;
-   return live<entered && BrokerPositionBalance(order,identifier,entered,live,buy);
+   // An apparently exact live size can still contradict a visible exit.
+   return MathIsValidNumber(live) && live>0 && BrokerPositionBalance(order,identifier,entered,live,buy);
 }
 bool GuardianPositionObserved(const ulong identifier,const GuardianReservation &r,
                               const ulong order=0,const double entered=0)
@@ -273,9 +276,8 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
    {
       ulong t=HistoryDealGetTicket(i);if(t==0)return false;
       if((ulong)HistoryDealGetInteger(t,DEAL_ORDER)!=order)continue;
-      if(HistoryDealGetInteger(t,DEAL_ENTRY)!=DEAL_ENTRY_IN || (ulong)HistoryDealGetInteger(t,DEAL_MAGIC)!=r.magic ||
-         HistoryDealGetInteger(t,DEAL_TYPE)!=(JournalBuyOrder((ENUM_ORDER_TYPE)r.type)?DEAL_TYPE_BUY:DEAL_TYPE_SELL) ||
-         HistoryDealGetString(t,DEAL_SYMBOL)!=r.symbol)return false;
+      if(!BrokerEntrySide(t,JournalBuyOrder((ENUM_ORDER_TYPE)r.type)) ||
+         (ulong)HistoryDealGetInteger(t,DEAL_MAGIC)!=r.magic || HistoryDealGetString(t,DEAL_SYMBOL)!=r.symbol)return false;
       double v=HistoryDealGetDouble(t,DEAL_VOLUME);ulong identifier=(ulong)HistoryDealGetInteger(t,DEAL_POSITION_ID);
       if(!MathIsValidNumber(v) || v<=0 || !BrokerPositionLink(linked,identifier))return false;
       int n=ArraySize(deals);if(ArrayResize(deals,n+1)!=n+1)return false;
@@ -430,7 +432,7 @@ bool GuardianNewRisk(const MqlTradeRequest &request,double &risk,double &realize
       if(!GuardianQuote(request.symbol,quote) || (buy?request.sl>=quote.bid:request.sl<=quote.ask) ||
          !GuardianMoneyRisk(request.symbol,buy,request.volume,request.price,request.sl,realized) ||
          !GuardianMoneyRisk(request.symbol,buy,request.volume,buy?quote.bid:quote.ask,request.sl,equity) ||
-         !GuardianPositionFees((ulong)PositionGetInteger(POSITION_IDENTIFIER),request.volume,cost) || !MathIsValidNumber(swap))return false;
+         !GuardianPositionFees((ulong)PositionGetInteger(POSITION_IDENTIFIER),buy,request.volume,cost) || !MathIsValidNumber(swap))return false;
       realized+=MathMax(0,-swap);risk=MathMax(realized,equity)+cost;return MathIsValidNumber(risk);
    }
    if(!GuardianEntryRisk(request,risk))return false;
@@ -632,12 +634,6 @@ void GuardianFinish(GuardianAttempt &a,const bool sent,const MqlTradeResult &res
          GuardianDeferAudit("storage",a.lease.device,a.lease.policy);
    }
    GuardianRelease(a);
-}
-bool SameBrokerVolume(const double a,const double b)
-{
-   // Allow binary roundoff only, never an entire 8-decimal volume step.
-   return MathIsValidNumber(a) && MathIsValidNumber(b) &&
-      MathAbs(a-b)<=MathMin(1e-10,4*DBL_EPSILON*MathMax(MathAbs(a),MathAbs(b)));
 }
 bool GuardianReplacementCancelled(const ulong ticket,const double volume)
 {

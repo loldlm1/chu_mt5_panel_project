@@ -14,18 +14,7 @@ bool EstimateOrderProfit(double open,double end,double lots,double &result)
    return OrderCalcProfit(SelectedOrderDirection(),_Symbol,lots,open,end,result);
 }
 struct PositionRow {ulong id,identifier; double open,vol,stop,target,swap,cost,gross,floatPL; bool costKnown;};
-// Keep low bits through split fills, including credits offsetting charges.
-struct CompensatedSum
-{
-   double sum,correction;
-   void Add(const double amount)
-   {
-      double next=sum+amount;
-      correction+=MathAbs(sum)>=MathAbs(amount)?(sum-next)+amount:(amount-next)+sum;
-      sum=next;
-   }
-   double Value() const {return sum+correction;}
-};
+#include "PositionHistory.mqh"
 // Fold gross, swap and the allocated opening cost the same way for cached
 // rows, freshly selected positions and projections.
 double PositionNet(const double gross,const double swap,const double cost)
@@ -57,29 +46,6 @@ int ResolveBEActivationSide(const int selected)
       if(buys && sells) return selected;
    }
    return buys?1:sells?-1:0;
-}
-bool ReadOpeningCost(PositionRow &row)
-{
-   if(!row.identifier || !HistorySelectByPosition(row.identifier))return false;
-   CompensatedSum volume={},fees={};
-   bool feeKnown=true;
-   for(int j=0;j<HistoryDealsTotal();j++)
-   {
-      ulong deal=HistoryDealGetTicket(j);
-      if(!deal){feeKnown=false;continue;}
-      long entryKind=0;
-      if(!HistoryDealGetInteger(deal,DEAL_ENTRY,entryKind)){feeKnown=false;continue;}
-      if(entryKind!=DEAL_ENTRY_IN) continue;
-      double v=0,commission=0,fee=0;
-      if(!HistoryDealGetDouble(deal,DEAL_VOLUME,v) || !HistoryDealGetDouble(deal,DEAL_COMMISSION,commission) ||
-         !HistoryDealGetDouble(deal,DEAL_FEE,fee) || !MathIsValidNumber(v) || v<=0 ||
-         !MathIsValidNumber(commission) || !MathIsValidNumber(fee)){feeKnown=false;continue;}
-      volume.Add(v);fees.Add(commission);fees.Add(fee);
-   }
-   double inVolume=volume.Value();
-   if(inVolume>0) row.cost=fees.Value()*(row.vol/inVolume);
-   return feeKnown && inVolume>0 && inVolume+1e-8>=row.vol &&
-      MathIsValidNumber(inVolume) && MathIsValidNumber(row.cost);
 }
 int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool useUiCache=false)
 {
@@ -119,14 +85,14 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
       {
          for(int k=0;k<ArraySize(uiFeeCache);k++) if(uiFeeCache[k].id==rows[i].id){cached=k;break;}
          if(cached>=0 && uiFeeCache[cached].identifier==identifier &&
-            MathAbs(uiFeeCache[cached].volume-rows[i].vol)<1e-8 &&
+            SameBrokerVolume(uiFeeCache[cached].volume,rows[i].vol) &&
             GetTickCount64()-uiFeeCache[cached].refreshed<5000)
          {
             rows[i].cost=uiFeeCache[cached].cost;rows[i].costKnown=true;
             continue;
          }
       }
-      rows[i].costKnown=ReadOpeningCost(rows[i]);
+      rows[i].costKnown=OpeningCostForRemainder(identifier,direction>0,rows[i].vol,rows[i].cost);
       if(useUiCache && rows[i].costKnown)
       {
          if(cached<0){cached=ArraySize(uiFeeCache);ArrayResize(uiFeeCache,cached+1);}

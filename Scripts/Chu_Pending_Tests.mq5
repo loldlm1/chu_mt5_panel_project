@@ -62,7 +62,7 @@ enum PartialReply { NONE_PARTIAL, VERIFIED_FILL, MISSING_STOP, NO_FILL_ID, WRONG
                     MARKET_HISTORY, UNRELATED_HISTORY, PENDING_HISTORY, REJECTED_HISTORY,
                     WRONG_LINK, NO_LINK, EXCESS_POSITION, REDUCED_POSITION, MISSING_EXIT, DONE_LINK,
                     LINK_CHANGES, REMAINDER_VANISHES, STOP_REMOVED, PLACED_LINK, PLACED_NEW_LINK, DONE_REPORTED_SHORT,
-                    PARTIAL_FULL, PLACED_FULL, PARTIAL_ON_READ, LATE_STOP_LINK, CANCELLED_PARTIAL, OVER_REPORTED, PLACED_VOLUME, SHORT_VOLUME };
+                    PARTIAL_FULL, PLACED_FULL, PARTIAL_ON_READ, LATE_STOP_LINK, CANCELLED_PARTIAL, OVER_REPORTED, PLACED_VOLUME, SHORT_VOLUME, CONTRADICTORY_EXIT, UNREADABLE_ENTRY };
 PartialReply partialReply=NONE_PARTIAL;
 bool Unfilled()
 {
@@ -73,6 +73,7 @@ bool EditingRemainder()
 {return editReply==PARTIAL_EDIT || editReply==PARTIAL_SL_EDIT || editReply==PARTIAL_LINK_EDIT;}
 bool Active(const ulong ticket){return (converting && ticket==42 && !deleted) || (ticket==43 && replacementLive);}
 int remainderReads=0;
+long setupSecond=1000,fillMillis=1000000;
 bool FixtureSelect(const ulong ticket)
 {
    if(ticket==43 && ++remainderReads>1 && partialReply==REMAINDER_VANISHES)return false;
@@ -80,6 +81,7 @@ bool FixtureSelect(const ulong ticket)
 }
 long OrderValue(const ENUM_ORDER_PROPERTY_INTEGER key)
 {
+   if(key==ORDER_TIME_SETUP)return replacementLive?setupSecond:900;
    if(EditingRemainder())
    {
       if(key==ORDER_POSITION_ID)return fixtureModified && editReply==PARTIAL_LINK_EDIT?78:77;
@@ -140,6 +142,7 @@ long HistoryValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key)
 {
    if(ticket==43)
    {
+      if(key==ORDER_TIME_SETUP)return setupSecond;
       if(key==ORDER_MAGIC)return partialReply==UNRELATED_HISTORY?(long)Magic+1:(long)Magic;
       if(key==ORDER_POSITION_ID)return partialReply==DONE_LINK?78:77;
       if(key==ORDER_TYPE && partialReply==CANCELLED_PARTIAL)return editSide>0?ORDER_TYPE_BUY_LIMIT:ORDER_TYPE_SELL_LIMIT;
@@ -155,8 +158,8 @@ double HistoryAmount(const ulong ticket,const ENUM_ORDER_PROPERTY_DOUBLE key)
    if(ticket==42)return afterDelete;
    return partialReply==CANCELLED_PARTIAL?0.02:0;
 }
-bool FillHistory(const ulong identifier){return identifier==77 && partialReply==REDUCED_POSITION;}
-int HistoryCount(){return 2;}
+bool FillHistory(const ulong identifier){return identifier==77 && partialReply!=MISSING_EXIT;}
+int HistoryCount(){return partialReply==REDUCED_POSITION || partialReply==CONTRADICTORY_EXIT?2:1;}
 ulong HistoryTicket(const int index){return 101+index;}
 #define HistorySelectByPosition FillHistory
 #define HistoryDealsTotal HistoryCount
@@ -205,12 +208,19 @@ bool FillAvailable(const ulong ticket)
 {return ticket==101 && partialReply!=UNSEEN_FILL && (partialReply!=FILL_DISAPPEARS || ++fillReads==1);}
 long FillValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
 {
+   if(key==DEAL_TIME_MSC)return fillMillis;
    if(key==DEAL_POSITION_ID)return 77;
    if(key==DEAL_ORDER)return ticket==102 || partialReply==WRONG_ORDER || partialReply==DONE_CONFLICT?44:43;
    if(key==DEAL_MAGIC)return (long)Magic;
    if(key==DEAL_TYPE)return (editSide<0)!=(partialReply==WRONG_FILL_SIDE || ticket==102)?DEAL_TYPE_SELL:DEAL_TYPE_BUY;
    if(key==DEAL_ENTRY)return ticket==102?DEAL_ENTRY_OUT:DEAL_ENTRY_IN;
    return 0;
+}
+bool FillValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key,long &value)
+{
+   if(partialReply==UNREADABLE_ENTRY && key==DEAL_ENTRY)return false;
+   value=FillValue(ticket,key);
+   return true;
 }
 double FillAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
 {
@@ -281,6 +291,8 @@ bool FixtureTrade::OrderDelete(const ulong ticket)
    if(rollover==AT_DELETE)fixtureUTC=(datetime)chuClaims.expires;
    return true;
 }
+datetime BrokerSecond(){return 1000;}
+#define TimeCurrent BrokerSecond
 #define HistoryDealSelect FillAvailable
 #define HistoryDealGetString FillText
 #define PositionsTotal OpenFills
@@ -294,6 +306,7 @@ bool FixtureTrade::OrderDelete(const ulong ticket)
 #define SymbolInfoTick Quote
 #define ReadBrokerRules FixtureRules
 #include "../Experts/ChuSniper/Orders.mqh"
+#undef TimeCurrent
 #undef OrderSelect
 #undef OrderGetInteger
 #undef OrderGetDouble
@@ -549,6 +562,15 @@ void OnStart()
    for(int path=0;path<2;path++)
    {
       bool replace=path==1;
+      setupSecond=900;
+      CheckPendingReply(NONE_PARTIAL,"SL/TP no verificado",replace);
+      CheckPendingReply(NONE_PARTIAL,"SL/TP no verificado",replace,true);
+      CheckPendingReply(VERIFIED_FILL,"SL/TP no verificado",replace);
+      setupSecond=0;
+      CheckPendingReply(NONE_PARTIAL,"SL/TP no verificado",replace);
+      setupSecond=1000;fillMillis=999999;
+      CheckPendingReply(DONE_DEAL,"SL/TP no verificado",replace);
+      fillMillis=1000000;
       CheckPendingReply(VERIFIED_FILL,"SL/TP verificado",replace);
       CheckPendingReply(MISSING_STOP,"ALERTA:",replace);
       CheckPendingReply(MISSING_REMAINDER_STOP,"ALERTA:",replace);
@@ -575,6 +597,9 @@ void OnStart()
       CheckPendingReply(EXCESS_POSITION,"SL/TP no verificado",replace);
       CheckPendingReply(REDUCED_POSITION,"SL/TP verificado",replace);
       CheckPendingReply(MISSING_EXIT,"SL/TP no verificado",replace);
+      CheckPendingReply(UNREADABLE_ENTRY,"SL/TP no verificado",replace);
+      CheckPendingReply(CONTRADICTORY_EXIT,"SL/TP no verificado",replace);
+      CheckPendingReply(CONTRADICTORY_EXIT,"SL/TP no verificado",replace,true);
       CheckPendingReply(DONE_LINK,"SL/TP no verificado",replace);
       CheckPendingReply(LINK_CHANGES,"SL/TP no verificado",replace);
       CheckPendingReply(REMAINDER_VANISHES,"SL/TP no verificado",replace);

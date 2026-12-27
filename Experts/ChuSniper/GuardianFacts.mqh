@@ -1,6 +1,7 @@
 #ifndef CSM_GUARDIAN_FACTS
 #define CSM_GUARDIAN_FACTS
 #include "GuardianClient.mqh"
+#include "PositionHistory.mqh"
 // Account-wide facts. The Manager's chart/magic filters only determine the
 // candidate idea, never which existing exposure consumes the account budget.
 #define GUARDIAN_MAX_INVENTORY 2048
@@ -55,24 +56,9 @@ bool GuardianEntryRisk(const MqlTradeRequest &request,double &risk)
    }
    return GuardianMoneyRisk(request.symbol,buy,request.volume,entry,request.sl,risk);
 }
-bool GuardianPositionFees(const ulong identifier,const double volume,double &cost)
+bool GuardianPositionFees(const ulong identifier,const bool buy,const double volume,double &cost)
 {
-   cost=0;
-   if(identifier==0 || !HistorySelectByPosition(identifier) || HistoryDealsTotal()>GUARDIAN_MAX_HISTORY)return false;
-   double entered=0;
-   for(int i=0;i<HistoryDealsTotal();i++)
-   {
-      ulong t=HistoryDealGetTicket(i);long entry=0,type=0;double v=0,commission=0,fee=0;
-      if(t==0 || !HistoryDealGetInteger(t,DEAL_ENTRY,entry) || !HistoryDealGetInteger(t,DEAL_TYPE,type))return false;
-      if(type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL)continue;
-      if(entry!=DEAL_ENTRY_IN)continue;
-      if(!HistoryDealGetDouble(t,DEAL_VOLUME,v) || !HistoryDealGetDouble(t,DEAL_COMMISSION,commission) ||
-         !HistoryDealGetDouble(t,DEAL_FEE,fee) || !MathIsValidNumber(v) || v<=0 ||
-         !MathIsValidNumber(commission) || !MathIsValidNumber(fee))return false;
-      entered+=v;cost+=MathMax(0,-commission)+MathMax(0,-fee);
-   }
-   if(entered<=0 || entered+1e-8<volume)return false;
-   cost*=volume/entered;return MathIsValidNumber(cost);
+   return OpeningCostForRemainder(identifier,buy,volume,cost,OPENING_CHARGES_ONLY,GUARDIAN_MAX_HISTORY);
 }
 bool GuardianReadPosition(const ulong ticket,GuardianExposure &row)
 {
@@ -88,7 +74,7 @@ bool GuardianReadPosition(const ulong ticket,GuardianExposure &row)
    MqlTick quote;
    if(!GuardianQuote(row.symbol,quote) || (row.buy?row.stop>=quote.bid:row.stop<=quote.ask) ||
       !GuardianMoneyRisk(row.symbol,row.buy,row.volume,row.buy?quote.bid:quote.ask,row.stop,currentRisk) ||
-      !GuardianPositionFees(row.identifier,row.volume,cost))return false;
+      !GuardianPositionFees(row.identifier,row.buy,row.volume,cost))return false;
    row.idea=JournalPositionIdea(row.identifier);
    row.realizedRisk=openingRisk+MathMax(0,-swap);row.equityRisk=currentRisk;
    row.risk=MathMax(row.realizedRisk,row.equityRisk)+cost;

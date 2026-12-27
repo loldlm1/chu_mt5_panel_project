@@ -14,6 +14,7 @@ bool ProjectedProfit(ENUM_ORDER_TYPE side,string symbol,double volume,double ent
 }
 // A synthetic open position exercises the real collector and fee allocation.
 int openingFills=0;
+bool reducedPosition=false,lateEntry=false;
 double openingFee=0;
 bool collectingPair=false;
 int scopeSize=-1;
@@ -50,6 +51,30 @@ ulong OpenTicket(const int i){return i<OpenCount() && SelectTicket(i+1)?i+1:0;}
 string exitFolder;
 string FixtureRoot(){return exitFolder;}
 #define GuardianAccountRoot FixtureRoot
+#include "../Experts/ChuSniper/GuardianClient.mqh"
+// The inventory sees the same paper holding and history as the collector.
+bool InventoryQuote(const string symbol,MqlTick &q)
+{
+   q.bid=100;q.ask=100;q.time=TimeTradeServer();
+   return symbol==_Symbol;
+}
+#define PositionsTotal OpenCount
+#define PositionGetTicket OpenTicket
+#define PositionSelectByTicket SelectTicket
+#define PositionGetInteger PositionValue
+#define PositionGetDouble PositionAmount
+#define PositionGetString PositionText
+#define SymbolInfoTick InventoryQuote
+#define OrderCalcProfit ProjectedProfit
+#include "../Experts/ChuSniper/GuardianFacts.mqh"
+#undef OrderCalcProfit
+#undef SymbolInfoTick
+#undef PositionsTotal
+#undef PositionGetTicket
+#undef PositionSelectByTicket
+#undef PositionGetInteger
+#undef PositionGetDouble
+#undef PositionGetString
 #include "../Experts/ChuSniper/GuardianOrders.mqh"
 #undef GuardianAccountRoot
 #include "../Experts/ChuSniper/Orders.mqh"
@@ -150,6 +175,9 @@ long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 }
 double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
 {
+   if(reducedPosition && key==POSITION_PROFIT)return 1;
+   if(reducedPosition && key==POSITION_SL)return 100-30*tradeSide;
+   if(reducedPosition && key==POSITION_TP)return 100+25*tradeSide;
    if(OffsetPair())
    {
       if(key==POSITION_VOLUME)return SplitPair() && First()?0.02:0.01;
@@ -185,19 +213,30 @@ bool SelectPositionHistory(const ulong key)
    entryHistory=key-500==lastClosed && !collectingPair && !openingFills?0:key-500;
    return entryHistory!=0 || key==currentPosition+500;
 }
-bool SelectDeal(const ulong ticket){return ticket==recorder.ResultDeal();}
+bool SelectDeal(const ulong ticket){entryHistory=0;return ticket==recorder.ResultDeal();}
 int DealCount()
 {
    if(openingFills)return openingFills;
+   if(entryHistory && reducedPosition)return lateEntry?2:3;
    if(entryHistory)return 1;
    if(OffsetPair())return First() && SplitPair()?2:1;
    if(SplitExits() && First())return 1000;
    return !Split() || scenario=="short"?1:2;
 }
-ulong DealAt(const int i){return (First()?11:currentPosition*1000+1)+i;}
+ulong DealAt(const int i)
+{
+   if(entryHistory && reducedPosition)return i==0?81:i==1 && !lateEntry?82:83;
+   return (First()?11:currentPosition*1000+1)+i;
+}
 long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
 {
-   if(entryHistory && key==DEAL_ENTRY)return DEAL_ENTRY_IN;
+   if(entryHistory && key==DEAL_POSITION_ID)return (long)entryHistory+500;
+   if(entryHistory && !(reducedPosition && ticket==83))
+   {
+      if(key==DEAL_ORDER)return (long)entryHistory+500;
+      if(key==DEAL_ENTRY)return DEAL_ENTRY_IN;
+      if(key==DEAL_TYPE)return tradeSide>0?DEAL_TYPE_BUY:DEAL_TYPE_SELL;
+   }
    if(key==DEAL_ORDER)return ticket==12 && scenario=="unrelated order"?77:(long)currentPosition*100;
    if(key==DEAL_POSITION_ID)return ticket==12 && scenario=="wrong position"?22:(long)currentPosition+500;
    if(key==DEAL_TYPE)return tradeSide>0?DEAL_TYPE_SELL:DEAL_TYPE_BUY;
@@ -208,6 +247,14 @@ bool DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key,long &val
 string DealText(const ulong ticket,const ENUM_DEAL_PROPERTY_STRING key){return _Symbol;}
 double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
 {
+   if(entryHistory && reducedPosition)
+   {
+      if(key==DEAL_VOLUME)return ticket==83 && scenario=="excess exit"?0.10000001:0.10;
+      if(key==DEAL_PRICE)return 100;
+      if(key==DEAL_SL)return 100-4*tradeSide;
+      if(key==DEAL_FEE && ticket==82)return -4;
+      return 0;
+   }
    if(OffsetPair())
    {
       if(entryHistory)
@@ -285,17 +332,18 @@ bool OrderValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key,long &v
 bool Quote(const string symbol,MqlTick &q)
 {
    q.bid=105;q.ask=105.02;q.time_msc=1;
+   if(reducedPosition && tradeSide<0){q.ask=95;q.bid=94.98;}
    if(scenario=="moving SL")currentStop+=0.01;
    return symbol==_Symbol;
 }
 int PositionsForSide(PositionRow &rows[],const int direction,const bool cached=false)
 {
-   if(openingFills)return CollectManagedPositionsForSide(rows,direction,cached);
+   if(openingFills || reducedPosition)return CollectManagedPositionsForSide(rows,direction,cached);
    int n=targetCount>0?targetCount:1;
    ArrayResize(rows,n);
    for(int i=0;i<n;i++)
    {
-      rows[i].id=i+1;rows[i].open=targetCount>0?targetEntries[i]:100;rows[i].vol=0.1;
+      rows[i].id=i+1;rows[i].identifier=i+501;rows[i].open=targetCount>0?targetEntries[i]:100;rows[i].vol=0.1;
       rows[i].stop=currentStop;rows[i].target=currentTarget;
       rows[i].cost=currentCost;rows[i].swap=currentSwap;rows[i].costKnown=true;
    }
@@ -328,6 +376,8 @@ bool Prepare(const MqlTradeRequest &request,GuardianAttempt &a)
 #define TradeResultCompleted SimulatedCompletion
 #define CollectManagedPositions Basket
 #define CollectManagedPositionsForSide PositionsForSide
+#define PositionsTotal OpenCount
+#define PositionGetTicket OpenTicket
 #define PositionSelectByTicket SelectTicket
 #define PositionGetInteger PositionValue
 #define PositionGetDouble PositionAmount
@@ -349,6 +399,8 @@ bool Prepare(const MqlTradeRequest &request,GuardianAttempt &a)
 #undef TradeResultCompleted
 #undef CollectManagedPositions
 #undef CollectManagedPositionsForSide
+#undef PositionsTotal
+#undef PositionGetTicket
 #undef PositionSelectByTicket
 #undef PositionGetInteger
 #undef PositionGetDouble
@@ -490,6 +542,62 @@ void CheckShortfall(const int direction,const string name,const bool percent,con
    Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ",name,percent?" percentage":" money"," requests=",requests," ",csmPanelStatus);
    percentTargetMode=false;
 }
+// Two 0.10 entries (fees 0 and -4), one 0.10 exit. Missing only the
+// second entry leaves no volume to explain the remaining live position.
+void CheckReducedPosition(const int direction)
+{
+   scenario="reduced";tradeSide=direction;scopeSize=1;groupMode=false;
+   reducedPosition=lateEntry=true;lastClosed=0;requests=0;
+   savedAmountText="1";percentTargetMode=false;
+   CloseManagedPositions(false);
+   bool held=requests==0;
+   savedAmountText="100";percentTargetMode=true;
+   CloseManagedPositions(false);
+   held=held && requests==0;
+   CloseManagedPositions(true);CloseManagedPositions(true);
+   bool ok=held && requests==1 && lastClosed==1 && StringFind(csmPanelStatus,"sin confirmar")>=0;
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ","delayed opening fill blocks targets but permits explicit close");
+   lastClosed=0;requests=0;lateEntry=false;
+   PositionRow rows[];
+   bool restored=CollectManagedPositions(rows)==1 && rows[0].costKnown && rows[0].cost==-2 && rows[0].floatPL==-1;
+   CloseManagedPositions(false);
+   ok=restored && requests==0;
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ","restored opening fill allocates costs after exit");
+   unitContract=true;lateEntry=true;takeProfitShown=true;takeProfitSide=direction;
+   takeProfitPrice=100+10*direction;
+   ApplyTakeProfitTargets();
+   bool paused=requests==0 && StringFind(csmPanelStatus,"desconocida")>=0;
+   lateEntry=false;
+   ApplyTakeProfitTargets();
+   ok=paused && requests==0 && StringFind(csmPanelStatus,"no positiva")>=0;
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ","TP requires verified positive net after exit");
+   takeProfitShown=false;
+   // At 0.10 lots, opening and current stop risk are both 3 before
+   // fees. The restored charge of 2 raises total existing risk to 5.
+   lateEntry=true;
+   GuardianExposure inventory[];string fingerprint;
+   bool unknown=!GuardianInventory(inventory,fingerprint);
+   lateEntry=false;
+   ok=unknown && GuardianInventory(inventory,fingerprint) && ArraySize(inventory)==1 && inventory[0].risk==5;
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ","Guardian waits for complete opening charges after exit");
+   trailingMode=1;scenario="excess exit";requests=0;
+   ArrayResize(initialRiskCache,0);
+   UpdateTrailingStops();
+   paused=requests==0 && trailingUnknown==1;
+   scenario="reduced";
+   ArrayResize(initialRiskCache,0);
+   UpdateTrailingStops();
+   ok=paused && trailingUnknown==0 && requests==1 && lastModified==1;
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ","1R waits for consistent exit volume");
+   trailingMode=0;
+   ArrayResize(trailingPositionTickets,0);ArrayResize(favorablePrices,0);ArrayResize(trailingRetryAfter,0);
+   scopeSize=-1;unitContract=reducedPosition=percentTargetMode=false;groupMode=true;
+}
 void OnStart()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
@@ -580,6 +688,7 @@ void OnStart()
    CheckMixed("basket","5",true,2,"Neto 10.00");
    for(int side=-1;side<=1;side+=2)
    {
+      CheckReducedPosition(side);
       CheckCloseScope(side,false);
       CheckCloseScope(side,true);
       CheckShortfall(side,"shortfall unknown",false,1);

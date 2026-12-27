@@ -111,7 +111,7 @@ class ConnectorSourceTests(unittest.TestCase):
         # Restore their original text before checking the trade path digest.
         for start, end, digest, previous in (
             ('// Judge each matched leg on its own.', 'bool SendProtectedEntry(',
-             '9bc07af2018e58a037f65131a1e26a9c63504581', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
+             '9627c2414c46bb59356e7e7dee25b840e960c311', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
 {
    if(result.deal>0 && HistoryDealSelect(result.deal))
    {
@@ -136,7 +136,7 @@ class ConnectorSourceTests(unittest.TestCase):
                           result.retcode==TRADE_RETCODE_PLACED);
 '''),
             ('   MqlTradeResult observed={};bool partial=false;', '   else if(protection==-2)',
-             '99aac04e495fcb5c5fc93a527e3cdd415f4ecd9a', '''   int protection=VerifyEntryProtection(request,result);
+             '6c44589741d485c71937d142302441cae0d17048', '''   int protection=VerifyEntryProtection(request,result);
    if(protection==-1) csmPanelStatus="ALERTA: broker sin SL/TP; revisa posicion!";
 '''),
             ('   else csmPanelStatus=caption+(', '   if(adjusted && protection>=0',
@@ -156,7 +156,7 @@ class ConnectorSourceTests(unittest.TestCase):
       }
 '''),
             ('   if(placed && EntryAccepted(', '         protection<0?"ALERTA: reemplazo',
-             'e14272b8093b51cab1dd42566be88ed646d2e885', '''   if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE))
+             '5b91efe0601283cf3a8422a9924c3ab942010b8e', '''   if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE))
    {
       ForgetPriceLevel(key);
       int protection=VerifyEntryProtection(request,result);
@@ -168,6 +168,12 @@ class ConnectorSourceTests(unittest.TestCase):
             last = orders.index(end, first)
             self.assertEqual(git_blob(orders[first:last]), digest)
             orders = orders[:first] + previous + orders[last:]
+        # Keep both clock samples immediately adjacent to their sends.
+        for result in ('sent', 'placed'):
+            send = f'   bool {result}=OrderSend(request,result);'
+            sampled = '   long brokerStart=(long)TimeCurrent();\n' + send
+            self.assertEqual(orders.count(sampled), 1)
+            orders = orders.replace(sampled, send)
         panel_hooks = [
             ('   }\n'
              '   // Report the raw reply. A returned ticket is not a verified association.\n'
