@@ -832,6 +832,10 @@ void CheckStatusWidth()
    CheckActionStatus(current,"Reemplazo parcial: SL/TP no verificado","parcial","no verificado");
    CheckActionStatus(current,"Reemplazo parcial: SL/TP verificado","parcial","verificado");
    CheckActionStatus(current,"Sell Limit parcial: SL/TP no verificado","parcial","no verificado");
+   CheckActionStatus(current,"compra a mercado parcial: SL/TP no verificado","parcial","no verificado");
+   CheckActionStatus(current,"SELL parcial: SL/TP no verificado | SL 1234 pts ajust.","parcial","no verificado");
+   CheckActionStatus(current,"ALERTA: parcial con fallo SL/TP","ALERTA: parcial","fallo SL/TP");
+   CheckActionStatus(reservation,"BUY parcial: SL/TP no verificado","reserva","parcial");
    CheckActionStatus(current,"Buy Stop parcial: SL/TP verificado","parcial","verificado");
    CheckRefusedEdit("BUY","amount","15");
    CheckRefusedEdit("SELL","points","25");

@@ -102,6 +102,41 @@ bool BrokerPositionLink(const ulong linked,const ulong identifier)
 {
    return identifier!=0 && (linked==0 || linked==identifier);
 }
+// Read the selected ticket without conflating a matching order with
+// evidence of its fills. Both immediate receipts and recovery recheck
+// this snapshot after inspecting the position and deal history.
+struct BrokerEntryOrder
+{
+   ulong linked;
+   long state,setup;
+   double initial,remaining;
+};
+bool ReadEntryOrder(const ulong order,const bool active,const string symbol,const ulong magic,
+                    const int type,BrokerEntryOrder &row)
+{
+   if(active)
+   {
+      if(OrderGetString(ORDER_SYMBOL)!=symbol || (ulong)OrderGetInteger(ORDER_MAGIC)!=magic ||
+         OrderGetInteger(ORDER_TYPE)!=type)return false;
+      row.linked=(ulong)OrderGetInteger(ORDER_POSITION_ID);
+      row.state=OrderGetInteger(ORDER_STATE);row.setup=OrderGetInteger(ORDER_TIME_SETUP);
+      row.initial=OrderGetDouble(ORDER_VOLUME_INITIAL);row.remaining=OrderGetDouble(ORDER_VOLUME_CURRENT);
+   }
+   else
+   {
+      if(HistoryOrderGetString(order,ORDER_SYMBOL)!=symbol || (ulong)HistoryOrderGetInteger(order,ORDER_MAGIC)!=magic ||
+         HistoryOrderGetInteger(order,ORDER_TYPE)!=type)return false;
+      row.linked=(ulong)HistoryOrderGetInteger(order,ORDER_POSITION_ID);
+      row.state=HistoryOrderGetInteger(order,ORDER_STATE);row.setup=HistoryOrderGetInteger(order,ORDER_TIME_SETUP);
+      row.initial=HistoryOrderGetDouble(order,ORDER_VOLUME_INITIAL);row.remaining=HistoryOrderGetDouble(order,ORDER_VOLUME_CURRENT);
+   }
+   return true;
+}
+bool SameEntryOrder(const BrokerEntryOrder &a,const BrokerEntryOrder &b)
+{
+   return a.linked==b.linked && a.state==b.state && a.setup==b.setup &&
+      SameBrokerVolume(a.initial,b.initial) && SameBrokerVolume(a.remaining,b.remaining);
+}
 // A smaller live volume can reflect a genuine reduction. Verify the
 // difference from this position's exits before accepting it or a closure.
 bool BrokerPositionBalance(const ulong order,const ulong identifier,const double expected,const double live,const bool buy)
@@ -164,22 +199,18 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
    ulong order=r.resultOrder;
    if(order==0 && r.resultDeal>0 && HistoryDealSelect(r.resultDeal))order=(ulong)HistoryDealGetInteger(r.resultDeal,DEAL_ORDER);
    if(order==0)return false;
-   ulong linked=0;
-   bool active=OrderSelect(order);long state=0,setup=0;double initial=0,remaining=0;
+   bool active=OrderSelect(order);
+   BrokerEntryOrder row;
+   if((!active && !HistoryOrderSelect(order)) || !ReadEntryOrder(order,active,r.symbol,r.magic,r.type,row))return false;
+   ulong linked=row.linked;
+   long state=row.state,setup=row.setup;
+   double initial=row.initial,remaining=row.remaining;
    if(active)
    {
-      linked=(ulong)OrderGetInteger(ORDER_POSITION_ID);
-      state=OrderGetInteger(ORDER_STATE);setup=OrderGetInteger(ORDER_TIME_SETUP);
-      initial=OrderGetDouble(ORDER_VOLUME_INITIAL);remaining=OrderGetDouble(ORDER_VOLUME_CURRENT);
       if(state!=ORDER_STATE_PLACED && state!=ORDER_STATE_PARTIAL)return false;
    }
    else
    {
-      if(!HistoryOrderSelect(order) || HistoryOrderGetString(order,ORDER_SYMBOL)!=r.symbol ||
-         (ulong)HistoryOrderGetInteger(order,ORDER_MAGIC)!=r.magic || HistoryOrderGetInteger(order,ORDER_TYPE)!=r.type)return false;
-      linked=(ulong)HistoryOrderGetInteger(order,ORDER_POSITION_ID);
-      state=HistoryOrderGetInteger(order,ORDER_STATE);setup=HistoryOrderGetInteger(order,ORDER_TIME_SETUP);
-      initial=HistoryOrderGetDouble(order,ORDER_VOLUME_INITIAL);remaining=HistoryOrderGetDouble(order,ORDER_VOLUME_CURRENT);
       if(state!=ORDER_STATE_FILLED && state!=ORDER_STATE_CANCELED && state!=ORDER_STATE_EXPIRED && state!=ORDER_STATE_REJECTED)return false;
       if(state==ORDER_STATE_FILLED && remaining!=0)return false;
    }
@@ -221,6 +252,9 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
       }
       AddBrokerVolume(v,positions[slot].entered,positions[slot].correction);
    }
+   // A nonzero link implies a fill even on a seemingly untouched ticket.
+   // Without its entry deal there is no position or closure to reconcile.
+   if(linked!=0 && ArraySize(deals)==0)return false;
    if(!responseSeen || !SameBrokerVolume(filled+remaining,initial))return false;
    if(r.action==TRADE_ACTION_DEAL && filled<=0 && state!=ORDER_STATE_REJECTED && state!=ORDER_STATE_CANCELED && state!=ORDER_STATE_EXPIRED)return false;
    if((r.state=="partial" || r.retcode==TRADE_RETCODE_DONE_PARTIAL) && filled<=0)return false;
@@ -235,17 +269,12 @@ bool GuardianEntryObserved(const GuardianReservation &r,const bool inferred=fals
       GuardianReservation current=r;
       if(!GuardianFindTaggedOrder(current) || current.resultOrder!=order)return false;
    }
+   BrokerEntryOrder latest;
+   if(!(active?OrderSelect(order):HistoryOrderSelect(order)) ||
+      !ReadEntryOrder(order,active,r.symbol,r.magic,r.type,latest) || !SameEntryOrder(row,latest))return false;
    if(active)
    {
-      // History and position reads can overlap the next fill. Check the
-      // same live snapshot and its protection again before mapping it.
-      if(!OrderSelect(order) || OrderGetInteger(ORDER_STATE)!=state || OrderGetInteger(ORDER_TIME_SETUP)!=setup ||
-         (ulong)OrderGetInteger(ORDER_POSITION_ID)!=linked ||
-         !SameBrokerVolume(OrderGetDouble(ORDER_VOLUME_INITIAL),initial) ||
-         !SameBrokerVolume(OrderGetDouble(ORDER_VOLUME_CURRENT),remaining) ||
-         OrderGetString(ORDER_SYMBOL)!=r.symbol || (ulong)OrderGetInteger(ORDER_MAGIC)!=r.magic ||
-         OrderGetInteger(ORDER_TYPE)!=r.type ||
-         !GuardianStopAtLeastAsProtective(r.symbol,JournalBuyOrder((ENUM_ORDER_TYPE)r.type),OrderGetDouble(ORDER_SL),r.stop))return false;
+      if(!GuardianStopAtLeastAsProtective(r.symbol,JournalBuyOrder((ENUM_ORDER_TYPE)r.type),OrderGetDouble(ORDER_SL),r.stop))return false;
       if(r.action==TRADE_ACTION_MODIFY && !GuardianSameLevel(r.symbol,OrderGetDouble(ORDER_PRICE_OPEN),r.price))return false;
    }
    if(!JournalIdeaPut("o",order,r.idea))return false;

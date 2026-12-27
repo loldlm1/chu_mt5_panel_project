@@ -363,7 +363,11 @@ string PanelActionSummary(const string action,const bool standalone)
       return "rechazo previo "+StringSubstr(action,code,end<0?-1:end-code);
    }
    int partial=StringFind(action," parcial: ");
-   if(partial>0)return StringSubstr(action,partial+1);
+   if(partial>0)
+   {
+      int adjustment=StringFind(action," | ",partial);
+      return StringSubstr(action,partial+1,adjustment<0?-1:adjustment-partial-1);
+   }
    if(StringFind(action,"SL/TP no verificado")>=0)
    {
       if(standalone && StringFind(action,": aceptada; SL/TP")>0)return "aceptada; SL/TP no verificado";
@@ -419,6 +423,12 @@ string PanelStatusCaption(const string guardian,const string action,const string
    if(PanelStatusFits(warning+" | "+summary,width))return warning+" | "+summary;
    string shortWarning=StringSubstr(warning,StringLen("Guardian: "));
    if(PanelStatusFits(shortWarning+" | "+summary,width))return shortWarning+" | "+summary;
+   if(shortWarning=="reserva pendiente" && StringFind(summary,"parcial: ")==0)
+   {
+      string brief="reserva | "+summary;
+      if(PanelStatusFits(brief,width))return brief;
+      return "reserva | parcial: revisar";
+   }
    return warning;
 }
 void DrawPanelStatus(const int x,const int y,const string guardianCaption)

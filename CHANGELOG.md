@@ -5,6 +5,8 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 ## [0.20.2] — Unreleased
 
 - Keep new Guardian entries and replacements unresolved when the broker order predates the reservation, even with an explicit ticket. Use the broker quote clock to avoid excluding a genuine fill on a fast host.
+- Report partial market results independently of protection. Preserve a known SL/TP alert even if the other leg cannot be verified. For a same-ticket edit, distinguish an updated remainder from the filled position.
+- Require entry deals to explain nonzero order position IDs. Recheck live and historical order evidence before linking tickets.
 - Verify both the fill and remainder for partial pending entries and replacements. Check position IDs and live volume before linking classic tickets to a Journal idea and recover the actual replacement ticket from a matching deal.
 - Retain the Guardian reservation when active order state, fill history or remaining volume disagree, including pending edits. Verify split fills by position and account for reductions and closures.
 - Keep the latest Guardian refusal visible when a current grant and the prior result cannot fit together.

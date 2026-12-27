@@ -120,118 +120,150 @@ int ProtectionMatch(const double sl,const double tp,const MqlTradeRequest &reque
    if(PriceChanged(sl,request.sl,b) || PriceChanged(tp,request.tp,b)) return -2;
    return 1;
 }
-// A delayed position is unverified. A contradictory position also
-// invalidates attribution, even if its reported SL and TP look right.
-bool EntryPositionProtection(const MqlTradeRequest &request,const ulong deal,const ulong order,
-                             const ulong identifier,const double entered,int &protection)
+// Judge each matched leg on its own. A size or link conflict blocks
+// attribution but cannot erase a known protection failure on either leg.
+struct EntryFill
 {
-   protection=0;
+   ulong order,identifier;
+   double volume;
+};
+bool ReadEntryFill(const MqlTradeRequest &request,const ulong deal,EntryFill &fill)
+{
+   if(HistoryDealGetString(deal,DEAL_SYMBOL)!=request.symbol ||
+      (ulong)HistoryDealGetInteger(deal,DEAL_MAGIC)!=request.magic ||
+      HistoryDealGetInteger(deal,DEAL_ENTRY)!=DEAL_ENTRY_IN ||
+      HistoryDealGetInteger(deal,DEAL_TYPE)!=(JournalBuyOrder(request.type)?DEAL_TYPE_BUY:DEAL_TYPE_SELL))return false;
+   fill.order=(ulong)HistoryDealGetInteger(deal,DEAL_ORDER);
+   fill.identifier=(ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID);
+   fill.volume=HistoryDealGetDouble(deal,DEAL_VOLUME);
+   return fill.order!=0 && fill.identifier!=0;
+}
+bool EntryPositionProtection(const MqlTradeRequest &request,const ulong deal,const EntryFill &fill,int &protection)
+{
+   EntryFill latest;
    if(!HistoryDealSelect(deal))return true;
-   if((ulong)HistoryDealGetInteger(deal,DEAL_ORDER)!=order ||
-      (ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID)!=identifier ||
-      !SameBrokerVolume(HistoryDealGetDouble(deal,DEAL_VOLUME),entered))return false;
+   if(!ReadEntryFill(request,deal,latest) || latest.order!=fill.order || latest.identifier!=fill.identifier ||
+      !SameBrokerVolume(latest.volume,fill.volume))return false;
    for(int i=0;i<PositionsTotal();i++)
    {
-      if(!PositionGetTicket(i) || (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=identifier)continue;
+      if(!PositionGetTicket(i) || (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=fill.identifier)continue;
       bool buy=JournalBuyOrder(request.type);
       if(PositionGetString(POSITION_SYMBOL)!=request.symbol || (ulong)PositionGetInteger(POSITION_MAGIC)!=request.magic ||
-         PositionGetInteger(POSITION_TYPE)!=(buy?POSITION_TYPE_BUY:POSITION_TYPE_SELL) ||
-         !BrokerPositionVolume(order,identifier,entered,PositionGetDouble(POSITION_VOLUME),buy))return false;
+         PositionGetInteger(POSITION_TYPE)!=(buy?POSITION_TYPE_BUY:POSITION_TYPE_SELL))return false;
       protection=ProtectionMatch(PositionGetDouble(POSITION_SL),PositionGetDouble(POSITION_TP),request);
-      break;
+      return BrokerPositionVolume(fill.order,fill.identifier,fill.volume,PositionGetDouble(POSITION_VOLUME),buy);
    }
+   // A deal can identify its order before a live position is available.
    return true;
 }
-bool MatchingPendingEntry(const MqlTradeRequest &request)
+// A clean placement or unlinked FILLED history can establish the order
+// alone. A link, partial state or size change needs the corresponding fill.
+bool EntryOrderConsistent(const BrokerEntryOrder &row,const bool active,const bool partial,
+                          const bool filled,const EntryFill &fill)
 {
-   return OrderGetString(ORDER_SYMBOL)==request.symbol && (ulong)OrderGetInteger(ORDER_MAGIC)==request.magic &&
-      OrderGetInteger(ORDER_TYPE)==request.type && SameBrokerVolume(OrderGetDouble(ORDER_VOLUME_INITIAL),request.volume);
+   if(!filled)
+      return !partial && row.linked==0 && (active?
+         row.state==ORDER_STATE_PLACED && SameBrokerVolume(row.remaining,row.initial):
+         row.state==ORDER_STATE_FILLED && row.remaining==0);
+   if(!BrokerPositionLink(row.linked,fill.identifier) || row.remaining<0 ||
+      !SameBrokerVolume(row.remaining+fill.volume,row.initial))return false;
+   if(active)return row.state==ORDER_STATE_PARTIAL && row.remaining>0 && row.remaining<row.initial;
+   if(row.state==ORDER_STATE_FILLED)return row.remaining==0;
+   return row.state==ORDER_STATE_CANCELED || row.state==ORDER_STATE_EXPIRED;
 }
-// Validate identity before recording classic tickets. The same pending
-// request can produce both a position and a remainder on either send path.
+bool OrderReportsPartial(const BrokerEntryOrder &row)
+{
+   return row.state==ORDER_STATE_PARTIAL || (row.remaining>0 && row.remaining<row.initial);
+}
 int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result,
                           MqlTradeResult &observed,bool &partial,const ulong original=0)
 {
    bool pending=PendingEntryType(request.type);
-   partial=pending && result.retcode==TRADE_RETCODE_DONE_PARTIAL;
-   ulong order=result.order;
-   bool filled=result.deal>0 && HistoryDealSelect(result.deal);
-   if(filled)
-   {
-      order=(ulong)HistoryDealGetInteger(result.deal,DEAL_ORDER);
-      if(order==0 || (result.order>0 && result.order!=order) ||
-         HistoryDealGetString(result.deal,DEAL_SYMBOL)!=request.symbol ||
-         (ulong)HistoryDealGetInteger(result.deal,DEAL_MAGIC)!=request.magic ||
-         HistoryDealGetInteger(result.deal,DEAL_ENTRY)!=DEAL_ENTRY_IN ||
-         HistoryDealGetInteger(result.deal,DEAL_TYPE)!=(JournalBuyOrder(request.type)?DEAL_TYPE_BUY:DEAL_TYPE_SELL))return 0;
-   }
+   bool reportedPartial=result.retcode==TRADE_RETCODE_DONE_PARTIAL;
+   partial=reportedPartial || (result.volume>0 && result.volume<request.volume &&
+      !SameBrokerVolume(result.volume,request.volume));
+   EntryFill fill={};
+   bool visible=result.deal>0 && HistoryDealSelect(result.deal);
+   bool filled=visible && ReadEntryFill(request,result.deal,fill) && (!result.order || fill.order==result.order);
+   ulong order=result.order?result.order:filled?fill.order:0;
    if(order==0 || order==original)return 0;
-   double fillVolume=filled?HistoryDealGetDouble(result.deal,DEAL_VOLUME):0;
-   if(filled && (!MathIsValidNumber(fillVolume) || fillVolume<=0 || fillVolume>request.volume))return 0;
-   if(pending && filled && !SameBrokerVolume(fillVolume,request.volume))partial=true;
-   ulong identifier=filled?(ulong)HistoryDealGetInteger(result.deal,DEAL_POSITION_ID):0;
+   if(filled && fill.volume>0 && fill.volume<request.volume && !SameBrokerVolume(fill.volume,request.volume))
+      partial=true;
+
+   bool active=OrderSelect(order);
+   bool selected=active || HistoryOrderSelect(order);
+   BrokerEntryOrder row={};
+   bool matched=selected && ReadEntryOrder(order,active,request.symbol,request.magic,request.type,row);
    int remaining=0,position=0;
-   bool active=pending && OrderSelect(order);
-   bool consistent=true;
-   if(active)
-   {
-      if(!MatchingPendingEntry(request))return 0;
-      ulong linked=(ulong)OrderGetInteger(ORDER_POSITION_ID);
-      long state=OrderGetInteger(ORDER_STATE);
-      double volume=OrderGetDouble(ORDER_VOLUME_CURRENT);
-      partial=partial || state==ORDER_STATE_PARTIAL || result.deal>0 || volume<request.volume;
-      if(filled && !BrokerPositionLink(linked,identifier))return 0;
+   if(matched && (OrderReportsPartial(row) || (active && result.deal>0)))partial=true;
+   if(matched && active)
       remaining=ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),request);
-      consistent=volume>0 &&
-         (partial?state==ORDER_STATE_PARTIAL && volume<request.volume && filled &&
-             SameBrokerVolume(volume+fillVolume,request.volume):
-             state==ORDER_STATE_PLACED && SameBrokerVolume(volume,request.volume));
-      if(filled)
-      {
-         if(!EntryPositionProtection(request,result.deal,order,identifier,fillVolume,position))return 0;
-         // A second fill, removal or edit may race the position read.
-         if(!OrderSelect(order))consistent=false;
-         else
-         {
-            if(!MatchingPendingEntry(request) || (ulong)OrderGetInteger(ORDER_POSITION_ID)!=linked)return 0;
-            if(OrderGetInteger(ORDER_STATE)!=state || !SameBrokerVolume(OrderGetDouble(ORDER_VOLUME_CURRENT),volume))
-               consistent=false;
-            int latest=ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),request);
-            if(latest!=1)remaining=latest;
-         }
-      }
-   }
-   else
+   bool positionValid=!filled || EntryPositionProtection(request,result.deal,fill,position);
+   bool stable=false,vanished=false;
+   if(matched)
    {
-      // A late deal may still be attributed via its matching filled order
-      // history. A bare response ID is not a verified classic mapping.
-      if(HistoryOrderSelect(order))
+      BrokerEntryOrder latest;
+      bool reread=active?OrderSelect(order):HistoryOrderSelect(order);
+      vanished=!reread;
+      bool sameTicket=reread && ReadEntryOrder(order,active,request.symbol,request.magic,request.type,latest);
+      stable=sameTicket && SameEntryOrder(row,latest);
+      if(sameTicket && OrderReportsPartial(latest))partial=true;
+      if(active && sameTicket)
       {
-         if(HistoryOrderGetString(order,ORDER_SYMBOL)!=request.symbol ||
-            (ulong)HistoryOrderGetInteger(order,ORDER_MAGIC)!=request.magic || HistoryOrderGetInteger(order,ORDER_TYPE)!=request.type ||
-            !SameBrokerVolume(HistoryOrderGetDouble(order,ORDER_VOLUME_INITIAL),request.volume))return 0;
-         if(!filled)
-         {
-            if(HistoryOrderGetInteger(order,ORDER_STATE)==ORDER_STATE_FILLED)observed.order=order;
-            return 0;
-         }
-         if(!BrokerPositionLink((ulong)HistoryOrderGetInteger(order,ORDER_POSITION_ID),identifier) ||
-            HistoryOrderGetInteger(order,ORDER_STATE)==ORDER_STATE_REJECTED)return 0;
+         int level=ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),request);
+         if(level<0 || remaining==1)remaining=level;
       }
-      if(!filled || identifier==0 || !EntryPositionProtection(request,result.deal,order,identifier,fillVolume,position))return 0;
    }
-   observed.order=order;
-   if(filled)observed.deal=result.deal;
+
+   bool validFill=filled && positionValid && MathIsValidNumber(fill.volume) &&
+      fill.volume>0 && fill.volume<=request.volume && (!partial || fill.volume<request.volume);
+   bool sizeMatches=result.volume==0 || SameBrokerVolume(result.volume,filled?fill.volume:request.volume);
+   // A deal can stand alone if the order has disappeared. Contradictory
+   // observations, unlike a delayed order, cannot establish either ID.
+   bool validOrder=matched && SameBrokerVolume(row.initial,request.volume) &&
+      (stable || (vanished && validFill)) && EntryOrderConsistent(row,active,partial,filled,fill);
+   bool attributable=sizeMatches && (!visible || validFill) && (selected?validOrder:validFill);
+   if(attributable)
+   {
+      observed.order=order;
+      if(filled)observed.deal=result.deal;
+   }
    if(remaining<0)return remaining;
    if(position<0)return position;
-   if(!consistent)return 0;
-   if(partial)return remaining==1 && position==1?1:0;
-   return active?remaining:position;
+   if(!attributable || vanished)return 0;
+   // A market partial can end with only the executed position. DONE or
+   // PLACED plus a short deal alone cannot establish the remaining size.
+   if(!active)return partial && (pending || !reportedPartial)?0:position;
+   if(!pending && !filled)return 0;
+   if(!partial)return remaining;
+   return remaining==1 && position==1?1:0;
 }
-string PartialPendingStatus(const string caption,const int protection,const bool noStop)
+string PartialEntryStatus(const string caption,const int protection,const bool noStop)
 {
    if(protection<0)return "ALERTA: parcial con fallo SL/TP";
    return caption+" parcial: "+(protection==0?"SL/TP no verificado":noStop?"SIN SL":"SL/TP verificado");
+}
+// A same-ticket edit changes the remaining order, never the filled
+// position. Do not describe that position as protected by the edit.
+string PendingEditStatus(const MqlTradeRequest &request,const MqlTradeResult &result,
+                         const BrokerRules &rules,const BrokerEntryOrder &before)
+{
+   BrokerEntryOrder row={};
+   bool matched=OrderSelect(request.order) &&
+      ReadEntryOrder(request.order,true,request.symbol,request.magic,request.type,row);
+   bool partial=result.retcode==TRADE_RETCODE_DONE_PARTIAL || result.deal!=0 ||
+      OrderReportsPartial(before) || (matched && OrderReportsPartial(row));
+   int protection=matched?ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),request):0;
+   if(protection<0)return partial?PartialEntryStatus("Pendiente",protection,false):"ALERTA: fallo SL/TP en pendiente";
+   bool verified=matched && SameEntryOrder(before,row) && protection==1 &&
+      result.deal==0 && result.retcode!=TRADE_RETCODE_DONE_PARTIAL &&
+      (!result.order || result.order==request.order) &&
+      SameBrokerVolume(row.remaining,request.volume) && !PriceChanged(OrderGetDouble(ORDER_PRICE_OPEN),request.price,rules);
+   if(partial)
+      return verified && row.state==ORDER_STATE_PARTIAL && row.initial>row.remaining?
+         "Pendiente parcial: orden modificada":PartialEntryStatus("Pendiente",0,false);
+   return verified && row.state==ORDER_STATE_PLACED && row.linked==0 && SameBrokerVolume(row.initial,row.remaining)?
+      StringFormat("Pendiente #%I64u modificada",request.order):"Pendiente aceptada: niveles no verificados; revisar";
 }
 bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const double loss,const bool adjusted)
 {
@@ -255,14 +287,13 @@ bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const doub
    }
    MqlTradeResult observed={};bool partial=false;
    int protection=VerifyEntryProtection(request,result,observed,partial);
-   if(partial)csmPanelStatus=PartialPendingStatus(caption,protection,request.sl==0);
+   if(partial)csmPanelStatus=PartialEntryStatus(caption,protection,request.sl==0);
    else if(protection==-1) csmPanelStatus="ALERTA: broker sin SL/TP; revisa posicion!";
    else if(protection==-2) csmPanelStatus="ALERTA: SL/TP difieren; revisa broker";
    else if(protection==0) csmPanelStatus=caption+": aceptada; SL/TP no verificado";
    else if(request.sl==0)
       csmPanelStatus=caption+": SIN SL | riesgo no limitado";
-   else csmPanelStatus=caption+(result.retcode==TRADE_RETCODE_PLACED?": pendiente protegida":
-                                  result.retcode==TRADE_RETCODE_DONE_PARTIAL?": parcial protegida":": protegida")+
+   else csmPanelStatus=caption+(observed.deal==0?": pendiente protegida":": protegida")+
        " | Riesgo est. "+PanelNumberText(loss);
    if(adjusted && protection>=0 && request.sl>0) csmPanelStatus+=" | SL "+PanelNumberText(MathAbs(request.price-request.sl)/_Point)+" pts ajust.";
    PrintFormat("CSM: %s order=%I64u deal=%I64u retcode=%u SL=%s TP=%s",
@@ -501,6 +532,8 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
          (datetime)OrderGetInteger(ORDER_TIME_EXPIRATION)!=expiration)
       {csmPanelStatus="Pendiente cambio en broker";return;}
       if(!ChuRequireEntryLicense()) return;
+      BrokerEntryOrder before={};
+      ReadEntryOrder(ticket,true,modify.symbol,modify.magic,newType,before);
       MqlTradeRequest guardianCandidate=modify;guardianCandidate.type=newType;guardianCandidate.volume=volume;
       bool guardianNeeded=!GuardianPendingReduces(_Symbol,buy,volume,oldPrice,oldStop,price,stop);
       GuardianAttempt guard;
@@ -508,15 +541,9 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
       if(!guardianNeeded && !ChuRequireEntryLicense()) return;
       bool changed=OrderSend(modify,result);
       if(guardianNeeded) GuardianFinish(guard,changed,result);
-      if(changed && (result.retcode==TRADE_RETCODE_DONE || result.retcode==TRADE_RETCODE_NO_CHANGES))
-      {
-         bool verified=IsManagedPendingOrder(ticket) &&
-            (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE)==newType &&
-            !PriceChanged(OrderGetDouble(ORDER_PRICE_OPEN),price,b) &&
-            ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),modify)==1;
-         csmPanelStatus=verified?StringFormat("Pendiente #%I64u modificada",ticket):
-            "Pendiente aceptada: niveles no verificados; revisar";
-      }
+      if(changed && (result.retcode==TRADE_RETCODE_DONE || result.retcode==TRADE_RETCODE_NO_CHANGES ||
+                     result.retcode==TRADE_RETCODE_DONE_PARTIAL))
+         csmPanelStatus=PendingEditStatus(guardianCandidate,result,b,before);
       else csmPanelStatus=BrokerFailureStatus("cambio",result);
       return;
    }
@@ -600,7 +627,7 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
       if(!replacementGuard.protectedMode) JournalAcceptedEntry(request,observed,ticket);
       if(partial)
       {
-         csmPanelStatus=PartialPendingStatus("Reemplazo",protection,request.sl==0);
+         csmPanelStatus=PartialEntryStatus("Reemplazo",protection,request.sl==0);
          PrintFormat("CSM: %s original=%I64u order=%I64u deal=%I64u",csmPanelStatus,ticket,result.order,result.deal);
          return;
       }

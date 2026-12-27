@@ -104,8 +104,8 @@ class ConnectorSourceTests(unittest.TestCase):
         # Pin only the changed post-send verification and reporting blocks.
         # Restore their original text before checking the trade path digest.
         for start, end, digest, previous in (
-            ('// A delayed position is unverified.', 'bool SendProtectedEntry(',
-             '3b209306530d58bb001065ea2b6f32bb6ad6ab69', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
+            ('// Judge each matched leg on its own.', 'bool SendProtectedEntry(',
+             'c2ecdb23fd7a767203a06fce05c8778c206db624', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
 {
    if(result.deal>0 && HistoryDealSelect(result.deal))
    {
@@ -126,11 +126,27 @@ class ConnectorSourceTests(unittest.TestCase):
 }
 '''),
             ('   MqlTradeResult observed={};bool partial=false;', '   else if(protection==-2)',
-             '90de9e0a778ad07ae48e3723bbf7b8ec1ecd41ee', '''   int protection=VerifyEntryProtection(request,result);
+             '99aac04e495fcb5c5fc93a527e3cdd415f4ecd9a', '''   int protection=VerifyEntryProtection(request,result);
    if(protection==-1) csmPanelStatus="ALERTA: broker sin SL/TP; revisa posicion!";
 '''),
+            ('   else csmPanelStatus=caption+(', '   if(adjusted && protection>=0',
+             '9dc724c857b07d7c3e82b0d9aa82b34e3633a0a2', '''   else csmPanelStatus=caption+(result.retcode==TRADE_RETCODE_PLACED?": pendiente protegida":
+                                  result.retcode==TRADE_RETCODE_DONE_PARTIAL?": parcial protegida":": protegida")+
+       " | Riesgo est. "+PanelNumberText(loss);
+'''),
+            ('      if(changed && (result.retcode', '      else csmPanelStatus=BrokerFailureStatus("cambio",result);',
+             'b4210369dc77634044dcd47fd8ffcf07f1114100', '''      if(changed && (result.retcode==TRADE_RETCODE_DONE || result.retcode==TRADE_RETCODE_NO_CHANGES))
+      {
+         bool verified=IsManagedPendingOrder(ticket) &&
+            (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE)==newType &&
+            !PriceChanged(OrderGetDouble(ORDER_PRICE_OPEN),price,b) &&
+            ProtectionMatch(OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP),modify)==1;
+         csmPanelStatus=verified?StringFormat("Pendiente #%I64u modificada",ticket):
+            "Pendiente aceptada: niveles no verificados; revisar";
+      }
+'''),
             ('   if(placed && (result.retcode', '         protection<0?"ALERTA: reemplazo',
-             '979bd553a46b20d5f51f3e6cb3475cd3901ab7c9', '''   if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE))
+             'a6ebf8343e499dcbc6db2c1b3d06bf17fb6509bd', '''   if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE))
    {
       ForgetPriceLevel(key);
       int protection=VerifyEntryProtection(request,result);
@@ -143,6 +159,8 @@ class ConnectorSourceTests(unittest.TestCase):
             self.assertEqual(git_blob(orders[first:last]), digest)
             orders = orders[:first] + previous + orders[last:]
         panel_hooks = [
+            ('      BrokerEntryOrder before={};\n'
+             '      ReadEntryOrder(ticket,true,modify.symbol,modify.magic,newType,before);\n', ''),
             ('      modify.type_filling=ORDER_FILLING_RETURN;\n', ''),
             ('SameBrokerVolume(lot,desired)', 'MathAbs(lot-desired)<1e-8'),
             ('SameBrokerVolume(lot,budget)', 'MathAbs(lot-budget)<1e-8'),

@@ -16,8 +16,8 @@ const string deviceId="00000000-0000-0000-0000-000000000001";
 int failures=0,fixtureIndex=0;
 long side=POSITION_TYPE_BUY;
 double visibleSL=101,visibleVolume=0.02;
-bool closed=false;
-int OpenPositions(){return closed?0:1;}
+bool closed=false,positionUnavailable=false;
+int OpenPositions(){return closed || positionUnavailable?0:1;}
 ulong PositionTicket(const int index){return index==0?77:0;}
 bool SelectedPosition(const ulong ticket){return ticket==77 && !closed;}
 long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
@@ -38,12 +38,13 @@ bool wrongSide=false;
 double closedEntry=0.02;
 int historySearches=0;
 string brokerTag="";
-bool activePending=false,partialOnHistory=false,rejectedHistory=false;
+bool activePending=false,partialOnHistory=false,rejectedHistory=false,linkOnHistory=false;
 long pendingState=ORDER_STATE_PLACED,linkedPosition=0;
 bool HistoryWindow(const datetime start,const datetime end)
 {
    selectedHistory=false;
    if(start==10)historySearches++;
+   if(linkOnHistory)linkedPosition=88;
    if(partialOnHistory)pendingState=ORDER_STATE_PARTIAL;
    return start>0 && end>=start;
 }
@@ -160,10 +161,10 @@ bool StartCase(GuardianReservation &r)
    r.idea="idea-42";r.symbol=_Symbol;r.device=deviceId;r.policy=1;r.magic=11;r.state="uncertain";
    r.action=TRADE_ACTION_SLTP;r.position=77;r.positionIdentifier=88;
    r.volume=0.02;r.price=102;r.stop=100;r.risk=2;r.brokerStart=10;
-   closed=selectedHistory=reduced=sellPending=wrongExit=false;visibleSL=101;visibleVolume=0.02;side=POSITION_TYPE_BUY;
+   positionUnavailable=closed=selectedHistory=reduced=sellPending=wrongExit=false;visibleSL=101;visibleVolume=0.02;side=POSITION_TYPE_BUY;
    availableFills=1;historicalOrders=1;brokerTag="CSG-0123456789abcdef0123456789";
    pendingHistory=false;remainingVolume=0;lateDuplicate=false;historySearches=0;
-   wrongSide=false;originalVolume=0.02;linkedPosition=0;activePending=partialOnHistory=rejectedHistory=false;
+   wrongSide=false;originalVolume=0.02;linkedPosition=0;activePending=partialOnHistory=rejectedHistory=linkOnHistory=false;
    return true;
 }
 void CheckRetreat(const bool buy,const bool legacy)
@@ -307,6 +308,40 @@ void CheckActivePending(const bool modify)
    partialOnHistory=false;pendingState=ORDER_STATE_PLACED;
    Check(GuardianRecoverReservation(deviceId) && !FileIsExist(GuardianReservationPath()),label+" clean placement resolves");
 }
+// A position reference is a fill claim even if volume still looks untouched.
+// Neither a coincident position nor its disappearance can prove the link.
+void CheckUnfilledLink(const bool active,const bool modify,const bool sell)
+{
+   GuardianReservation r={};
+   if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
+   r.action=modify?TRADE_ACTION_MODIFY:TRADE_ACTION_PENDING;
+   if(modify){r.order=42;r.brokerStart=16;}
+   r.position=0;r.positionIdentifier=0;r.state="accepted";r.resultOrder=42;
+   r.type=sell?ORDER_TYPE_SELL_LIMIT:ORDER_TYPE_BUY_LIMIT;
+   sellPending=sell;
+   if(sell){side=POSITION_TYPE_SELL;r.price=98;visibleSL=99;}
+   r.retcode=modify?TRADE_RETCODE_DONE:TRADE_RETCODE_PLACED;
+   activePending=active;pendingHistory=true;pendingState=ORDER_STATE_PLACED;
+   remainingVolume=originalVolume=r.volume=0.03;availableFills=0;
+   string label=active?"placed":"canceled";
+   label+=modify?" edit":" pending";
+   label+=sell?" SELL":" BUY";
+   linkedPosition=89;
+   Check(GuardianSaveReservation(r) && !GuardianRecoverReservation(deviceId) &&
+         FileIsExist(GuardianReservationPath()) && JournalIdeaGet("o",42)=="",label+" unexplained link");
+   linkedPosition=88;
+   Check(!GuardianRecoverReservation(deviceId) && FileIsExist(GuardianReservationPath()) &&
+         JournalIdeaGet("o",42)=="" && JournalIdeaGet("p",88)=="",label+" position alone is insufficient");
+   positionUnavailable=true;
+   Check(!GuardianRecoverReservation(deviceId) && FileIsExist(GuardianReservationPath()) &&
+         JournalIdeaGet("o",42)=="" && JournalIdeaGet("p",88)=="",label+" missing linked position");
+   linkedPosition=0;linkOnHistory=true;
+   Check(!GuardianRecoverReservation(deviceId) && FileIsExist(GuardianReservationPath()) &&
+         JournalIdeaGet("o",42)=="",label+" link changed during history read");
+   linkedPosition=0;linkOnHistory=false;
+   Check(GuardianRecoverReservation(deviceId) && !FileIsExist(GuardianReservationPath()) &&
+         JournalIdeaGet("o",42)=="idea-42" && JournalIdeaGet("p",88)=="",label+" genuinely unfilled");
+}
 void CheckReducedPending(const bool modify,const bool sell)
 {
    GuardianReservation r={};
@@ -405,5 +440,6 @@ void OnStart()
    CheckReducedPending(false,false);CheckReducedPending(false,true);
    CheckReducedPending(true,false);CheckReducedPending(true,true);
    CheckClosedPending();
+   for(int i=0;i<8;i++)CheckUnfilledLink(i<4,i%4>=2,i%2==1);
    Print("Recovery fixture failures: ",failures);
 }
