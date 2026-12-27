@@ -621,13 +621,8 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
       MqlTradeResult observed={};bool partial=false;
       int protection=VerifyEntryProtection(request,result,observed,partial,ticket);
       if(!replacementGuard.protectedMode) JournalAcceptedEntry(request,observed,ticket);
-      if(partial)
-      {
-         csmPanelStatus=PartialEntryStatus("Reemplazo",protection,request.sl==0);
-         PrintFormat("CSM: %s original=%I64u order=%I64u deal=%I64u",csmPanelStatus,ticket,result.order,result.deal);
-         return;
-      }
-      csmPanelStatus=protection==1?StringFormat("Pendiente #%I64u sustituida por #%I64u",ticket,observed.order):
+      if(partial)csmPanelStatus=PartialEntryStatus("Reemplazo",protection,request.sl==0);
+      else csmPanelStatus=protection==1?StringFormat("Pendiente #%I64u sustituida por #%I64u",ticket,observed.order):
          protection<0?"ALERTA: reemplazo con SL/TP distintos o ausentes":
                       "Reemplazo aceptado: SL/TP no verificado";
    }
@@ -635,6 +630,7 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
    {
       // Cancellation succeeded. Never retry an unconfirmed replacement.
       csmPanelStatus=BrokerFailureStatus("reemplazo",result,ticket);
-      Print("Chu Sniper Manager: ",csmPanelStatus);
    }
+   // Report the raw reply. A returned ticket is not a verified association.
+   PrintFormat("CSM: %s original=%I64u order=%I64u deal=%I64u",csmPanelStatus,ticket,result.order,result.deal);
 }

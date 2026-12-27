@@ -16,7 +16,8 @@ bool ProjectedProfit(ENUM_ORDER_TYPE side,string symbol,double volume,double ent
 int openingFills=0;
 double openingFee=0;
 bool collectingPair=false;
-int OpenCount(){return collectingPair?2:openingFills?1:0;}
+int scopeSize=-1;
+int OpenCount(){return scopeSize>=0?scopeSize:collectingPair?2:openingFills?1:0;}
 ulong OpenTicket(const int i){return i<OpenCount() && SelectTicket(i+1)?i+1:0;}
 #define PositionsTotal OpenCount
 #define PositionGetTicket OpenTicket
@@ -56,7 +57,7 @@ string FixtureRoot(){return exitFolder;}
 // Synthetic baskets and a recording adapter. The management module
 // has no broker transport in this script.
 int requests=0,exitFailures=0;
-ulong currentPosition=0,lastModified=0;
+ulong currentPosition=0,lastModified=0,lastClosed=0,entryHistory=0;
 double secondVolume=0;
 string scenario="";
 double currentStop=101,currentTarget=110;
@@ -79,7 +80,7 @@ class RecordingTrade
 public:
    bool PositionClosePartial(const ulong ticket,const double amount)
    {
-      requests++;
+      requests++;lastClosed=ticket;
       if(ticket==2)secondVolume=amount;
       return true;
    }
@@ -107,7 +108,7 @@ bool SelectTicket(const ulong ticket)
 }
 int Basket(PositionRow &rows[],bool cached=false)
 {
-   if(OffsetPair())
+   if(OffsetPair() || scopeSize>=0)
    {
       collectingPair=true;
       int n=CollectManagedPositionsForSide(rows,tradeSide,cached);
@@ -120,7 +121,7 @@ int Basket(PositionRow &rows[],bool cached=false)
       ArrayResize(rows,4);
       for(int i=0;i<4;i++)
       {
-         ZeroMemory(rows[i]);rows[i].id=i+1;rows[i].vol=SplitExits() && i==0?10:0.01;
+         ZeroMemory(rows[i]);rows[i].id=i+1;rows[i].identifier=i+501;rows[i].vol=SplitExits() && i==0?10:0.01;
          rows[i].gross=rows[i].floatPL=stepProfits[i];rows[i].costKnown=true;
       }
       return 4;
@@ -129,8 +130,9 @@ int Basket(PositionRow &rows[],bool cached=false)
    for(int i=0;i<2;i++)
    {
       ZeroMemory(rows[i]);
-      rows[i].id=i+1;rows[i].vol=i==0?0.1:1;
+      rows[i].id=i+1;rows[i].identifier=i+501;rows[i].vol=i==0?0.1:1;
       rows[i].floatPL=i==0?30:100;rows[i].costKnown=scenario!="unknown cost";rows[i].cost=scenario=="fees"?-2:0;
+      if(scenario=="shortfall unknown" && i==1)rows[i].costKnown=false;
       if(Mixed())
       {
          rows[i].vol=i==1 && scenario=="basket rounded"?0.02:0.01;
@@ -175,19 +177,27 @@ double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
    return 0;
 }
 string PositionText(const ENUM_POSITION_PROPERTY_STRING key){return _Symbol;}
-bool SelectPositionHistory(const ulong key){return key==currentPosition+500;}
+// Before a paper close, supply the opening history used to recheck fees.
+// After it, return the recorded execution for that same position.
+bool SelectPositionHistory(const ulong key)
+{
+   if(key<=500 || (scenario=="shortfall lost" && key==502 && lastClosed==1))return false;
+   entryHistory=key-500==lastClosed && !collectingPair && !openingFills?0:key-500;
+   return entryHistory!=0 || key==currentPosition+500;
+}
 bool SelectDeal(const ulong ticket){return ticket==recorder.ResultDeal();}
 int DealCount()
 {
-   if(OffsetPair())return !collectingPair && First() && SplitPair()?2:1;
    if(openingFills)return openingFills;
+   if(entryHistory)return 1;
+   if(OffsetPair())return First() && SplitPair()?2:1;
    if(SplitExits() && First())return 1000;
    return !Split() || scenario=="short"?1:2;
 }
 ulong DealAt(const int i){return (First()?11:currentPosition*1000+1)+i;}
 long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
 {
-   if((openingFills || collectingPair) && key==DEAL_ENTRY)return DEAL_ENTRY_IN;
+   if(entryHistory && key==DEAL_ENTRY)return DEAL_ENTRY_IN;
    if(key==DEAL_ORDER)return ticket==12 && scenario=="unrelated order"?77:(long)currentPosition*100;
    if(key==DEAL_POSITION_ID)return ticket==12 && scenario=="wrong position"?22:(long)currentPosition+500;
    if(key==DEAL_TYPE)return tradeSide>0?DEAL_TYPE_SELL:DEAL_TYPE_BUY;
@@ -200,15 +210,20 @@ double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
 {
    if(OffsetPair())
    {
-      if(key==DEAL_VOLUME)return collectingPair?PositionAmount(POSITION_VOLUME):0.01;
+      if(entryHistory)
+      {
+         if(key==DEAL_VOLUME)return SplitPair() && entryHistory==1?0.02:0.01;
+         if(key!=DEAL_COMMISSION)return 0;
+         if(entryHistory==1)return UnequalCosts()?-0.47:-0.30;
+         return WinnerCosts()?-0.05:0;
+      }
+      if(key==DEAL_VOLUME)return 0.01;
       if(UnequalCosts())
       {
-         if(collectingPair)return First() && key==DEAL_COMMISSION?-0.47:0;
          if(key==DEAL_PROFIT)return First()?-0.01:1.10;
          if(key==DEAL_SWAP && First())return -0.57;
          return 0;
       }
-      if(collectingPair)return key==DEAL_COMMISSION?(First()?-0.30:WinnerCosts()?-0.05:0):0;
       if(!First())
       {
          if(key==DEAL_PROFIT)return scenario=="basket offset shortfall"?0.63:WinnerCosts()?0.80:0.65;
@@ -227,6 +242,14 @@ double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
       if(key==DEAL_FEE && ticket==11)return openingFee;
       return 0;
    }
+   if(entryHistory)
+   {
+      if(key==DEAL_COMMISSION && scenario=="fees")return -2;
+      if(key!=DEAL_VOLUME)return 0;
+      if(SplitExits() && entryHistory==1)return 10;
+      if(Mixed())return entryHistory==2 && scenario=="basket rounded"?0.02:0.01;
+      return entryHistory==1?0.10:1;
+   }
    if(SplitExits() && First())
    {
       if(key==DEAL_VOLUME)return 0.01;
@@ -237,6 +260,7 @@ double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
    if(StepBasket() && key==DEAL_PROFIT)return stepProfits[currentPosition-1];
    if(Mixed() && key==DEAL_VOLUME)return 0.01;
    if(Mixed() && key==DEAL_PROFIT)return First()?-5:scenario=="basket rounded"?7.5:15;
+   if(key==DEAL_PROFIT && First() && StringFind(scenario,"shortfall ")==0)return ticket==11?4:16;
    if(key==DEAL_VOLUME)return First()?(Split()?(ticket==11?0.02:0.08):0.10):secondVolume;
    if(scenario=="fees")
    {
@@ -249,7 +273,7 @@ double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
    return 0;
 }
 bool DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key,double &value)
-{value=DealAmount(ticket,key);return !(scenario=="missing fee" && key==DEAL_FEE);}
+{value=DealAmount(ticket,key);return !(scenario=="missing fee" && !entryHistory && key==DEAL_FEE);}
 long OrderValue(const ulong ticket,const ENUM_ORDER_PROPERTY_INTEGER key)
 {
    if(First() && scenario=="cancelled")return ORDER_STATE_CANCELED;
@@ -345,6 +369,8 @@ void CheckExit(const string name,const bool complete,const bool all=false)
 {
    scenario=name;requests=0;secondVolume=0;currentPosition=0;
    savedAmountText="60";
+   lastClosed=0;
+   if(all)CloseManagedPositions(true);
    CloseManagedPositions(all);
    bool ok=complete?(requests==2 && MathAbs(secondVolume-0.30)<1e-10 && StringFind(csmPanelStatus,"Neto 60.00")==0):
       (requests==(all?2:1) && StringFind(csmPanelStatus,"sin confirmar")>=0);
@@ -424,10 +450,45 @@ void CheckMixed(const string label,const string amount,const bool all,const int 
                 const int direction=1)
 {
    scenario=label;requests=0;currentPosition=0;tradeSide=direction;savedAmountText=amount;
+   lastClosed=0;
+   if(all)CloseManagedPositions(true);
    CloseManagedPositions(all);
    bool ok=requests==expected && StringFind(csmPanelStatus,message)>=0;
    if(!ok)exitFailures++;
    Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ",label," ",amount,all?" close all":" target"," requests=",requests," ",csmPanelStatus);
+}
+void CheckCloseScope(const int direction,const bool grouped)
+{
+   scenario="scope";tradeSide=direction;groupMode=grouped;
+   scopeSize=2;lastClosed=0;requests=0;
+   CloseManagedPositions(true);
+   bool armed=requests==0;
+   // The highest ticket exits at TP between the two clicks.
+   scopeSize=1;
+   CloseManagedPositions(true);
+   bool held=armed && requests==0 && StringFind(csmPanelStatus,"Posiciones cambiadas")==0;
+   CloseManagedPositions(true);
+   bool rearmed=requests==0;
+   CloseManagedPositions(true);
+   bool ok=held && rearmed && requests==1 && lastClosed==1;
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ",grouped?"Grupo":"Individual"," changed scope and fresh confirmation");
+   scopeSize=-1;groupMode=true;
+}
+void CheckShortfall(const int direction,const string name,const bool percent,const int expected)
+{
+   scenario=name;tradeSide=direction;groupMode=true;percentTargetMode=percent;
+   // Ticket 1 projects 30 but only pays 20. Ticket 2 projects 100.
+   savedAmountText=percent?"23.07692307692308":"30";
+   requests=0;lastClosed=0;secondVolume=0;
+   CloseManagedPositions(false);
+   bool ok=requests==expected;
+   if(expected==0)ok=ok && StringFind(csmPanelStatus,"costes")>=0;
+   if(expected==1)ok=ok && lastClosed==1 && StringFind(csmPanelStatus,"Neto 20.00 | objetivo pendiente")==0;
+   if(expected==2)ok=ok && MathAbs(secondVolume-0.10)<1e-10 && StringFind(csmPanelStatus,"Neto 30.00")==0;
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ",name,percent?" percentage":" money"," requests=",requests," ",csmPanelStatus);
+   percentTargetMode=false;
 }
 void OnStart()
 {
@@ -517,5 +578,17 @@ void OnStart()
    CheckMixed("basket offset shortfall","0.045",false,2,"Neto 0.03 | objetivo pendiente");
    CheckMixed("basket offset shortfall","0.045",false,2,"Neto 0.03 | objetivo pendiente",-1);
    CheckMixed("basket","5",true,2,"Neto 10.00");
+   for(int side=-1;side<=1;side+=2)
+   {
+      CheckCloseScope(side,false);
+      CheckCloseScope(side,true);
+      CheckShortfall(side,"shortfall unknown",false,1);
+      CheckShortfall(side,"shortfall unknown",true,0);
+      for(int unit=0;unit<=1;unit++)
+      {
+         CheckShortfall(side,"shortfall lost",unit==1,1);
+         CheckShortfall(side,"shortfall known",unit==1,2);
+      }
+   }
    Print("Exit fixture failures: ",exitFailures);
 }

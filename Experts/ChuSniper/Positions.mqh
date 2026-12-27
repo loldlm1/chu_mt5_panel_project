@@ -13,7 +13,7 @@ bool EstimateOrderProfit(double open,double end,double lots,double &result)
 {
    return OrderCalcProfit(SelectedOrderDirection(),_Symbol,lots,open,end,result);
 }
-struct PositionRow {ulong id; double open,vol,stop,target,swap,cost,gross,floatPL; bool costKnown;};
+struct PositionRow {ulong id,identifier; double open,vol,stop,target,swap,cost,gross,floatPL; bool costKnown;};
 // Keep low bits through split fills, including credits offsetting charges.
 struct CompensatedSum
 {
@@ -58,6 +58,29 @@ int ResolveBEActivationSide(const int selected)
    }
    return buys?1:sells?-1:0;
 }
+bool ReadOpeningCost(PositionRow &row)
+{
+   if(!row.identifier || !HistorySelectByPosition(row.identifier))return false;
+   CompensatedSum volume={},fees={};
+   bool feeKnown=true;
+   for(int j=0;j<HistoryDealsTotal();j++)
+   {
+      ulong deal=HistoryDealGetTicket(j);
+      if(!deal){feeKnown=false;continue;}
+      long entryKind=0;
+      if(!HistoryDealGetInteger(deal,DEAL_ENTRY,entryKind)){feeKnown=false;continue;}
+      if(entryKind!=DEAL_ENTRY_IN) continue;
+      double v=0,commission=0,fee=0;
+      if(!HistoryDealGetDouble(deal,DEAL_VOLUME,v) || !HistoryDealGetDouble(deal,DEAL_COMMISSION,commission) ||
+         !HistoryDealGetDouble(deal,DEAL_FEE,fee) || !MathIsValidNumber(v) || v<=0 ||
+         !MathIsValidNumber(commission) || !MathIsValidNumber(fee)){feeKnown=false;continue;}
+      volume.Add(v);fees.Add(commission);fees.Add(fee);
+   }
+   double inVolume=volume.Value();
+   if(inVolume>0) row.cost=fees.Value()*(row.vol/inVolume);
+   return feeKnown && inVolume>0 && inVolume+1e-8>=row.vol &&
+      MathIsValidNumber(inVolume) && MathIsValidNumber(row.cost);
+}
 int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool useUiCache=false)
 {
    ArrayResize(rows,0);
@@ -69,7 +92,7 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
       if(!IncludeOtherPositions && PositionGetInteger(POSITION_MAGIC)!=(long)Magic) continue;
       int n=ArraySize(rows);
       ArrayResize(rows,n+1);
-      rows[n].id=id;
+      rows[n].id=id;rows[n].identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
       rows[n].open=PositionGetDouble(POSITION_PRICE_OPEN);
       rows[n].vol=PositionGetDouble(POSITION_VOLUME);
       rows[n].stop=PositionGetDouble(POSITION_SL);
@@ -90,6 +113,7 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
    {
       if(!PositionSelectByTicket(rows[i].id)) continue;
       ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
+      if(!identifier || identifier!=rows[i].identifier)continue;
       int cached=-1;
       if(useUiCache)
       {
@@ -102,26 +126,7 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
             continue;
          }
       }
-      if(!HistorySelectByPosition(identifier)) continue;
-      CompensatedSum volume={},fees={};
-      bool feeKnown=true;
-      for(int j=0;j<HistoryDealsTotal();j++)
-      {
-         ulong deal=HistoryDealGetTicket(j);
-         if(!deal){feeKnown=false;continue;}
-         long entryKind=0;
-         if(!HistoryDealGetInteger(deal,DEAL_ENTRY,entryKind)){feeKnown=false;continue;}
-         if(entryKind!=DEAL_ENTRY_IN) continue;
-         double v=0,commission=0,fee=0;
-         if(!HistoryDealGetDouble(deal,DEAL_VOLUME,v) || !HistoryDealGetDouble(deal,DEAL_COMMISSION,commission) ||
-            !HistoryDealGetDouble(deal,DEAL_FEE,fee) || !MathIsValidNumber(v) || v<=0 ||
-            !MathIsValidNumber(commission) || !MathIsValidNumber(fee)){feeKnown=false;continue;}
-         volume.Add(v);fees.Add(commission);fees.Add(fee);
-      }
-      double inVolume=volume.Value();
-      if(inVolume>0) rows[i].cost=fees.Value()*(rows[i].vol/inVolume);
-      rows[i].costKnown=feeKnown && inVolume>0 && inVolume+1e-8>=rows[i].vol &&
-         MathIsValidNumber(inVolume) && MathIsValidNumber(rows[i].cost);
+      rows[i].costKnown=ReadOpeningCost(rows[i]);
       if(useUiCache && rows[i].costKnown)
       {
          if(cached<0){cached=ArraySize(uiFeeCache);ArrayResize(uiFeeCache,cached+1);}

@@ -50,6 +50,12 @@ class ConnectorSourceTests(unittest.TestCase):
         ea = EA.read_text()
         # Normalize reviewed panel changes at the event boundaries.
         layer_changes = [
+            ('if(!TradePermissionsAllowed())\n'
+             '      {closeConfirmationDeadline=0;csmPanelStatus="Trading no permitido: requiere hedging y permisos";}',
+             'if(!TradePermissionsAllowed()) csmPanelStatus="Trading no permitido: requiere hedging y permisos";'),
+            ('      else CloseManagedPositions(true);',
+             '      else if(closeConfirmationDeadline>GetTickCount64()){closeConfirmationDeadline=0;CloseManagedPositions(true);}\n'
+             '      else closeConfirmationDeadline=GetTickCount64()+4000;'),
             ('SetPanelInputText("points",DoubleToString(stopDistancePoints,16),true);',
              'SetPanelInputText("points",DoubleToString(stopDistancePoints,16));'),
             ('SetPanelInputText(k,PanelInputRaw(k),true);', 'SetPanelInputText(k,PanelInputRaw(k));'),
@@ -150,7 +156,7 @@ class ConnectorSourceTests(unittest.TestCase):
       }
 '''),
             ('   if(placed && EntryAccepted(', '         protection<0?"ALERTA: reemplazo',
-             'f79d33284238b87e7a0a742b6a83887613c4c5f5', '''   if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE))
+             'e14272b8093b51cab1dd42566be88ed646d2e885', '''   if(placed && (result.retcode==TRADE_RETCODE_PLACED || result.retcode==TRADE_RETCODE_DONE))
    {
       ForgetPriceLevel(key);
       int protection=VerifyEntryProtection(request,result);
@@ -163,6 +169,10 @@ class ConnectorSourceTests(unittest.TestCase):
             self.assertEqual(git_blob(orders[first:last]), digest)
             orders = orders[:first] + previous + orders[last:]
         panel_hooks = [
+            ('   }\n'
+             '   // Report the raw reply. A returned ticket is not a verified association.\n'
+             '   PrintFormat("CSM: %s original=%I64u order=%I64u deal=%I64u",csmPanelStatus,ticket,result.order,result.deal);',
+             '      Print("Chu Sniper Manager: ",csmPanelStatus);\n   }'),
             ('      BrokerEntryOrder before={};\n'
              '      ReadEntryOrder(ticket,true,modify.symbol,modify.magic,newType,before);\n', ''),
             ('      modify.type_filling=ORDER_FILLING_RETURN;\n', ''),

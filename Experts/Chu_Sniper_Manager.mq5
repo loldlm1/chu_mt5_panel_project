@@ -266,7 +266,8 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
    }
    if(k=="send" || k=="apply" || k=="applyTP" || k=="realize" || k=="close")
    {
-      if(!TradePermissionsAllowed()) csmPanelStatus="Trading no permitido: requiere hedging y permisos";
+      if(!TradePermissionsAllowed())
+      {closeConfirmationDeadline=0;csmPanelStatus="Trading no permitido: requiere hedging y permisos";}
       else if(k=="send") SubmitOrder();
       else if(k=="apply")
       {
@@ -277,8 +278,7 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
          if(PanelHit(k,(int)lp,(int)dp) && ManagementApplyEnabled(true)) ApplyTakeProfitTargets();
       }
       else if(k=="realize") CloseManagedPositions(false);
-      else if(closeConfirmationDeadline>GetTickCount64()){closeConfirmationDeadline=0;CloseManagedPositions(true);}
-      else closeConfirmationDeadline=GetTickCount64()+4000;
+      else CloseManagedPositions(true);
    }
    RenderPanel();
 }

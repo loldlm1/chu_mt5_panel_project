@@ -4,6 +4,9 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Bind **Cerrar todo** to the selected positions. Require a new confirmation after the selection changes.
+- Recheck opening costs before each profit-target close. Require verified costs for the whole selection when using a percentage.
+- Log the original ticket and raw order and deal IDs for every attempted replacement after cancellation.
 - Preserve reported deal volume through Guardian recovery. Wait for matching execution evidence before linking entries or confirming fills after interruption.
 - Check the ordinary Guardian queue for missing events before sending or appending. Retain the acknowledged sequence and packet digest across restarts.
 - Keep new Guardian entries and replacements unresolved when the broker order predates the reservation, even with an explicit ticket. Use the broker quote clock to avoid excluding a genuine fill on a fast host.

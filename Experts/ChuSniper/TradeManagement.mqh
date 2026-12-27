@@ -360,59 +360,130 @@ double TargetCloseVolume(const PositionRow &row,const double target,const Profit
    if(row.vol-amount<minimum-1e-9)amount=RoundVolumeDown(row.vol-minimum);
    return amount>=minimum-1e-9?amount:0;
 }
+bool KnownCloseProjection(const PositionRow &row)
+{
+   return row.costKnown && MathIsValidNumber(row.floatPL) && MathIsValidNumber(row.vol) && row.vol>0;
+}
+bool SelectClosePosition(const PositionRow &row)
+{
+   return SelectManagedTicket(row.id) && (ulong)PositionGetInteger(POSITION_IDENTIFIER)==row.identifier &&
+      PositionGetInteger(POSITION_TYPE)==(tradeSide>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL);
+}
+bool RefreshCloseProjection(PositionRow &row)
+{
+   if(!KnownCloseProjection(row) || !ReadOpeningCost(row) || !SelectClosePosition(row) ||
+      !SameBrokerVolume(PositionGetDouble(POSITION_VOLUME),row.vol))return false;
+   row.swap=PositionGetDouble(POSITION_SWAP);
+   row.gross=PositionGetDouble(POSITION_PROFIT);
+   row.floatPL=PositionNet(row.gross,row.swap,row.cost);
+   return KnownCloseProjection(row);
+}
 // Grupo preserves the selected worst-first order. Check the same lot steps
 // before closing a loss that the planned profitable exits cannot cover.
-bool CanRealizeProfit(const PositionRow &rows[],const double target,const double minimum)
+bool CanRealizeProfit(const PositionRow &rows[],const double target,const double minimum,
+                      const int start,const ProfitTotal &executed,const bool recheck)
 {
-   ProfitTotal projected={};
-   for(int i=0;i<ArraySize(rows) && CompareCloseTarget(projected,target)<0;i++)
+   ProfitTotal projected=executed;
+   for(int i=start;i<ArraySize(rows) && CompareCloseTarget(projected,target)<0;i++)
    {
-      if(!rows[i].costKnown || !MathIsValidNumber(rows[i].floatPL) || rows[i].vol<=0)return false;
-      double amount=TargetCloseVolume(rows[i],target,projected,minimum);
+      PositionRow row=rows[i];
+      if(!KnownCloseProjection(row))return false;
+      if(recheck && i>start && !RefreshCloseProjection(row))return false;
+      double amount=TargetCloseVolume(row,target,projected,minimum);
       if(amount<=0)break;
-      projected.AddFloating(rows[i],amount/rows[i].vol);
+      projected.AddFloating(row,amount/row.vol);
    }
-   return MathIsValidNumber(projected.Net()) && projected.Net()>0;
+   return MathIsValidNumber(projected.Net()) && projected.Net()>MathMax(0,executed.Net());
+}
+// Confirm the original ticket/position pairs even if the terminal
+// enumerates them in a different order. Only the deadline arms a prompt.
+struct CloseTarget {ulong ticket,identifier;};
+bool ConfirmCloseScope(const PositionRow &rows[],const string scope)
+{
+   static CloseTarget armed[];
+   static string accountScope="";
+   static int side=0;
+   static bool group=false;
+   int count=ArraySize(rows);
+   bool confirming=closeConfirmationDeadline>GetTickCount64();
+   closeConfirmationDeadline=0;
+   if(count==0){csmPanelStatus="No hay posiciones elegibles";return false;}
+   bool matches=accountScope==scope && side==tradeSide && group==groupMode && ArraySize(armed)==count;
+   for(int i=0;i<count;i++)
+   {
+      if(!rows[i].identifier){csmPanelStatus="Posicion sin identificar: revisa el alcance";return false;}
+      for(int j=0;j<i;j++)
+         if(rows[i].id==rows[j].id){csmPanelStatus="Revisa las posiciones";return false;}
+      if(confirming && matches)
+      {
+         matches=false;
+         for(int j=0;j<count;j++)
+            if(armed[j].ticket==rows[i].id && armed[j].identifier==rows[i].identifier)
+            {matches=true;break;}
+      }
+   }
+   if(confirming)
+   {
+      if(!matches)csmPanelStatus="Posiciones cambiadas: revisa y vuelve a confirmar";
+      return matches;
+   }
+   if(ArrayResize(armed,count)!=count)return false;
+   for(int i=0;i<count;i++){armed[i].ticket=rows[i].id;armed[i].identifier=rows[i].identifier;}
+   accountScope=scope;side=tradeSide;group=groupMode;
+   closeConfirmationDeadline=GetTickCount64()+4000;
+   return false;
 }
 void CloseManagedPositions(bool all)
 {
-   if(!TradePermissionsAllowed()){csmPanelStatus="Cierre: trading no permitido";return;}
+   if(!TradePermissionsAllowed()){closeConfirmationDeadline=0;csmPanelStatus="Cierre: trading no permitido";return;}
    PositionRow rows[];
+   string scope=CurrentPanelScope();
    int n=CollectManagedPositions(rows);
-   ProfitTotal available={};
-   for(int i=0;i<n;i++) available.AddFloating(rows[i]);
-   double floating=available.Net();
-   double target=percentTargetMode?floating*PanelInputNumber("amount")/100:PanelInputNumber("amount");
-   if(n==0 || (!all && (target<=0 || target>floating+0.000001 || (percentTargetMode && PanelInputNumber("amount")>100))))
-   {csmPanelStatus="Selecciona posiciones y un monto valido";return;}
+   if(all && !ConfirmCloseScope(rows,scope))return;
    ProfitTotal executed={};
-   double min=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
-   if(!all && !CanRealizeProfit(rows,target,min))
-   {csmPanelStatus="Sin ganancia verificable: revisa monto, lote y costes";return;}
+   double min=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN),target=0;
+   if(!all)
+   {
+      ProfitTotal available={};
+      for(int i=0;i<n;i++)
+      {
+         // A percentage depends on the entire basket, even if a single
+         // position could cover the resulting amount.
+         if(percentTargetMode && !KnownCloseProjection(rows[i]))
+         {csmPanelStatus="Flotante sin verificar: revisa costes";return;}
+         available.AddFloating(rows[i]);
+      }
+      double floating=available.Net(),amount=PanelInputNumber("amount");
+      target=percentTargetMode?floating*amount/100:amount;
+      if(n==0 || !MathIsValidNumber(floating) || !MathIsValidNumber(target) || target<=0 ||
+         target>floating+0.000001 || (percentTargetMode && amount>100))
+      {csmPanelStatus="Selecciona posiciones y un monto valido";return;}
+      if(!CanRealizeProfit(rows,target,min,0,executed,false))
+      {csmPanelStatus="Sin ganancia verificable: revisa monto, lote y costes";return;}
+   }
    int changes=0, failures=0;
    bool incomplete=false;
    for(int i=0;i<n;i++)
    {
       if(!all && CompareCloseTarget(executed,target)>=0) break;
-      if(!TradePermissionsAllowed() || !SelectManagedTicket(rows[i].id) ||
-         PositionGetInteger(POSITION_TYPE)!=(tradeSide>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL))
-      {failures++;continue;}
+      // A verified close can leave a shortfall after the original plan
+      // stopped. Check the new participant before sizing any further exit.
+      if(!all && (!RefreshCloseProjection(rows[i]) ||
+         (rows[i].floatPL<=0 && !CanRealizeProfit(rows,target,min,i,executed,true))))
+      {csmPanelStatus=StringFormat("Neto %.2f | objetivo pendiente | revisa posiciones y costes",executed.Net());return;}
+      // Checking contributors may have selected another position.
+      if(!TradePermissionsAllowed() || scope!=CurrentPanelScope() || !SelectClosePosition(rows[i]))
+      {failures++;if(!all)break;continue;}
       double vol=PositionGetDouble(POSITION_VOLUME);
-      ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
-      PositionRow fresh=rows[i];
-      fresh.vol=vol;
-      fresh.swap=PositionGetDouble(POSITION_SWAP);
-      if(rows[i].vol>0)fresh.cost*=vol/rows[i].vol;
-      fresh.gross=PositionGetDouble(POSITION_PROFIT);
-      fresh.floatPL=PositionNet(fresh.gross,fresh.swap,fresh.cost);
-      double amount=all?vol:TargetCloseVolume(fresh,target,executed,min);
+      if(!all && !SameBrokerVolume(vol,rows[i].vol))break;
+      double amount=all?vol:TargetCloseVolume(rows[i],target,executed,min);
       if(amount<=0)break;
       bool full=amount>=vol-1e-9;
       if(!full && AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
       {csmPanelStatus="El cierre parcial de esta version requiere cuenta hedging";return;}
       bool sent=full?trade.PositionClose(rows[i].id):trade.PositionClosePartial(rows[i].id,amount);
       ProfitTotal net={};
-      if(!sent || !VerifiedCloseNet(rows[i],identifier,amount,net))
+      if(!sent || !VerifiedCloseNet(rows[i],rows[i].identifier,amount,net))
       {
          incomplete=true;
          if(!all) break;
