@@ -1,5 +1,5 @@
 #property strict
-#property version "0.201"
+#property version "0.202"
 #include <Trade/Trade.mqh>
 #include "ChuSniper/State.mqh"
 #include "ChuSniper/LicenseRuntime.mqh"
@@ -17,10 +17,11 @@
 
 int OnInit()
 {
+   if(!StartPanelTimer())return INIT_FAILED;
    trade.SetExpertMagicNumber(Magic);
    trade.SetTypeFillingBySymbol(_Symbol);
    ApplyPandoraChartStyle(ChartID());
-   ArrayResize(trailingRetryAfter,0);
+   for(int i=0;i<ArraySize(trailingPositions);i++)trailingPositions[i].retryAfter=0;
    tradeExecutionEnabled=SupportedTradingAccount();
    ChuInitializeLicense();
    csmPanelStatus=chuLicenseStatus!=CHU_LICENSE_VALID?ChuLicenseCaption(chuLicenseStatus):
@@ -29,19 +30,21 @@ int OnInit()
    // OnInit may run again without a new EA instance; discard stale object caches.
    ArrayResize(panelObjects,0);ArrayResize(priceLevels,0);InvalidatePositionFeeCache();
    chartLeftPressed=false;suppressPanelClick=false;editingStopPoints=false;
+   historyArrowCount=0;
    closeConfirmationDeadline=0;panelGesture=0;chartLineDragging=false;chartDragKey="";
    panelDirty=true;lastPanelRefresh=0;lastQuickQuoteRefresh=0;lastBEProjectionRefresh=0;lastTPProjectionRefresh=0;
    LoadPanelState();
    InitializeChartInteraction();
    JournalInit();
    GuardianClientInit();
-   EventSetMillisecondTimer(250);
    RenderPanel();
    return INIT_SUCCEEDED;
 }
 void OnDeinit(const int reason)
 {
-   EventKillTimer();
+   if(!panelTimerActive)return;
+   EventKillTimer();panelTimerActive=false;
+   GuardianClientShutdown();
    JournalShutdown();
    if(chartLineDragging) CancelChartDrag();
    FinishPanelGesture();
@@ -59,6 +62,13 @@ void OnTimer()
    if(panelGesture!=0 && now-panelGestureLastEvent>20000) FinishPanelGesture();
    // Keep server-side stop management active even during a chart gesture.
    UpdateTrailingStops();
+   // A Manager drag owns the pointer. Lift the existing controls only,
+   // without rebuilding the draft or interrupting the drag.
+   if(historyArrowCount<0 && (chartLineDragging || panelGesture!=0))
+   {
+      RefreshPanelLayer();
+      ChartRedraw();
+   }
    if(chartLineDragging)
    {
       // Quotes/positions may change even when the pointer is stationary.
@@ -85,20 +95,21 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
       HandleChartMouseMove((int)lp,(int)dp,sp);
       return;
    }
-   if(id==CHARTEVENT_CHART_CHANGE){panelDirty=true;return;}
+   if(id==CHARTEVENT_CHART_CHANGE){historyArrowCount=-1;panelDirty=true;return;}
    if(StringFind(sp,panelObjectPrefix)!=0) return;
    string k=StringSubstr(sp,StringLen(panelObjectPrefix));
    if(id==CHARTEVENT_OBJECT_DRAG) return; // Custom gestures own previews and pending edits.
    if(id==CHARTEVENT_OBJECT_ENDEDIT)
    {
+      string previousStatus=csmPanelStatus;
       if(k=="points")
       {
          editingStopPoints=false;
          double points=stopDistancePoints;
          if(!ReadPanelDecimal("points",points))
          {
-            SetPanelInputText("points",DoubleToString(stopDistancePoints,16));
-            csmPanelStatus="SL invalido: valor anterior conservado";RenderPanel();return;
+            SetPanelInputText("points",DoubleToString(stopDistancePoints,16),true);
+            csmPanelStatus="SL invalido: valor anterior conservado";RenderAfterPanelEdit(previousStatus);return;
          }
          // Use the retained precise numeric value when the caption is unchanged.
          stopDistancePoints=points;fixedStopMode=true;
@@ -117,8 +128,8 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
          double value=0;
          if(!ReadPanelDecimal(k,value) || (k=="ratio" && value<=0))
          {
-            SetPanelInputText(k,PanelInputRaw(k));
-            csmPanelStatus="Valor invalido: anterior conservado";RenderPanel();return;
+            SetPanelInputText(k,PanelInputRaw(k),true);
+            csmPanelStatus="Valor invalido: anterior conservado";RenderAfterPanelEdit(previousStatus);return;
          }
          SetPanelInputText(k,DoubleToString(value,16));
          if(k=="ratio")
@@ -131,7 +142,7 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
       {
          bool adjusted=false;AdaptManualPlan(riskRewardMode,adjusted);
       }
-      RenderPanel();return;
+      RenderAfterPanelEdit(previousStatus);return;
    }
    if(id!=CHARTEVENT_OBJECT_CLICK || chartLineDragging || panelGesture!=0 || suppressPanelClick) return;
    if(PriceLevelSlot(k)>=0 || !PanelControlVisible(k)) return;
@@ -206,7 +217,7 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
    {
       bool adjusted=false;AdaptManualPlan(k=="tpMode" && riskRewardMode,adjusted);
    }
-   if(k=="trail"){trailingMode=(trailingMode+1)%2;ArrayResize(trailingPositionTickets,0);ArrayResize(favorablePrices,0);ArrayResize(trailingRetryAfter,0);}
+   if(k=="trail"){trailingMode=(trailingMode+1)%2;ArrayResize(trailingPositions,0);}
    if(k=="units") {percentTargetMode=!percentTargetMode;SetPanelInputText("amount",percentTargetMode?"50":"100");}
    if(k=="be")
    {
@@ -215,16 +226,19 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
       else
       {
          // A sole held direction takes precedence. Never invert a prepared order.
-         int direction=ResolveBEActivationSide(tradeSide);
+         bool complete=false;
+         int direction=ResolveBEActivationSide(tradeSide,complete);
          PositionRow rows[];
-         if(direction!=0 && CollectManagedPositionsForSide(rows,direction)>0)
+         int count=direction==0?0:CollectManagedPositionsForSide(rows,direction);
+         if(!complete || count<0)csmPanelStatus="BE: alcance sin verificar";
+         else if(count>0)
          {
             double level=CalculateBreakEvenPrice(rows,direction);
             if(MathIsValidNumber(level) && level>0 && level!=EMPTY_VALUE)
             {
                breakEvenSide=direction;breakEvenPrice=level;breakEvenShown=true;
                if(!orderPrepared) tradeSide=direction;
-               csmPanelStatus="BE "+BESideCaption()+" proyectado: pendiente de aplicar";
+               csmPanelStatus=PendingProjectionStatus(false);
             }
             else csmPanelStatus="BE: nivel no disponible";
          }
@@ -237,16 +251,19 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
       if(takeProfitShown) takeProfitShown=false;
       else
       {
-         int direction=ResolveBEActivationSide(tradeSide);
+         bool complete=false;
+         int direction=ResolveBEActivationSide(tradeSide,complete);
          PositionRow rows[];
-         if(direction!=0 && CollectManagedPositionsForSide(rows,direction)>0)
+         int count=direction==0?0:CollectManagedPositionsForSide(rows,direction);
+         if(!complete || count<0)csmPanelStatus="TP: alcance sin verificar";
+         else if(count>0)
          {
-            double level=CalculateBreakEvenPrice(rows,direction,true);
+            double level=CalculateBreakEvenPrice(rows,direction);
             if(MathIsValidNumber(level) && level>0 && level!=EMPTY_VALUE)
             {
                takeProfitSide=direction;takeProfitPrice=level;takeProfitShown=true;
                if(!orderPrepared) tradeSide=direction;
-               csmPanelStatus="TP "+TPSideCaption()+" proyectado: pendiente de aplicar";
+               csmPanelStatus=PendingProjectionStatus(true);
             }
             else csmPanelStatus="TP: nivel no disponible";
          }
@@ -255,19 +272,19 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
    }
    if(k=="send" || k=="apply" || k=="applyTP" || k=="realize" || k=="close")
    {
-      if(!TradePermissionsAllowed()) csmPanelStatus="Trading no permitido: requiere hedging y permisos";
+      if(!TradePermissionsAllowed())
+      {closeConfirmationDeadline=0;csmPanelStatus="Trading no permitido: requiere hedging y permisos";}
       else if(k=="send") SubmitOrder();
       else if(k=="apply")
       {
-         if(PanelHit(k,(int)lp,(int)dp) && ManagementApplyEnabled(false)) ApplyBreakEvenStops();
+         if(PanelHit(k,(int)lp,(int)dp)) ApplyPreviewedBE();
       }
       else if(k=="applyTP")
       {
          if(PanelHit(k,(int)lp,(int)dp) && ManagementApplyEnabled(true)) ApplyTakeProfitTargets();
       }
       else if(k=="realize") CloseManagedPositions(false);
-      else if(closeConfirmationDeadline>GetTickCount64()){closeConfirmationDeadline=0;CloseManagedPositions(true);}
-      else closeConfirmationDeadline=GetTickCount64()+4000;
+      else CloseManagedPositions(true);
    }
    RenderPanel();
 }
@@ -277,7 +294,10 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &
    // SL-only modifications do not change the entry commissions.
    if(trans.type==TRADE_TRANSACTION_DEAL_ADD || trans.type==TRADE_TRANSACTION_DEAL_UPDATE ||
       trans.type==TRADE_TRANSACTION_DEAL_DELETE)
+   {
       InvalidatePositionFeeCache();
+      historyArrowCount=-1;
+   }
    // Broker history corrections can invalidate a previously verified origin.
    if(trans.type==TRADE_TRANSACTION_DEAL_UPDATE || trans.type==TRADE_TRANSACTION_DEAL_DELETE)
       ArrayResize(initialRiskCache,0);

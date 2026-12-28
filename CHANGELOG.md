@@ -2,6 +2,70 @@
 
 All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, with one version per merged update. The MQL5 metadata encodes the minor and patch as three digits (e.g. v0.13.0 = 0.130). Intermediate QA commits are part of the same version.
 
+## [0.20.2] — Unreleased
+
+- Withhold BE and TP coverage when the selection is incomplete. A BE preview limited to stop improvements keeps that restriction through Apply, even if a missing reading recovers before the click.
+- Cancel ambiguous Individual closes and skip conflicting holdings during protection. Reset trailing prices and retry delays when a ticket changes identity.
+- Preserve one external observation per key while the Guardian queue is full. Keep the same warning for license expiry through the final replacement check.
+- Require a complete live selection for Individual entry checks, grouped profit calculations, directional capacity and Guardian exposure. Keep verified tightening and explicit exits available.
+- Recheck opening charges, swaps and membership between requests. Pause on conflicting receipts and withhold uncertain idea assignments.
+- Verify that closed history can explain the saved stop-change volume. Report Guardian usage from the latest verified inventory.
+- Recheck live identifiers and historical tickets in bounded pages before inferring closures or advancing Journal checkpoints.
+
+- Require distinct broker tickets before using fills in recovery, profit, risk or trailing calculations. Keep Guardian’s first audit window through restarts.
+- Recheck earlier TP matches and applied targets against the same executable quote as the next change. Stop the batch if a winner becomes ineligible.
+- Skip unverified protection changes and retain explicit closes. Recheck pending orders before modifying or cancelling them. Require readable charges, size and direction for risk estimates.
+- Match individual entry tickets and volumes before linking a deal. Preserve confirmed protection warnings when another property is unavailable.
+- Record external stop violations only on evidence of a missing stop. Retry incomplete history before advancing Guardian’s cursor.
+- Count only fresh closing orders and fills toward realized profit. Continue explicit closes with an unconfirmed net when history is unavailable. Skip holdings whose side cannot be verified.
+- Use the same final broker quote second for protected entry receipts and recovery. Verify fill chronology in milliseconds and retain uncertainty on unreadable broker evidence.
+- Mark floating and projected P/L unavailable when opening fees cannot be verified. Preserve manual stop adjustments and refresh estimates as history recovers.
+- Reconcile opening fills, exits and live volume before trusting profit targets, risk, trailing history or a reported position size. Keep explicit closes available when costs are unknown.
+- Leave a new entry or replacement unverified when its order or deal predates the attempt. Keep the original ticket association separate from the raw reply.
+- Bind **Cerrar todo** to the selected positions. Require a new confirmation after the selection changes.
+- Recheck opening costs before each profit-target close. Require verified costs for the whole selection when using a percentage.
+- Log the original ticket and raw order and deal IDs for every attempted replacement after cancellation.
+- Preserve reported deal volume through Guardian recovery. Wait for matching execution evidence before linking entries or confirming fills after interruption.
+- Check the ordinary Guardian queue for missing events before sending or appending. Retain the acknowledged sequence and packet digest across restarts.
+- Keep new Guardian entries and replacements unresolved when the broker order predates the reservation, even with an explicit ticket. Use the broker quote clock to avoid excluding a genuine fill on a fast host.
+- Report partial market results independently of protection. Preserve a known SL/TP alert even if the other leg cannot be verified. For a same-ticket edit, distinguish an updated remainder from the filled position.
+- Require entry deals to explain nonzero order position IDs. Recheck live and historical order evidence before linking tickets.
+- Verify both the fill and remainder for partial pending entries and replacements. Check position IDs and live volume before linking classic tickets to a Journal idea and recover the actual replacement ticket from a matching deal.
+- Retain the Guardian reservation when active order state, fill history or remaining volume disagree, including pending edits. Verify split fills by position and account for reductions and closures.
+- Keep the latest Guardian refusal visible when a current grant and the prior result cannot fit together.
+- Resume interrupted external observations under the original event ID. Stop recovery if an unacknowledged event is missing.
+- Check the exact grant start before attributing a rule violation to an external deal in the same second.
+- Keep delivering a full Guardian audit queue while preserving external observations and their original reasons. Block protected increases until the waiting batch can be recorded.
+- Keep the first Guardian refusal on the BE status row alongside the number of covered tickets. The tooltip shows how many changes Guardian blocked. A rejected numeric edit highlights its own field and preserves the refusal through correction.
+- Fit Guardian warnings and broker outcomes to narrow status rows. Use spare spacing around the status and Journal rows to prevent clipped text, switching to Arial when the Pandora font is too tall. Keep the full message and pending reservation reference in the tooltip, subject to the terminal's text limit.
+- Preserve confirmed classic access when a healthy Journal sender shuts down. Record blocked requests against the verified local device when a refusal arrives before the lease loads.
+- Require Journal-enabled charts to initialize idea storage before using a shared Guardian grant. Restrict the expiry script's file operations to a fresh test folder.
+- Block new exposure if Manager cannot identify the account, even with Journal off. Keep in-flight reservations and audit records tied to their original account across sender and peer charts. Retry interrupted Guardian setup and preserve access refusals during recovery.
+- Show Bid and Ask at the symbol's precision on both quick buttons. Show a repeated Guardian warning only once.
+- Keep received Guardian denials effective across charts during lock contention. Explain account restoration separately from device replacement and retain queued audit evidence for verified recovery.
+- Show which chart holds the Journal sender lock and how to recover if it closes. Keep device, storage and queue notices separate from Guardian and trade alerts.
+- Sum split opening fees and verified closing fills consistently. Preserve the 0.005 target allowance when deciding whether to close the next lot.
+- Block zero-net take-profit and profit-taking plans when floating-point rounding leaves a tiny positive remainder. Preserve positive fractional amounts after fee allocation.
+- Remember the chosen panel position when switching chart tabs. Temporary size constraints and projection footers no longer overwrite untouched offsets.
+- Keep the panel readable when trade history appears over it. Preserve chart preferences for trade history, open levels and object descriptions.
+- Check that the selected lot steps can produce a profit before a target starts closing positions. Report unmet targets without changing the order of the positions.
+- Require a visible matching confirmation when a license activates. Use the pending return filling policy on same-type edits.
+- Recheck counterpart levels after slow preparation and revalidate ambiguous order references saved by older versions.
+- Warn on the one-second timer fallback. If neither timer can start, stop before touching charts or preferences and direct the operator to native MT5 controls.
+- Count all verified fills and costs for a grouped profit target. Pause on incomplete evidence while keeping explicit close-all actions available. Sum small fills with compensation so cumulative rounding does not block recovery.
+- Remove extra separators on small charts to keep the license caption readable. The title tooltip repeats the full text.
+- Keep unconfirmed stop retreats unresolved until the requested stop or closure is proven. Recheck full reservation references for entries without broker IDs and require consistent fill evidence before reconciliation.
+- Require reconfirmation when the pending type changes and proof of unchanged canceled volume before replacing a pending order. Reject off-step fixed lots even near a valid step. Keep the license footer current across activation and expiry.
+- Distinguish broker rejection from an unconfirmed entry, pending edit, deletion or replacement. Keep the alert visible when Guardian has a pending reservation and report lease or storage failures at the final check.
+- Use only committed numeric edits for sizing, partial closes and recovery. Reject malformed saved amounts and positive stops that would reload as zero. Canceling one projection no longer labels the other as unapplied.
+- Recheck the offline license immediately before submission, including after Guardian records its send intent. A pending replacement blocked after deletion reports that no new order was created. Existing protective reductions remain available.
+- Add a [no-order expiry regression](Scripts/Chu_Guardian_Expiry_Tests.mq5) with an isolated clock and storage for the final license check.
+- Check the lease and license against the same UTC second at each final submission decision.
+- Keep chart levels behind panel labels so the active side, order type and sizing controls stay readable during a draft.
+- Clear stale break-even and take-profit preview messages after cancellation, a scope change or the last eligible position closing. Preserve unrelated alerts.
+- Show precise sizing inputs, stop distances, ratios and lot amounts. Correcting a rounded value now replaces the previous input, and input feedback no longer hides unresolved broker or Guardian alerts.
+- Correct the chart title to show the current EA version. A structural test now checks the displayed version against the MQL5 metadata.
+
 ## [0.20.1] — Integrated 2026-12-18
 
 - Recognize an empty, successfully read account inventory in Guardian. Previously, hashing a zero-length input failed on build 6410 and blocked a first protected entry. Existing positions, pending orders and unreadable inventory retain their checks.

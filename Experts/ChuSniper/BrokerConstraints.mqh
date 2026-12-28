@@ -134,20 +134,44 @@ double RemainingDirectionalVolume(const int dir,const BrokerRules &b)
 {
    if(b.limitVolume<=0) return b.maxVolume;
    double used=0;
-   for(int i=0;i<PositionsTotal();i++)
+   ResetLastError();
+   int positions=PositionsTotal(),orders=OrdersTotal();
+   LiveInventory live;
+   if(!live.Start(positions,orders))return 0;
+   for(int i=0;i<positions;i++)
    {
-      if(!PositionGetTicket(i) || PositionGetString(POSITION_SYMBOL)!=_Symbol) continue;
-      bool buy=PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY;
-      if(buy==(dir>0)) used+=PositionGetDouble(POSITION_VOLUME);
+      ulong ticket=PositionGetTicket(i);
+      if(!ticket || !live.Position(i,ticket,(ulong)PositionGetInteger(POSITION_IDENTIFIER)))return 0;
+      string symbol=PositionGetString(POSITION_SYMBOL);
+      if(symbol=="")return 0;
+      if(symbol!=_Symbol)continue;
+      long side=PositionGetInteger(POSITION_TYPE);
+      if(side!=POSITION_TYPE_BUY && side!=POSITION_TYPE_SELL)return 0;
+      if((side==POSITION_TYPE_BUY)!=(dir>0))continue;
+      double volume=PositionGetDouble(POSITION_VOLUME);
+      if(!MathIsValidNumber(volume) || volume<=0)return 0;
+      used+=volume;
    }
-   for(int i=0;i<OrdersTotal();i++)
+   for(int i=0;i<orders;i++)
    {
-      if(!OrderGetTicket(i) || OrderGetString(ORDER_SYMBOL)!=_Symbol) continue;
+      if(!live.Order(i,OrderGetTicket(i)))return 0;
+      string symbol=OrderGetString(ORDER_SYMBOL);
+      if(symbol=="")return 0;
+      if(symbol!=_Symbol)continue;
       ENUM_ORDER_TYPE type=(ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
       if(type!=ORDER_TYPE_BUY && type!=ORDER_TYPE_SELL && !PendingEntryType(type) &&
-         type!=ORDER_TYPE_BUY_STOP_LIMIT && type!=ORDER_TYPE_SELL_STOP_LIMIT) continue;
-      if(BuyOrderType(type)==(dir>0)) used+=OrderGetDouble(ORDER_VOLUME_CURRENT);
+         type!=ORDER_TYPE_BUY_STOP_LIMIT && type!=ORDER_TYPE_SELL_STOP_LIMIT)return 0;
+      if(BuyOrderType(type)!=(dir>0))continue;
+      double volume=OrderGetDouble(ORDER_VOLUME_CURRENT);
+      if(!MathIsValidNumber(volume) || volume<=0)return 0;
+      used+=volume;
    }
+   if(!live.Complete(PositionsTotal(),OrdersTotal()))return 0;
+   for(int i=0;i<positions;i++)
+      if(PositionGetTicket(i)!=live.positions[i] ||
+         (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=live.identifiers[i])return 0;
+   for(int i=0;i<orders;i++)if(OrderGetTicket(i)!=live.orders[i])return 0;
+   if(positions!=PositionsTotal() || orders!=OrdersTotal() || GetLastError()!=0 || !MathIsValidNumber(used))return 0;
    return MathMax(0,MathMin(b.maxVolume,b.limitVolume-used));
 }
 bool SupportedTradingAccount()

@@ -9,31 +9,47 @@ struct JournalHint { ENUM_TRADE_TRANSACTION_TYPE type; ulong deal,order; };
 JournalHint journalHints[JOURNAL_HINTS];
 int journalHintHead=0,journalHintCount=0;
 bool journalGap=false,journalLostHint=false,journalHintsDirty=false,journalRevoked=false,journalRejected=false;
+bool journalShowRole=false;
+bool journalAuditIncomplete=false;
 string journalIdentity="",journalError="";
 ulong journalNextHttp=0,journalHeartbeatAt=0,journalSnapshotAt=0,journalLiveAt=0,journalAuditAt=0;
 int journalBackoff=5,journalEpoch=0;
 long journalWindowStart=0,journalWindowEnd=0;
+ulong journalWindowDeals[],journalWindowOrders[];
 int journalHistoryIndex=0,journalHistoryPhase=0;
-bool journalAudit=false;
+bool journalAudit=false,journalHistoryInvalidated=false;
 int journalLiveIndex=0,journalLivePhase=0,journalLiveEpoch=0,journalLiveCount=0,journalLiveOrders=0;
-string journalLiveIds="",journalOldIds="";
+LiveInventory journalLive;
+string journalLiveIds="",journalOldIds="",journalRetiredIds="";
 string journalOldList[];
 int journalMissingIndex=0;
 
+bool JournalHasLabel(string value)
+{
+   // Check a copy. Existing account bindings use the exact broker labels.
+   StringTrimLeft(value);
+   return value!="";
+}
 string JournalIdentity()
 {
-   return JournalHash(JournalQuote(AccountInfoString(ACCOUNT_COMPANY))+"|"+JournalQuote(AccountInfoString(ACCOUNT_SERVER))+"|"+
-      JournalUInt((ulong)AccountInfoInteger(ACCOUNT_LOGIN))+"|"+JournalQuote(AccountInfoString(ACCOUNT_CURRENCY)));
+   string company=AccountInfoString(ACCOUNT_COMPANY),server=AccountInfoString(ACCOUNT_SERVER);
+   long login=AccountInfoInteger(ACCOUNT_LOGIN);
+   string currency=AccountInfoString(ACCOUNT_CURRENCY);
+   if(login<=0 || !JournalHasLabel(company) || !JournalHasLabel(server) || !JournalHasLabel(currency))return "";
+   return JournalHash(JournalQuote(company)+"|"+JournalQuote(server)+"|"+
+      JournalUInt((ulong)login)+"|"+JournalQuote(currency));
 }
 void JournalInit()
 {
+   journalShowRole=false;journalAuditIncomplete=false;
    journalIdentity="";journalIdeaRoot="";journalRoot="";journalDevice="";journalToken="";journalCodeHash="";
    journalVersion=0;journalHistoryStart=0;journalCursor=0;journalAuditCursor=0;journalStorageFailed=false;
    journalHintHead=0;journalHintCount=0;journalGap=false;journalLostHint=false;journalHintsDirty=false;journalRevoked=false;journalRejected=false;journalError="";
    journalNextHttp=0;journalHeartbeatAt=0;journalSnapshotAt=0;journalLiveAt=0;journalAuditAt=0;journalBackoff=5;
-   journalWindowStart=0;journalWindowEnd=0;journalHistoryIndex=0;journalHistoryPhase=0;journalAudit=false;
+   journalWindowStart=0;journalWindowEnd=0;journalHistoryIndex=0;journalHistoryPhase=0;journalAudit=false;journalHistoryInvalidated=false;
    journalLivePhase=0;journalEpoch=0;ArrayResize(journalQueueFiles,0);journalQueueBytes=0;
    if(!JournalEnabled || MQLInfoInteger(MQL_TESTER) || AccountInfoInteger(ACCOUNT_LOGIN)<=0) return;
+   journalShowRole=true;
    journalIdentity=JournalIdentity();if(journalIdentity=="") return;
    string root="CSJ\\acct-"+journalIdentity+"\\";
    journalIdeaRoot=root+"ideas\\";
@@ -41,9 +57,53 @@ void JournalInit()
    string originHash=JournalHash(journalIdentity+"|"+JournalOrigin);if(originHash=="") return;
    journalRoot="CSJ\\sync-"+originHash+"\\";
    journalLock=FileOpen(root+"sender.lock",FILE_READ|FILE_WRITE|FILE_BIN); // no share flags
-   if(journalLock==INVALID_HANDLE){Print("Journal: another chart owns account synchronization");return;}
+   if(journalLock==INVALID_HANDLE)
+   {
+      // Failed opens can also mean inaccessible storage. Never claim a
+      // different chart is sending, or take ownership on a later timer.
+      Print("Journal: this chart cannot send. Check the sender and file access. If the sender closed, verify settings and reinitialize Journal.");
+      return;
+   }
    if(!JournalLoadState() || !JournalLoadQueue() || !JournalLoadHints())
    {journalStorageFailed=true;Print("Journal: storage integrity failure; preserve files for recovery");}
+}
+// A local sender lock says nothing about network reachability.
+string JournalRoleCaption(string &hint)
+{
+   if(journalRoot=="")
+   {
+      hint="Verifica la cuenta y el origen HTTPS de Journal en F7.";
+      return "Journal: revisa cuenta y origen";
+   }
+   if(journalLock==INVALID_HANDLE)
+   {
+      hint="Si se cerro el emisor, verifica cuenta, origen y desfase.\n"
+           "F7: aplica JournalEnabled=false y luego true. Revisa permisos.";
+      return "Journal: no envia | revisa emisor";
+   }
+   if(journalStorageFailed)
+   {
+      hint="Conserva los archivos privados. Revisa el almacenamiento y el registro Experts antes de reintentar.";
+      return "Journal: revisa archivos";
+   }
+   if(journalRevoked)
+   {
+      hint="Archivada: restaura y aplica JournalEnabled false/true sin codigo.\n"
+           "Si confirmas revocacion, concilia. F7: codigo nuevo.";
+      return "Journal: acceso rechazado | ver ayuda";
+   }
+   if(journalRejected)
+   {
+      hint="Conserva la cola. Revisa el registro Experts y el historial de Journal antes de reintentar.";
+      return "Journal: revisa cola rechazada";
+   }
+   if(journalAuditIncomplete)
+   {
+      hint="Conserva CSJ. Faltan eventos o acuses antiguos. Concilia el historial de Guardian antes de operar.";
+      return "Journal: auditoria incompleta";
+   }
+   hint="Este grafico tiene el turno de envio. Verifica la conexion y el historial en Journal.";
+   return "Journal: emisor local";
 }
 // Save bounded callback references before network work and on orderly shutdown.
 // A hard crash before the next timer can still require broker-history recovery.
@@ -90,8 +150,11 @@ void JournalShutdown()
 void JournalCapture(const MqlTradeTransaction &trans)
 {
    if(journalLock==INVALID_HANDLE || journalStorageFailed) return;
+   // Every callback can invalidate the live scan. Only order and deal
+   // notifications can invalidate history, even if a ticket is missing.
    journalEpoch++;
    if(trans.type==TRADE_TRANSACTION_REQUEST || trans.type==TRADE_TRANSACTION_POSITION) return;
+   journalHistoryInvalidated=true;
    if(trans.deal==0 && trans.order==0) return;
    if(journalHintCount>=JOURNAL_HINTS){journalGap=true;journalLostHint=true;journalHintsDirty=true;return;}
    int index=(journalHintHead+journalHintCount)%JOURNAL_HINTS;
@@ -128,9 +191,12 @@ bool JournalPair(const ulong now)
    if(basis<=86400){JournalFailure(now,"transport");return false;}
    // Old device packets remain on disk, never relabelled with another token.
    journalDevice=device;journalToken=token;journalCodeHash=hash;journalVersion=0;
+   // Neither a new link nor a new device inherits a classic confirmation.
+   // Publish the hold before making this device visible to other charts.
+   GuardianPublishDenial(0);
    journalHistoryStart=basis-86400;journalCursor=journalHistoryStart;journalAuditCursor=journalHistoryStart;
    if(!JournalSaveState() || !JournalLoadQueue()){journalStorageFailed=true;return false;}
-   journalRevoked=false;journalRejected=false;journalError="";journalWindowStart=0;journalLivePhase=0;
+   journalRevoked=false;journalRejected=false;journalAuditIncomplete=false;journalError="";journalWindowStart=0;journalLivePhase=0;
    journalHeartbeatAt=0;journalSnapshotAt=0;journalLiveAt=0;journalAuditAt=0;
    JournalSuccess(now);Print("Journal: device paired; clear pairing code from EA inputs");return true;
 }
@@ -167,7 +233,7 @@ bool JournalSendQueued(const ulong now)
    JournalPacket p;
    if(!JournalReadPacket(p)) return false;
    string response;int code=JournalHttp(JournalOrigin,p.endpoint,journalToken,p.body,response);
-   if(code==401){journalRevoked=true;journalError="transport";Print("Journal: device token rejected; pair a new device explicitly");return true;}
+   if(code==401){journalRevoked=true;journalError="transport";Print("Journal: access refused. Check archive or revocation before pairing.");return true;}
    if(code==409 || code==422 || code==413){journalRejected=true;journalError="transport";Print("Journal: server rejected queued packet; retained for recovery, HTTP ",code);return true;}
    if(code!=200 || !JournalAckMatches(response,p.ids,p.checkpoint,p.endpoint=="sync/snapshots"))
    {JournalFailure(now,"transport");return true;}
@@ -227,15 +293,28 @@ bool JournalHintStep()
    JournalHint h=journalHints[journalHintHead];JournalFact facts[];string data;long ms=0;bool ok=true;
    if(h.deal>0 && (h.type==TRADE_TRANSACTION_DEAL_ADD || h.type==TRADE_TRANSACTION_DEAL_UPDATE || h.type==TRADE_TRANSACTION_DEAL_DELETE))
    {
-      if(HistoryDealSelect(h.deal) && JournalDeal(h.deal,data,ms)) ok=JournalAddFact(facts,"deal",h.deal,ms,data);
+      // Selection proves presence. Failure to read the selected fact
+      // cannot convert an earlier deletion notification into a tombstone.
+      ResetLastError();
+      if(HistoryDealSelect(h.deal))
+      {
+         if(GetLastError()!=0 || !JournalDeal(h.deal,data,ms))return false;
+         ok=JournalAddFact(facts,"deal",h.deal,ms,data);
+      }
       else if(h.type==TRADE_TRANSACTION_DEAL_DELETE)
          ok=JournalAddFact(facts,"deal",h.deal,(long)TimeCurrent()*1000,"null");
       else {journalGap=true;}
    }
    if(h.order>0)
    {
-      if(JournalOrder(h.order,true,data,ms) || (HistoryOrderSelect(h.order) && JournalOrder(h.order,false,data,ms)))
+      ResetLastError();
+      bool active=OrderSelect(h.order);
+      if(!active)ResetLastError();
+      if(active || HistoryOrderSelect(h.order))
+      {
+         if(GetLastError()!=0 || !JournalOrder(h.order,active,data,ms))return false;
          ok=ok && JournalAddFact(facts,"order",h.order,ms,data);
+      }
       else if(h.type==TRADE_TRANSACTION_HISTORY_DELETE)
          ok=ok && JournalAddFact(facts,"order",h.order,(long)TimeCurrent()*1000,"null");
       else journalGap=true; // ORDER_DELETE alone is a normal transfer to history.
@@ -269,10 +348,16 @@ bool JournalHeartbeat(const ulong now)
    string body="{\"protocol\":1,\"status\":"+JournalQuote(status)+",\"pending\":"+IntegerToString(ArraySize(journalQueueFiles)+journalHintCount)+
       ",\"error\":"+(error==""?"null":JournalQuote(error))+"}";
    string response;int code=JournalHttp(JournalOrigin,"sync/heartbeat",journalToken,body,response);
-   if(code==401){journalRevoked=true;Print("Journal: device token rejected");return true;}
+   if(code==401){journalRevoked=true;Print("Journal: access refused. Check archive or revocation before pairing.");return true;}
    if(code!=200 || JournalField(response,"protocol")!="1" || JournalField(response,"ok")!="true") JournalFailure(now,"transport");
    else {JournalSuccess(now);journalHeartbeatAt=now+30000;}
    return true;
+}
+bool JournalHistoryRetry()
+{
+   journalError="history_unavailable";
+   journalWindowStart=0;
+   return false;
 }
 bool JournalHistoryStep(const ulong now)
 {
@@ -299,21 +384,51 @@ bool JournalHistoryStep(const ulong now)
       if(journalWindowEnd<=journalWindowStart){journalWindowStart=0;return false;}
       journalHistoryIndex=0;journalHistoryPhase=0;
    }
-   if(!HistorySelect((datetime)journalWindowStart,(datetime)(journalWindowEnd-1)))
-   {journalError="history_unavailable";return false;}
+   ResetLastError();
+   if(!HistorySelect((datetime)journalWindowStart,(datetime)(journalWindowEnd-1)))return JournalHistoryRetry();
+   int deals=HistoryDealsTotal(),orders=HistoryOrdersTotal();
+   if(GetLastError()!=0 || deals<0 || orders<0)return JournalHistoryRetry();
    JournalFact facts[];int index=journalHistoryIndex,phase=journalHistoryPhase,work=0;
-   while(work<JOURNAL_PAGE && phase<2)
+   if(phase==0 && index==0)
    {
-      int total=phase==0?HistoryDealsTotal():HistoryOrdersTotal();
-      if(index>=total){phase++;index=0;continue;}
-      ulong ticket=phase==0?HistoryDealGetTicket(index):HistoryOrderGetTicket(index);
-      string data;long ms=0;
-      bool ok=phase==0?JournalDeal(ticket,data,ms):JournalOrder(ticket,false,data,ms);
-      if(ticket==0 || !ok || !JournalAddFact(facts,phase==0?"deal":"order",ticket,ms,data))
-      {journalError="history_unavailable";return false;}
+      if(ArrayResize(journalWindowDeals,deals)!=deals || ArrayResize(journalWindowOrders,orders)!=orders)
+         return JournalHistoryRetry();
+   }
+   if(deals!=ArraySize(journalWindowDeals) || orders!=ArraySize(journalWindowOrders))return JournalHistoryRetry();
+   // Spend the same page budget on both passes. The second pass
+   // verifies membership before advancing the durable checkpoint.
+   if(phase>=2 && journalHistoryInvalidated)return JournalHistoryRetry();
+   while(work<JOURNAL_PAGE && phase<4)
+   {
+      bool deal=phase==0 || phase==2;
+      if(index>=(deal?deals:orders))
+      {
+         phase++;index=0;
+         if(phase==2)
+         {
+            if(!DistinctTickets(journalWindowDeals,deals) || !DistinctTickets(journalWindowOrders,orders))return JournalHistoryRetry();
+            journalHistoryInvalidated=false;
+         }
+         continue;
+      }
+      ResetLastError();
+      ulong ticket=deal?HistoryDealGetTicket(index):HistoryOrderGetTicket(index);
+      if(!ticket || GetLastError()!=0)return JournalHistoryRetry();
+      if(phase<2)
+      {
+         if(deal)journalWindowDeals[index]=ticket;
+         else journalWindowOrders[index]=ticket;
+         string data;long ms=0;
+         bool ok=deal?JournalDeal(ticket,data,ms):JournalOrder(ticket,false,data,ms);
+         if(!ok || !JournalAddFact(facts,deal?"deal":"order",ticket,ms,data))return JournalHistoryRetry();
+      }
+      else if(ticket!=(deal?journalWindowDeals[index]:journalWindowOrders[index]))return JournalHistoryRetry();
       index++;work++;
    }
-   bool finished=phase==2;
+   bool finished=phase==4;
+   ResetLastError();
+   if(HistoryDealsTotal()!=deals || HistoryOrdersTotal()!=orders || GetLastError()!=0 ||
+      (phase>=2 && journalHistoryInvalidated))return JournalHistoryRetry();
    if(!JournalQueueFacts(facts,finished?journalWindowStart:0,finished?journalWindowEnd:0,journalAudit)) return false;
    journalHistoryIndex=index;journalHistoryPhase=phase;
    if(finished)
@@ -340,35 +455,50 @@ bool JournalWritePositionInventory(const string ids)
    string hash=JournalHash("positions|"+ids);
    return hash!="" && JournalWriteText(journalRoot+"positions",hash+"\n"+ids);
 }
+bool JournalLiveCurrent()
+{
+   ResetLastError();
+   return journalLiveEpoch==journalEpoch && journalLiveCount==PositionsTotal() &&
+      journalLiveOrders==OrdersTotal() && GetLastError()==0;
+}
+bool RestartJournalLive()
+{
+   journalLivePhase=0;
+   return false;
+}
 bool JournalLiveStep(const ulong now)
 {
    if(journalLivePhase==0)
    {
       if(now<journalLiveAt) return false;
+      ResetLastError();
       journalLiveEpoch=journalEpoch;journalLiveCount=PositionsTotal();journalLiveOrders=OrdersTotal();
-      journalLiveIds="";journalOldIds="";
+      if(!journalLive.Start(journalLiveCount,journalLiveOrders))return false;
+      journalLiveIds="";journalOldIds="";journalRetiredIds="";
       if(!JournalReadPositionInventory(journalOldIds))
       {journalStorageFailed=true;return false;}
       journalLiveIndex=0;journalLivePhase=1;
    }
-   if(journalLiveEpoch!=journalEpoch || PositionsTotal()!=journalLiveCount || OrdersTotal()!=journalLiveOrders)
-   {journalLivePhase=0;return false;}
+   if(!JournalLiveCurrent())return RestartJournalLive();
    JournalFact facts[];int work=0;
    if(journalLivePhase==1)
    {
-      int index=journalLiveIndex;string ids=journalLiveIds;
+      int index=journalLiveIndex;string ids=journalLiveIds,unionIds=journalOldIds;
       while(index<journalLiveCount && work<JOURNAL_PAGE)
       {
+         ResetLastError();
          ulong ticket=PositionGetTicket(index),id=0;string data;long ms=0;
-         if(ticket==0 || !JournalPosition(ticket,id,data,ms) || !JournalAddFact(facts,"position",id,ms,data)) return false;
-         ids+="|"+JournalUInt(id)+"|";index++;work++;
+         if(!ticket || !journalLive.Position(index,ticket,(ulong)PositionGetInteger(POSITION_IDENTIFIER)) ||
+            !JournalPosition(ticket,id,data,ms) || id!=journalLive.identifiers[index] ||
+            !JournalAddFact(facts,"position",id,ms,data))return RestartJournalLive();
+         string token="|"+JournalUInt(id)+"|";
+         if(StringFind(unionIds,token)<0)unionIds+=token;
+         ids+=token;index++;work++;
       }
+      if(!DistinctTickets(journalLive.positions,index) || !DistinctTickets(journalLive.identifiers,index) ||
+         !JournalLiveCurrent())return RestartJournalLive();
       // Persist every observed ID before enqueue: a crash or interrupted scan
       // cannot lose the identity of a position already sent to the server.
-      string unionIds=journalOldIds;
-      string observed[];StringSplit(ids,124,observed);
-      for(int i=0;i<ArraySize(observed);i++)
-         if(observed[i]!="" && StringFind(unionIds,"|"+observed[i]+"|")<0) unionIds+="|"+observed[i]+"|";
       if(unionIds!=journalOldIds && !JournalWritePositionInventory(unionIds)){journalStorageFailed=true;return false;}
       journalOldIds=unionIds;
       if(!JournalQueueFacts(facts)) return false;
@@ -381,33 +511,61 @@ bool JournalLiveStep(const ulong now)
       int index=journalLiveIndex;
       while(index<journalLiveOrders && work<JOURNAL_PAGE)
       {
+         ResetLastError();
          ulong ticket=OrderGetTicket(index);string data;long ms=0;
-         if(ticket==0 || !JournalOrder(ticket,true,data,ms) || !JournalAddFact(facts,"order",ticket,ms,data)) return false;
+         if(!journalLive.Order(index,ticket) || !JournalOrder(ticket,true,data,ms) ||
+            !JournalAddFact(facts,"order",ticket,ms,data))return RestartJournalLive();
          index++;work++;
       }
+      if(!DistinctTickets(journalLive.orders,index) || !JournalLiveCurrent())return RestartJournalLive();
       if(!JournalQueueFacts(facts)) return false;
       journalLiveIndex=index;
       if(index==journalLiveOrders)
       {
-         ArrayResize(journalOldList,0);StringSplit(journalOldIds,124,journalOldList);journalMissingIndex=0;journalLivePhase=3;
+         ArrayResize(journalOldList,0);StringSplit(journalOldIds,124,journalOldList);journalMissingIndex=0;
+         journalLiveIndex=0;journalLivePhase=3;
       }
       return true;
    }
-   int index=journalMissingIndex;
+   // Include cached rows in a second, bounded membership pass.
+   // Counts and the transaction epoch fence every page through deletion.
+   if(journalLivePhase==3)
+   {
+      while(work<JOURNAL_PAGE && journalLiveIndex<journalLiveCount+journalLiveOrders)
+      {
+         int i=journalLiveIndex;
+         if(i<journalLiveCount)
+         {
+            if(PositionGetTicket(i)!=journalLive.positions[i] ||
+               (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=journalLive.identifiers[i])return RestartJournalLive();
+         }
+         else if(OrderGetTicket(i-journalLiveCount)!=journalLive.orders[i-journalLiveCount])return RestartJournalLive();
+         journalLiveIndex++;work++;
+      }
+      if(GetLastError()!=0 || !JournalLiveCurrent())return RestartJournalLive();
+      if(journalLiveIndex<journalLiveCount+journalLiveOrders)return true;
+      journalLivePhase=4;
+   }
+   int index=journalMissingIndex;string retired=journalRetiredIds;
    while(index<ArraySize(journalOldList) && work<JOURNAL_PAGE)
    {
       string id=journalOldList[index++];if(id=="") continue;
-      if(StringFind(journalLiveIds,"|"+id+"|")<0)
+      // A prior build could persist the same live identifier twice.
+      string token="|"+id+"|";
+      if(StringFind(journalLiveIds,token)<0 && StringFind(retired,token)<0)
       {
          ulong ticket=0;if(!JournalParseUInt(id,ticket) || ticket==0){journalStorageFailed=true;return false;}
          if(!JournalAddFact(facts,"position",ticket,(long)TimeCurrent()*1000,"null")) return false;
+         retired+=token;
       }
       work++;
    }
+   if(!JournalLiveCurrent())return RestartJournalLive();
    if(!JournalQueueFacts(facts)) return false;
-   journalMissingIndex=index;
+   journalMissingIndex=index;journalRetiredIds=retired;
    if(index==ArraySize(journalOldList))
    {
+      if(!JournalLiveCurrent())return RestartJournalLive();
       if(!JournalWritePositionInventory(journalLiveIds)){journalStorageFailed=true;return false;}
       journalLivePhase=0;journalLiveAt=now+60000;
    }

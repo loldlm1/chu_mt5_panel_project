@@ -1,17 +1,49 @@
-// Footer grows only for captions actually placed inside the panel.
+// Reserve the same row for every connector state, so a change of status
+// cannot move a trade control under the pointer.
+int JournalRowHeight(){return journalShowRole?29:0;}
+int JournalRowY(){return (panelMinimized?123:413)+CSM_QUICK_EXTRA;}
 struct ProjectionRect {int x,y,w,h;};
 ProjectionRect beProjectionRect,tpProjectionRect;
 int projectionFallbackMask=0;
 int PanelHeightForFallback(const int mask)
 {
-   return (panelMinimized?126:417)+CSM_QUICK_EXTRA+
+   return (panelMinimized?126:417)+CSM_QUICK_EXTRA+JournalRowHeight()+
           ((mask&1)!=0?29:0)+((mask&2)!=0?29:0);
 }
 int PanelBaseHeight(){return PanelHeightForFallback(projectionFallbackMask);}
+// Native six-point buttons need 11 pixels for Arial and 13 for Trebuchet MS.
+// Keep the trading rows and drag target sizes fixed. Use the actual rounded
+// gaps before moving a fallback caption into its own bottom padding.
+struct MessageRows {int status,journal,height,end;};
+void LayoutMessageRows(const double scale,const int mask,MessageRows &rows)
+{
+   int base=(int)MathMax(1,MathRound(25*scale));
+   int count=journalShowRole?2:1;
+   int fallbacks=((mask&1)!=0?1:0)+((mask&2)!=0?1:0);
+   int previous=(int)MathRound((JournalRowY()-58)*scale)+base;
+   int bottom=(int)MathRound(PanelHeightForFallback(mask)*scale);
+   int available=bottom-previous-fallbacks*base;
+   int boundary=mask?(int)MathRound((JournalRowY()+JournalRowHeight())*scale):bottom;
+   rows.height=(int)MathMax(base,MathMin(11,available/count));
+   int normal=(int)MathRound((JournalRowY()-29)*scale);
+   rows.status=(int)MathMax(previous,MathMin(normal,boundary-count*rows.height));
+   rows.journal=(int)MathMax(rows.status+rows.height,
+      MathMin(MathRound(JournalRowY()*scale),boundary-rows.height));
+   rows.end=(journalShowRole?rows.journal:rows.status)+rows.height;
+}
+void PanelMessageBounds(const string key,int &top,int &height)
+{
+   MessageRows rows;
+   LayoutMessageRows(panelDrawScale,projectionFallbackMask,rows);
+   top=key=="journal"?rows.journal:rows.status;
+   height=rows.height;
+}
 string QuickQuoteCaption(const bool buy,const MqlTick &quote,const bool available)
 {
    string side=buy?"BUY":"SELL";
-   return side+"  "+(available?PanelNumberText(buy?quote.ask:quote.bid):"--");
+   if(!available)return side+"  --";
+   double price=buy?quote.ask:quote.bid;
+   return side+"  "+(MathIsValidNumber(price)?DoubleToString(price,_Digits):"--");
 }
 // Quote-only update: no position/history queries or full layout on every tick.
 void RefreshQuickQuotes()
@@ -31,13 +63,15 @@ bool ProjectionRectsOverlap(const ProjectionRect &a,const ProjectionRect &b)
 {
    return a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y;
 }
-void ProjectionFallback(const int row,const ProjectionRect &panel,const double scale,ProjectionRect &r)
+void ProjectionFallback(const int row,const ProjectionRect &panel,const double scale,const int mask,ProjectionRect &r)
 {
-   int y=(panelMinimized?123:413)+CSM_QUICK_EXTRA+row*29;
+   int y=JournalRowY()+JournalRowHeight()+row*29;
+   MessageRows messages;
+   LayoutMessageRows(scale,mask,messages);
    r.x=panel.x+(int)MathRound(8*scale);
-   r.y=panel.y+(int)MathRound(y*scale);
    r.w=(int)MathMax(1,MathRound(444*scale));
    r.h=(int)MathMax(1,MathRound(25*scale));
+   r.y=panel.y+(int)MathMax(MathRound(y*scale),messages.end+row*r.h);
 }
 bool PlaceChartProjection(const double level,const int cw,const int ch,const ProjectionRect &panel,
                           const ProjectionRect &other,const bool avoidOther,ProjectionRect &r)
@@ -71,6 +105,9 @@ void ClampPanelGeometry()
 {
    int cw=(int)ChartGetInteger(0,CHART_WIDTH_IN_PIXELS),ch=(int)ChartGetInteger(0,CHART_HEIGHT_IN_PIXELS,0);
    panelScale=MathMax(0.65,MathMin(2.0,panelScale));
+   // MT5 can report a much smaller viewport while this chart is inactive.
+   int wantedX=panelGesture==1?panelX:preferredPanelX;
+   int wantedY=panelGesture==1?panelY:preferredPanelY;
    int active=(breakEvenShown?1:0)|(takeProfitShown?2:0);
    for(int mask=0;mask<=3;mask++)
    {
@@ -82,11 +119,11 @@ void ClampPanelGeometry()
       ProjectionRect panel,be,tp;
       ZeroMemory(be);ZeroMemory(tp);
       panel.w=(int)MathRound(460*scale);panel.h=(int)MathRound(height*scale);
-      panel.x=(int)MathMax(0,MathMin(panelX,cw>0?MathMax(0,cw-panel.w):panelX));
-      panel.y=(int)MathMax(0,MathMin(panelY,ch>0?MathMax(0,ch-panel.h):panelY));
+      panel.x=(int)MathMax(0,MathMin(wantedX,cw>0?MathMax(0,cw-panel.w):wantedX));
+      panel.y=(int)MathMax(0,MathMin(wantedY,ch>0?MathMax(0,ch-panel.h):wantedY));
       bool beInside=(mask&1)!=0,tpInside=(mask&2)!=0;
-      if(beInside) ProjectionFallback(0,panel,scale,be);
-      if(tpInside) ProjectionFallback(beInside?1:0,panel,scale,tp);
+      if(beInside) ProjectionFallback(0,panel,scale,mask,be);
+      if(tpInside) ProjectionFallback(beInside?1:0,panel,scale,mask,tp);
       if(breakEvenShown && !beInside &&
          !PlaceChartProjection(breakEvenPrice,cw,ch,panel,tp,tpInside,be)) continue;
       if(takeProfitShown && !tpInside &&
@@ -103,6 +140,7 @@ string ManagementApplyCaption(const ManagementPreview &v,const bool isTP)
 {
    string tag=isTP?"TP":"BE";
    if(!v.active) return "Aplicar "+tag;
+   if(v.total<0) return v.canApply?"Aplicar "+tag:tag+" no disp.";
    if(v.total>0 && v.exact==v.total) return tag+" aplicado";
    if(v.total>0 && v.exact+v.adapted==v.total) return tag+" adaptado";
    if(v.canApply)
@@ -123,10 +161,11 @@ color ManagementApplyColor(const ManagementPreview &v,const bool isTP)
 }
 string ManagementPreviewDetail(const ManagementPreview &v)
 {
-   string detail=StringFormat("Exactos %d | Adaptados %d | Validas %d/%d | Cambios %d | Freeze %d | Otros %d | Desconocidos %d",
-                       v.exact,v.adapted,v.valid,v.total,v.changes,v.frozen,v.invalid,v.unknown);
    if(!v.active) return "Proyeccion desactivada";
+   string detail=v.total<0?"Alcance sin verificar":StringFormat("Exactos %d | Adaptados %d | Validas %d/%d | Cambios %d | Freeze %d | Otros %d | Desconocidos %d",
+                       v.exact,v.adapted,v.valid,v.total,v.changes,v.frozen,v.invalid,v.unknown);
    if(!v.permitted) detail+=" | Trading no permitido";
+   else if(v.improvementsOnly && v.canApply) detail+=" | Solo mejoras de SL";
    else if(!v.known) detail+=" | Datos no disponibles";
    else if(v.requested!=EMPTY_VALUE && v.subset!=EMPTY_VALUE && (v.requested<0 || v.subset<=0)) detail+=" | Revisar rentabilidad";
    return detail;
@@ -138,12 +177,12 @@ void DrawManagementApply(const bool isTP,const int x,const int y,const Managemen
    ObjectSetString(0,PanelObjectName(key),OBJPROP_TOOLTIP,ManagementPreviewDetail(v));
    ObjectSetInteger(0,PanelObjectName(key),OBJPROP_STATE,false);
 }
-void ReadManagementPreview(PositionRow &rows[],const bool isTP,ManagementPreview &v)
+void ReadManagementPreview(PositionRow &rows[],const int count,const bool isTP,ManagementPreview &v)
 {
    BrokerRules b;MqlTick q={};
    bool rulesKnown=ReadBrokerRules(b);
    SymbolInfoTick(_Symbol,q);
-   BuildManagementPreview(rows,isTP?takeProfitShown:breakEvenShown,isTP,
+   BuildManagementPreview(rows,count,isTP?takeProfitShown:breakEvenShown,isTP,
                           isTP?takeProfitSide:breakEvenSide,isTP?takeProfitPrice:breakEvenPrice,
                           q,b,rulesKnown,TradePermissionsAllowed(),v);
 }
@@ -153,7 +192,7 @@ void ReadManagementPreview(PositionRow &rows[],const bool isTP,ManagementPreview
 void DrawTPMetrics(const int x,const int y,const ManagementPreview &v)
 {
    int covered=v.exact+v.adapted;
-   string coverage="--",profit="--";
+   string coverage=v.total<0?"No disponible":"--",profit="--";
    if(v.active && v.total>0)
    {
       if(covered>0) coverage=StringFormat("%d/%d cubiertas",covered,v.total);
@@ -179,25 +218,37 @@ void DrawTPMetrics(const int x,const int y,const ManagementPreview &v)
    ObjectSetInteger(0,PanelObjectName("tpcoverage"),OBJPROP_STATE,false);
    ObjectSetInteger(0,PanelObjectName("tpnet"),OBJPROP_STATE,false);
 }
-void RefreshManagementApply(const bool isTP,PositionRow &rows[])
+void RefreshManagementApply(const bool isTP,PositionRow &rows[],const int count)
 {
    // Existing expanded row coordinates; hidden by DrawPanelObject in compact mode.
    int y=(isTP?326:297)+CSM_QUICK_EXTRA;
    if(isTP)
    {
-      ReadManagementPreview(rows,true,tpPreview);
+      ReadManagementPreview(rows,count,true,tpPreview);
       DrawManagementApply(true,120,y,tpPreview);
       DrawTPMetrics(8,y,tpPreview);
    }
-   else {ReadManagementPreview(rows,false,bePreview);DrawManagementApply(false,120,y,bePreview);}
+   else {ReadManagementPreview(rows,count,false,bePreview);DrawManagementApply(false,120,y,bePreview);}
 }
 bool ManagementApplyEnabled(const bool isTP){return isTP?tpPreview.canApply:bePreview.canApply;}
-void RenderManagementProjection(PositionRow &rows[],const bool isTP,const double floating)
+void ApplyPreviewedBE()
+{
+   if(ManagementApplyEnabled(false))ApplyBreakEvenStops(bePreview.improvementsOnly);
+}
+string ScopeCaption(const PositionRow &rows[],const bool complete)
+{
+   if(!complete)return _Symbol+" "+(tradeSide>0?"Compras":"Ventas")+" | Alcance y flotante sin verificar";
+   double floating=FloatingProfit(rows);
+   string net=floating==EMPTY_VALUE?"sin verificar":StringFormat("%+.2f",floating);
+   return StringFormat("%s %s | %d posiciones | Flotante %s",_Symbol,tradeSide>0?"Compras":"Ventas",ArraySize(rows),net);
+}
+void RenderManagementProjection(PositionRow &rows[],const bool isTP)
 {
    int direction=isTP?takeProfitSide:breakEvenSide;
    double level=isTP?takeProfitPrice:breakEvenPrice;
    string tag=isTP?"TP":"BE",side=direction>0?"BUY":"SELL";
-   double at=ArraySize(rows)>0?ProfitAtPriceLevel(rows,level,direction,isTP):EMPTY_VALUE;
+   double floating=FloatingProfit(rows);
+   double at=ArraySize(rows)>0 && floating!=EMPTY_VALUE?ProfitAtPriceLevel(rows,level,direction):EMPTY_VALUE;
    double bal=AccountInfoDouble(ACCOUNT_BALANCE);
    string preview=at==EMPTY_VALUE?tag+" "+side+": estimacion no disponible":
       StringFormat("%s %s proy. %+.2f %s (%+.2f%%) | Retroceso %.2f",tag,side,at,
@@ -209,6 +260,24 @@ void RenderManagementProjection(PositionRow &rows[],const bool isTP,const double
    DrawPanelObjectRaw(key,OBJ_BUTTON,r.x,r.y,r.w,r.h,preview,PanelAccent(CSM_PANEL_NAVY),ink,
       (int)MathMax(6,MathMin(10,MathRound(r.h*0.4))));
    ObjectSetInteger(0,PanelObjectName(key),OBJPROP_STATE,false);
+}
+// Refresh each visible side once. The floating row and both captions
+// must agree when a fee disappears or becomes available during a drag.
+void RefreshProjectionSide(const int direction)
+{
+   PositionRow rows[];
+   int count=CollectManagedPositionsForSide(rows,direction,true);
+   if(direction==tradeSide)DrawPanelButton("scopeinfo",8,268+CSM_QUICK_EXTRA,444,ScopeCaption(rows,count>=0));
+   if(breakEvenShown && breakEvenSide==direction)
+   {
+      RenderManagementProjection(rows,false);
+      RefreshManagementApply(false,rows,count);
+   }
+   if(takeProfitShown && takeProfitSide==direction)
+   {
+      RenderManagementProjection(rows,true);
+      RefreshManagementApply(true,rows,count);
+   }
 }
 void RefreshManagementProjectionDuringDrag(const bool force=false)
 {
@@ -223,44 +292,195 @@ void RefreshManagementProjectionDuringDrag(const bool force=false)
    int oldMask=projectionFallbackMask,oldX=panelX,oldY=panelY;
    double oldScale=panelDrawScale;
    ClampPanelGeometry();
-   if(oldX!=panelX || oldY!=panelY || MathAbs(oldScale-panelDrawScale)>1e-10)
+   if(oldX!=panelX || oldY!=panelY || MathAbs(oldScale-panelDrawScale)>1e-10 ||
+      (oldMask!=projectionFallbackMask && MathRound(25*panelDrawScale)<11))
    {
       RenderPanel();
       return;
    }
    if(oldMask!=projectionFallbackMask)
       DrawPanelObject("bg",OBJ_RECTANGLE_LABEL,0,0,460,PanelBaseHeight(),"",PanelBackground(),PanelBorder());
-   PositionRow rows[];
-   int count=CollectManagedPositionsForSide(rows,isTP?takeProfitSide:breakEvenSide,true);
-   double floating=0;
-   for(int i=0;i<count;i++) floating+=rows[i].floatPL;
-   RenderManagementProjection(rows,isTP,floating);
-   RefreshManagementApply(isTP,rows);
-   if(breakEvenShown && takeProfitShown)
-   {
-      if(breakEvenSide==takeProfitSide)
-      {
-         RenderManagementProjection(rows,!isTP,floating);
-         RefreshManagementApply(!isTP,rows);
-      }
-      else
-      {
-         PositionRow otherRows[];
-         int otherCount=CollectManagedPositionsForSide(otherRows,isTP?breakEvenSide:takeProfitSide,true);
-         double otherFloating=0;
-         for(int i=0;i<otherCount;i++) otherFloating+=otherRows[i].floatPL;
-         RenderManagementProjection(otherRows,!isTP,otherFloating);
-         RefreshManagementApply(!isTP,otherRows);
-      }
-   }
+   InvalidatePositionFeeCache();
+   RefreshProjectionSide(tradeSide);
+   if((breakEvenShown && breakEvenSide!=tradeSide) || (takeProfitShown && takeProfitSide!=tradeSide))
+      RefreshProjectionSide(-tradeSide);
    ChartRedraw();
+}
+// A missing response cannot prove that the broker rejected a request.
+// Keep the same evidence threshold as the durable Guardian reservation.
+string BrokerFailureHeadline(const string action,const bool rejected,const bool replaced)
+{
+   string prefix=replaced?"ALERTA: eliminada; ":"ALERTA: ";
+   return prefix+(rejected?"rechazo de "+action:action+" sin confirmar; revisa broker");
+}
+string BrokerFailureStatus(const string action,const MqlTradeResult &result,const ulong replaced=0)
+{
+   string status=BrokerFailureHeadline(action,GuardianDefiniteReject(result),replaced>0);
+   if(replaced>0)status+=StringFormat(" (#%I64u)",replaced);
+   return status+StringFormat(" (%u)",result.retcode)+(StringLen(result.comment)>0?" "+result.comment:"");
+}
+bool PanelStatusFits(const string text,const int width)
+{
+   uint pixels=0,height=0;
+   int points=PanelButtonFont(),top=0,rowHeight=0;
+   PanelMessageBounds("status",top,rowHeight);
+   string font=PanelMessageFont(points,rowHeight);
+   return TextSetFont(font,-10*points) && TextGetSize(text,pixels,height) &&
+          (int)pixels+6<=(int)MathRound(width*panelDrawScale);
+}
+string PanelAlertCaption(const string alert,const int width)
+{
+   if(PanelStatusFits(alert,width))return alert;
+   // BrokerFailureStatus puts the ticket, code and broker comment last.
+   // Keep the entire outcome when only those details need the tooltip.
+   int suffix=StringFind(alert," (");
+   string core=suffix<0?alert:StringSubstr(alert,0,suffix);
+   if(suffix>=0 && PanelStatusFits(core,width))return core;
+   if(core==BrokerFailureHeadline("reemplazo",false,true))
+      return "ALERTA: eliminada; nueva sin confirmar";
+   if(core==BrokerFailureHeadline("reemplazo",true,true))
+      return "ALERTA: eliminada; nueva rechazada";
+   // Match only the Manager's outcome, never the broker's comment.
+   if(StringFind(core,"ALERTA: pendiente eliminada; Guardian bloqueo")==0)
+      return "ALERTA: eliminada; nueva bloqueada";
+   if(StringFind(core,"ALERTA: #")==0 && StringFind(core,"eliminada; licencia no valida")>0)
+      return "ALERTA: eliminada; nueva NO creada";
+   if(StringFind(core,"ALERTA: cancelacion no reconciliada")==0)
+      return "ALERTA: baja incierta; nueva NO creada";
+   if(StringFind(core,"ALERTA: reemplazo con SL/TP")==0)
+      return "ALERTA: fallo SL/TP en reemplazo";
+   int advice=StringFind(core,"; revisa ");
+   string summary=advice<0?core:StringSubstr(core,0,advice);
+   if(!PanelStatusFits(summary,width))StringReplace(summary," a mercado "," ");
+   return summary;
+}
+// A BE result carries the first refusal immediately after the covered count.
+// Only recognize Manager prefixes, never quoted text in a broker comment.
+int PanelGuardianResult(const string action)
+{
+   if(StringFind(action,"Guardian: ")==0)return 0;
+   if(StringFind(action,"BE BUY ")!=0 && StringFind(action,"BE SELL ")!=0)return -1;
+   int split=StringFind(action," | ");
+   return split>0 && StringFind(action," | Guardian: ")==split?split+3:-1;
+}
+// Shortest actionable part of a Manager result. Never interpret broker
+// comments as evidence of a changed outcome.
+string PanelActionSummary(const string action,const bool standalone)
+{
+   if(StringFind(action,"Pendiente conservada:")==0)return "Pendiente conservada";
+   int rejection=StringFind(action,": rechazo previo ");
+   if(rejection>=0)
+   {
+      int code=rejection+StringLen(": rechazo previo ");
+      int end=StringFind(action," ",code);
+      return "rechazo previo "+StringSubstr(action,code,end<0?-1:end-code);
+   }
+   int partial=StringFind(action," parcial: ");
+   if(partial>0)
+   {
+      int adjustment=StringFind(action," | ",partial);
+      return StringSubstr(action,partial+1,adjustment<0?-1:adjustment-partial-1);
+   }
+   if(StringFind(action,"SL/TP no verificado")>=0)
+   {
+      if(standalone && StringFind(action,": aceptada; SL/TP")>0)return "aceptada; SL/TP no verificado";
+      if(standalone && StringFind(action,"Reemplazo aceptado:")==0)return "aceptado; SL/TP no verificado";
+      return "SL/TP no verificado";
+   }
+   if(StringFind(action,"niveles no verificados")>=0)
+      return standalone?"aceptada; niveles no verificados":"niveles no verificados";
+   if(StringFind(action,"confirma de nuevo")>=0)return "confirma de nuevo";
+   if(StringFind(action,"SIN SL")>=0)return "SIN SL";
+   int split=StringFind(action," | ");
+   if(split<0)return "";
+   string first=StringSubstr(action,0,split);
+   if(PanelGuardianResult(action)>0)
+   {
+      int counts=StringFind(action," | ",split+3);
+      return counts<0?action:StringSubstr(action,0,counts);
+   }
+   if(StringFind(action," | revisar")>=0)return first+" | revisar";
+   if(StringFind(action," | objetivo pendiente")>=0)return first+" | objetivo pendiente";
+   int issues=StringFind(action," | incidencias ");
+   if(issues>=0)return first+StringSubstr(action,issues);
+   return "";
+}
+string PanelStatusCaption(const string guardian,const string action,const string detail,const int width)
+{
+   if(StringFind(action,"ALERTA:")==0)return PanelAlertCaption(action,width);
+   bool version=StringFind(guardian,"Guardian: v")==0;
+   if(version && PanelGuardianResult(action)==0)
+   {
+      string prior=" | ultimo: "+StringSubstr(action,StringLen("Guardian: "));
+      if(PanelStatusFits(guardian+prior,width))return guardian+prior;
+      if(PanelStatusFits("Guardian: vigente"+prior,width))return "Guardian: vigente"+prior;
+      if(PanelStatusFits("Vigente"+prior,width))return "Vigente"+prior;
+      return "ultimo: "+StringSubstr(action,StringLen("Guardian: "));
+   }
+   if(PanelStatusFits(detail,width))return detail;
+   if(version || guardian=="")
+   {
+      if(action=="" || (version && action==AccountModeCaption()+": selecciona Comprar o Vender"))return guardian;
+      if(version && PanelStatusFits(action,width))return action;
+      string result=PanelActionSummary(action,true);
+      if(PanelGuardianResult(action)>0 && !PanelStatusFits(result,width))
+         StringReplace(result," | Guardian: "," | ");
+      return result==""?action:result;
+   }
+   string summary=PanelActionSummary(action,false);
+   string warning=guardian;
+   int reference=StringFind(guardian," CSG-");
+   if(reference>0 && (summary!="" || !PanelStatusFits(guardian,width)))
+      warning=StringSubstr(guardian,0,reference);
+   if(summary=="")return warning;
+   if(PanelStatusFits(warning+" | "+summary,width))return warning+" | "+summary;
+   string shortWarning=StringSubstr(warning,StringLen("Guardian: "));
+   if(PanelStatusFits(shortWarning+" | "+summary,width))return shortWarning+" | "+summary;
+   if(shortWarning=="reserva pendiente" && StringFind(summary,"parcial: ")==0)
+   {
+      string brief="reserva | "+summary;
+      if(PanelStatusFits(brief,width))return brief;
+      return "reserva | parcial: revisar";
+   }
+   return warning;
+}
+void DrawPanelStatus(const int x,const int y,const string guardianCaption)
+{
+   // MT5 can truncate button text before the end of a reservation reference.
+   // Keep the new alert visible and both complete messages in the tooltip.
+   string detail=csmPanelStatus;
+   if(guardianCaption!="" && guardianCaption!=csmPanelStatus)detail=guardianCaption+" | "+csmPanelStatus;
+   int width=panelMinimized?444:415;
+   string visible=PanelStatusCaption(guardianCaption,csmPanelStatus,detail,width);
+   DrawPanelButton("status",x,y,width,visible);
+   ObjectSetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP,detail);
+}
+string PendingProjectionStatus(const bool tp)
+{
+   return (tp?"TP "+TPSideCaption():"BE "+BESideCaption())+" proyectado: pendiente de aplicar";
+}
+// Scope changes and disappearing positions can dismiss a preview without a
+// button click. Replace only its own pending hint, never a later alert.
+void RefreshProjectionStatus()
+{
+   if(!breakEvenShown && csmPanelStatus==PendingProjectionStatus(false))
+      csmPanelStatus="Proyeccion BE cancelada";
+   else if(!takeProfitShown && csmPanelStatus==PendingProjectionStatus(true))
+      csmPanelStatus="Proyeccion TP cancelada";
+}
+void DrawPanelTitle(const int x,const int y)
+{
+   string title="Chu Sniper | v0.20.2 | "+AccountModeCaption()+" | "+ChuLicenseCaption(chuLicenseStatus)+(SupportedTradingAccount()?"":" (solo vista)");
+   // The six-point font floor stops shrinking before the chart does.
+   if(panelDrawScale<0.55)StringReplace(title," | "," ");
+   DrawPanelButton("title",x,y,407,title);
+   ObjectSetString(0,PanelObjectName("title"),OBJPROP_TOOLTIP,title+(panelTimerSlow?" | Timer 1 s":""));
 }
 void RenderPanel()
 {
    PositionRow rows[];
+   if(breakEvenShown || takeProfitShown || panelDirty)InvalidatePositionFeeCache();
    int count=CollectManagedPositions(rows,true);
-   double floating=0;
-   for(int i=0;i<count;i++) floating+=rows[i].floatPL;
    PositionRow beRows[],tpRows[];
    int beCount=0,tpCount=0;
    if(breakEvenShown)
@@ -279,7 +499,7 @@ void RenderPanel()
    ClampPanelGeometry();
    int x=8,y=7;
    DrawPanelObject("bg",OBJ_RECTANGLE_LABEL,0,0,460,PanelBaseHeight(),"",PanelBackground(),PanelBorder());
-   DrawPanelButton("title",x,y,407,"Chu Sniper | v0.20.0 | "+AccountModeCaption()+" | "+ChuLicenseCaption(chuLicenseStatus)+(SupportedTradingAccount()?"":" (solo vista)"));
+   DrawPanelTitle(x,y);
    DrawPanelButton("minimize",x+412,y,32,panelMinimized?"+":"-");
    y+=29;
    MqlTick quickQuote;
@@ -295,8 +515,8 @@ void RenderPanel()
    string riskCaption=riskMode==0?"% cuenta":riskMode==1?AccountInfoString(ACCOUNT_CURRENCY):"lotes";
    string quickInfo=stopDistancePoints==0?
       StringFormat("SIN SL | riesgo no limitado | lote %s %s",riskMode==2?"fijo":"min.",
-                   PanelNumberText(riskMode==2?PanelInputNumber("riskval"):SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN))):
-      StringFormat("Rapido: %s %s | SL %s pts | R:B %s",PanelNumberText(PanelInputNumber("riskval")),riskCaption,PanelNumberText(stopDistancePoints),PanelNumberText(rewardRiskRatio));
+                   PanelDecimalText(riskMode==2?PanelInputNumber("riskval"):SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN))):
+      StringFormat("Rapido: %s %s | SL %s pts | R:B %s",PanelDecimalText(PanelInputNumber("riskval")),riskCaption,PanelDecimalText(stopDistancePoints),PanelDecimalText(rewardRiskRatio));
    DrawPanelButton("quickInfo",x,y,444,quickInfo,stopDistancePoints==0?highlightColor:CSM_PANEL_NAVY);
    y+=29;
    // Direction is retained when the draft is canceled. Active drafts use side ink.
@@ -339,20 +559,21 @@ void RenderPanel()
       // Rendering does not change the operator's settings.
    }
    string draftCaption=valid?(stopDistancePoints==0?
-      StringFormat("SIN SL | lote %s | riesgo no limitado",PanelNumberText(lot)):
-      StringFormat("Lote %s | SL %s pts | Riesgo %.2f %s",PanelNumberText(lot),PanelNumberText(MathAbs(csmPlannedEntry-plannedStopLoss)/_Point),loss,AccountInfoString(ACCOUNT_CURRENCY))):
+      StringFormat("SIN SL | lote %s | riesgo no limitado",PanelDecimalText(lot)):
+      StringFormat("Lote %s | SL %s pts | Riesgo %.2f %s",PanelDecimalText(lot),PanelNumberText(MathAbs(csmPlannedEntry-plannedStopLoss)/_Point),loss,AccountInfoString(ACCOUNT_CURRENCY))):
       (orderPrepared?(stopDistancePoints==0?"SIN SL | lote/niveles invalidos":"Niveles/riesgo invalidos; revisa o confirma ajuste"):"Prepara la orden y ajusta los niveles");
    DrawPanelButton("preview",x,y,444,draftCaption,orderPrepared && stopDistancePoints==0?highlightColor:CSM_PANEL_NAVY);
    y+=29;
    DrawPanelButton("send",x,y,444,chuLicenseStatus==CHU_LICENSE_VALID?(orderPrepared?"Confirmar "+OrderTypeCaption(type):"Confirmar orden"):ChuLicenseCaption(chuLicenseStatus),valid && chuLicenseStatus==CHU_LICENSE_VALID?buyColor:CSM_PANEL_NAVY);
    y+=29;
    string trailCaption=trailingMode?StringFormat("Trailing 1R | sin SL %d | desconocido %d",trailingNoSL,trailingUnknown):"Trailing: Apagado";
+   if(panelTimerSlow)trailCaption="Timer 1 s | "+trailCaption;
    DrawPanelButton("trail",x,y,444,trailCaption,trailingMode?highlightColor:CSM_PANEL_NAVY);
    y+=29;
-   DrawPanelButton("scopeinfo",x,y,444,StringFormat("%s %s | %d posiciones | Flotante %+.2f",_Symbol,tradeSide>0?"Compras":"Ventas",count,floating));
+   DrawPanelButton("scopeinfo",x,y,444,ScopeCaption(rows,count>=0));
    y+=29;
-   ReadManagementPreview(beRows,false,bePreview);
-   ReadManagementPreview(tpRows,true,tpPreview);
+   ReadManagementPreview(beRows,beCount,false,bePreview);
+   ReadManagementPreview(tpRows,tpCount,true,tpPreview);
    DrawPanelButton("be",x,y,108,breakEvenShown?"X BE "+BESideCaption():"Break-even",breakEvenShown?highlightColor:CSM_PANEL_NAVY);
    DrawManagementApply(false,x+112,y,bePreview);
    DrawPanelButton("units",x+222,y,108,percentTargetMode?"% flotante":"Dinero",highlightColor);
@@ -365,24 +586,26 @@ void RenderPanel()
    DrawPanelButton("realize",x,y,218,"Realizar ganancia",infoColor);
    DrawPanelButton("close",x+222,y,222,closeConfirmationDeadline>GetTickCount64()?"Confirmar cerrar todo":"Cerrar todo",sellColor);
    y+=29;
-   string guardianCaption=GuardianStatusCaption();
-   DrawPanelButton("status",x,y,panelMinimized?444:415,guardianCaption==""?csmPanelStatus:guardianCaption+" | "+csmPanelStatus);
-   if(guardianCaption!="")ObjectSetString(0,PanelObjectName("status"),OBJPROP_TOOLTIP,guardianCaption+" | "+csmPanelStatus);
+   RefreshProjectionStatus();
+   DrawPanelStatus(x,y,GuardianStatusCaption());
    DrawPanelButton("resize",428,y,24,"//");
+   if(journalShowRole)
+   {
+      string hint,role=JournalRoleCaption(hint);
+      DrawPanelButton("journal",x,JournalRowY(),444,role);
+      ObjectSetString(0,PanelObjectName("journal"),OBJPROP_TOOLTIP,hint);
+   }
+   else ForgetPanelObject("journal");
    if(breakEvenShown)
    {
-      double beFloating=0;
-      for(int i=0;i<beCount;i++) beFloating+=beRows[i].floatPL;
       bool fresh=PriceLevelSlot("BE")<0;
       DrawPriceLevel("BE",breakEvenPrice,highlightColor,true);
       if(fresh) ObjectSetString(0,PanelObjectName("BE"),OBJPROP_TOOLTIP,"BE "+BESideCaption()+" proyectado; arrastra linea o resumen");
-      RenderManagementProjection(beRows,false,beFloating);
+      RenderManagementProjection(beRows,false);
    }
    else {ForgetPriceLevel("BE");ForgetPanelObject("beinfo");}
    if(takeProfitShown)
    {
-      double tpFloating=0;
-      for(int i=0;i<tpCount;i++) tpFloating+=tpRows[i].floatPL;
       bool fresh=PriceLevelSlot("ManagedTP")<0;
       DrawPriceLevel("ManagedTP",takeProfitPrice,infoColor,true);
       if(fresh)
@@ -391,10 +614,22 @@ void RenderPanel()
          ObjectSetInteger(0,PanelObjectName("ManagedTP"),OBJPROP_WIDTH,3);
          ObjectSetInteger(0,PanelObjectName("ManagedTP"),OBJPROP_STYLE,STYLE_SOLID);
       }
-      RenderManagementProjection(tpRows,true,tpFloating);
+      RenderManagementProjection(tpRows,true);
    }
    else {ForgetPriceLevel("ManagedTP");ForgetPanelObject("tpinfo");}
    RenderBrokerPendingLines();
+   RefreshPanelLayer();
    lastPanelRefresh=GetTickCount64();panelDirty=false;
    ChartRedraw();
+}
+
+// Editing a number is not an acknowledgement of an unresolved broker result.
+// A zero stop still has its own persistent, highlighted risk banner.
+void RenderAfterPanelEdit(const string previousStatus)
+{
+   if(StringFind(previousStatus,"ALERTA:")==0 || PanelGuardianResult(previousStatus)>=0 ||
+      StringFind(previousStatus,"Cierre enviado;")==0 || StringFind(previousStatus,"no verificad")>=0 ||
+      StringFind(previousStatus,"revisa broker")>=0)
+      csmPanelStatus=previousStatus;
+   RenderPanel();
 }

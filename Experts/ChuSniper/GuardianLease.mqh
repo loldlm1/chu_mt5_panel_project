@@ -8,6 +8,7 @@ struct GuardianLease
    bool enabled;
    string account,device,instance,rules;
    ulong sequence,policy,ttl,issuedTick,issuedWall,issuedServer,expiresServer;
+   int firstIssueMillis;
 };
 bool GuardianLeaseFresh(const GuardianLease &lease,const ulong tick,const ulong wall)
 {
@@ -31,6 +32,20 @@ bool GuardianLabelMatches(const string wire,const string terminal)
       if(a!=b)return false;
    }
    return true;
+}
+// The issuer writes UTC seconds, adding exactly six digits for nonzero
+// microseconds. A broker deal has only millisecond precision. Round the
+// lower bound up. Without a matching timestamp skip the issue second.
+int GuardianFirstIssueMillis(const ulong epoch,const string instant)
+{
+   if(epoch>(ulong)LONG_MAX/1000 || StringLen(instant)<20)return 1000;
+   string second=StringSubstr(JournalPlain(JournalIso((long)epoch*1000)),0,19);
+   if(StringLen(second)!=19)return 1000;
+   if(instant==second+"Z")return 0;
+   ulong micros=0;
+   if(StringLen(instant)!=27 || StringSubstr(instant,0,20)!=second+"." || StringSubstr(instant,26)!="Z" ||
+      !JournalParseUInt(StringSubstr(instant,20,6),micros) || micros==0)return 1000;
+   return (int)((micros+999)/1000);
 }
 bool GuardianParseLease(const string json,const string account,const string device,const string instance,
                        const ulong sequence,const ulong requestTick,const ulong requestWall,GuardianLease &out)
@@ -68,11 +83,27 @@ bool GuardianParseLease(const string json,const string account,const string devi
    out.rules=rules;out.sequence=seq;out.policy=policy;out.ttl=ttl;
    // Start at request transmission, never receipt (network delay cannot extend lease).
    out.issuedTick=requestTick;out.issuedWall=requestWall;out.issuedServer=issued;out.expiresServer=expires;
+   out.firstIssueMillis=GuardianFirstIssueMillis(issued,JournalPlain(JournalField(json,"issued_at")));
    return GuardianLeaseFresh(out,GetTickCount64(),(ulong)TimeGMT());
+}
+// A chart, including a non-sender, keeps one identity until account
+// reinitialization. An interruption must not redirect an in-flight attempt.
+string guardianChartIdentity="";
+string GuardianIdentity()
+{
+   // An enabled peer may use a shared grant only after its own Journal
+   // startup established where to record the account's order mappings.
+   if(JournalEnabled && (journalIdentity=="" || journalIdeaRoot==""))return "";
+   string identity=JournalIdentity();
+   if(identity=="" || (journalLock!=INVALID_HANDLE && identity!=journalIdentity))return "";
+   if(guardianChartIdentity=="")guardianChartIdentity=identity;
+   return guardianChartIdentity==identity?identity:"";
 }
 string GuardianAccountRoot()
 {
-   string identity=JournalIdentity();return identity==""?"":"CSJ\\acct-"+identity+"\\guardian\\";
+   string identity=GuardianIdentity();
+   if(identity=="")return "";
+   return "CSJ\\acct-"+identity+"\\guardian\\";
 }
 // Checksum detects interrupted/corrupted local data, not malicious tampering.
 bool GuardianWriteRecord(const string path,const string value)

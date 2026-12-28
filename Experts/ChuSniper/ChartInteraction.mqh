@@ -1,3 +1,19 @@
+// Register before chart setup so a failed init has no state to unwind.
+bool StartPanelTimer()
+{
+   panelTimerSlow=false;
+   panelTimerActive=EventSetMillisecondTimer(250);
+   if(panelTimerActive)return true;
+   int fastError=GetLastError();
+   panelTimerActive=EventSetTimer(1);
+   panelTimerSlow=panelTimerActive;
+   string message=panelTimerActive?
+      "Chu Sniper: timer de 1 s. Trailing y actualizaciones mas lentos.":
+      "Chu Sniper: sin timer. Panel y trailing inactivos. Gestiona la proteccion con los controles de MT5.";
+   PrintFormat("%s (250 ms: %d, 1 s: %d)",message,fastError,panelTimerActive?0:GetLastError());
+   Alert(message);
+   return panelTimerActive;
+}
 // Mouse events own the entire custom gesture; native OBJECT_DRAG never commits.
 void InitializeChartInteraction()
 {
@@ -117,10 +133,10 @@ void FinishChartDrag()
    {
       // Releasing the projection is strictly visual. Only the Apply button
       // can invoke the existing per-ticket BE modification path.
-      csmPanelStatus="BE "+BESideCaption()+" proyectado: pendiente de aplicar";
+      csmPanelStatus=PendingProjectionStatus(false);
    }
    else if(key=="ManagedTP" && takeProfitShown)
-      csmPanelStatus="TP "+TPSideCaption()+" proyectado: pendiente de aplicar";
+      csmPanelStatus=PendingProjectionStatus(true);
    else if(StringFind(key,"Pending_")==0)
       AdjustBrokerPendingOrder(key,price,initial,chartDragStartSL,chartDragStartTP);
    else if(key=="Entrada" || key=="Stop loss" || key=="Take profit")
@@ -132,6 +148,13 @@ void FinishChartDrag()
 void FinishPanelGesture()
 {
    if(panelGesture==0) return;
+   // A changing footer or viewport can shift either axis without pointer
+   // movement. Save only axes where the pointer and panel both moved.
+   if(panelGesture==1)
+   {
+      if(panelGestureDeltaX!=0 && panelX!=panelGestureStartX)preferredPanelX=panelX;
+      if(panelGestureDeltaY!=0 && panelY!=panelGestureStartY)preferredPanelY=panelY;
+   }
    panelGesture=0;
    ObjectSetInteger(0,PanelObjectName("title"),OBJPROP_STATE,false);
    ObjectSetInteger(0,PanelObjectName("resize"),OBJPROP_STATE,false);
@@ -149,8 +172,9 @@ void HandleChartMouseMove(const int x,const int y,const string state)
       panelGestureLastEvent=chartHoverAt;
       if(panelGesture==1)
       {
-         panelX=panelGestureStartX+x-panelGestureX;
-         panelY=panelGestureStartY+y-panelGestureY;
+         panelGestureDeltaX=x-panelGestureX;panelGestureDeltaY=y-panelGestureY;
+         panelX=panelGestureStartX+panelGestureDeltaX;
+         panelY=panelGestureStartY+panelGestureDeltaY;
       }
       else
       {
@@ -190,6 +214,7 @@ void HandleChartMouseMove(const int x,const int y,const string state)
    {
       panelGesture=PanelHit("resize",x,y)?2:1;
       panelGestureX=x;panelGestureY=y;
+      panelGestureDeltaX=0;panelGestureDeltaY=0;
       panelGestureStartX=panelX;panelGestureStartY=panelY;
       panelGestureStartScale=panelDrawScale;
       panelGestureLastEvent=chartHoverAt;
@@ -211,6 +236,7 @@ void HandleChartMouseMove(const int x,const int y,const string state)
       if(MathAbs(OrderGetDouble(ORDER_PRICE_OPEN)-priceLevels[slot].price)>_Point/2)
       {panelDirty=true;return;}
       chartDragStartSL=OrderGetDouble(ORDER_SL);chartDragStartTP=OrderGetDouble(ORDER_TP);
+      if(GetLastError()!=0){panelDirty=true;return;}
    }
    chartDragKey=candidate;chartDragStartPrice=priceLevels[slot].price;
    chartDragPrice=chartDragStartPrice;chartDragMouseOffset=chartDragStartPrice-mouse;

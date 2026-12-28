@@ -23,6 +23,23 @@ The [CHU1 contract](licensing-crypto.md) defines account limits and UTC validity
 Independent review of the verifier and order paths is required. Keep its evidence separate from script results.
 
 1. Compile the EA and [license tests](../Scripts/Chu_License_Tests.mq5) in MetaEditor with zero errors. Run the script and retain the full result for all 62 assertions.
-2. Check missing, invalid, expired, account-bound, universal and lifetime keys. Include renewal, account switching and expiry without ticks.
-3. Exercise both conversion expiry cases above in a hedging demo terminal. Record the original order state and alert. The script alone cannot verify broker execution.
-4. Follow the [joint QA handoff](ROADMAP.md) for panel and execution checks. Include manual, quick and pending orders, partial closes, BE, TP, trailing, zero SL, symbol and magic filters, minimized layout and persistence. Verify any service rollout separately on an authorized test host using the bot guide.
+2. Check missing, invalid, future, expired, mismatched, account-bound, universal and lifetime keys. Include account switching and observe one actual expiry without ticks and renewal on the unmodified demo EA.
+3. Run the [pending script](panel.md#check-canceled-previews) with its synthetic clock and broker. Check the calls, ticket state and exact message. Before issuance the original stays intact. At issuance and in the last valid second, one replacement succeeds. Expiry before deletion leaves #42 intact and reports **License Expired**. Expiry after deletion, including during reconciliation or the final scope check, leaves both tickets absent and reports **ALERTA: #42 eliminada; licencia no valida; nueva NO creada**. Neither expiry case may submit a replacement.
+4. Follow the [joint QA handoff](ROADMAP.md) for three connected demo sessions. Keep simulated results separate from observed executions. Include manual, quick and pending orders, partial closes, BE, TP, trailing, zero SL, symbol and magic filters, minimized layout and persistence. Verify any service rollout separately on an authorized test host using the bot guide.
+
+### Check expiry during a submission
+
+Compile [Chu_Guardian_Expiry_Tests](../Scripts/Chu_Guardian_Expiry_Tests.mq5) and run it on a separate chart without an EA on a connected, flat hedging demo. Use a symbol with a valid quote and a minimum lot. Expect 272 passes and zero failures, including refusal of a mismatched idea before send intent. Check that the script created a fresh folder and reported that all native file operations stayed inside it. A skip leaves this check open. Simulated storage and account identity failures can log pending audit discrepancies.
+
+The script calls the submission gate without sending any order. It uses synthetic license claims in its own memory. Its test clock advances to expiry when the first Guardian audit event reaches disk. Each run prints the unique `SJ007_T02_Expiry_*` folder it creates under the terminal's MQL5 Files sandbox. Keep that folder for diagnosis or remove just that run's fixtures after review. The script does not change the terminal clock or the EA's license. Check real pending replacements and broker outcomes separately.
+
+The script uses a 16-slot audit queue to test the full-capacity transition and recovery in its private folder. It interrupts event storage before the observation marker is saved, checks that a retry keeps the original event ID and verifies that a missing unacknowledged event stops delivery. The EA uses 4,096 slots.
+
+The same script checks authorization refusals, a competing lock handle,
+missing account details, changes of identity before and after a send
+intent, interrupted origin lookup and device recovery using simulated
+HTTP responses. It covers shutdown after a healthy classic response,
+restoration or a refusal, including the audit for a blocked entry.
+It checks a secondary chart with incomplete Journal
+startup against one that can record order mappings. Verify real
+concurrent charts, archive and restore, and revocation separately.

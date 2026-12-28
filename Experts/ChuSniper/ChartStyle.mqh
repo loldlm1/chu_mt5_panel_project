@@ -15,7 +15,6 @@ const color COLOR_CHART_STOP_LEVEL = C'239,83,80';
 
 void ApplyPandoraChartStyle(const long chart_id)
 {
-  ChartSetInteger(chart_id, CHART_SHOW_OBJECT_DESCR, true);
   ChartSetInteger(chart_id, CHART_QUICK_NAVIGATION, false);
   ChartSetInteger(chart_id, CHART_SHOW_GRID, 0, false);
   ChartSetInteger(chart_id, CHART_SHOW_VOLUMES, 0, false);

@@ -37,10 +37,14 @@ string PanelPersistenceIdentity()
 }
 bool ValidStateNumber(const double v){return MathIsValidNumber(v) && v>=0;}
 string StateNumber(const double v){return DoubleToString(v,16);}
-bool OwnedTrailingTicket(const ulong ticket)
+bool ReadTrailingPosition(const ulong ticket,TrailingPosition &position)
 {
-   return ticket>0 && PositionSelectByTicket(ticket) && PositionGetString(POSITION_SYMBOL)==_Symbol &&
-          (IncludeOtherPositions || PositionGetInteger(POSITION_MAGIC)==(long)Magic);
+   ResetLastError();
+   if(!ticket || !PositionSelectByTicket(ticket))return false;
+   position.ticket=ticket;
+   position.direction=SelectedManagedSide();
+   position.identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
+   return GetLastError()==0 && position.direction!=0 && position.identifier!=0;
 }
 string CurrentPanelScope()
 {
@@ -61,9 +65,9 @@ void ResetPanelOperationalState()
    orderPrepared=false;fixedStopMode=false;riskRewardMode=true;percentTargetMode=false;breakEvenShown=false;takeProfitShown=false;
    csmPlannedEntry=0;plannedStopLoss=0;plannedTakeProfit=0;breakEvenPrice=0;takeProfitPrice=0;
    stopDistancePoints=250;rewardRiskRatio=2;
-   panelX=12;panelY=20;panelScale=1.0;panelMinimized=false;
+   preferredPanelX=12;preferredPanelY=20;panelScale=1.0;panelMinimized=false;
    savedRiskText="1";savedPointsText="250";savedRatioText="2";savedAmountText="100";
-   ArrayResize(trailingPositionTickets,0);ArrayResize(favorablePrices,0);
+   ArrayResize(trailingPositions,0);
    ArrayResize(initialRiskCache,0);trailingNoSL=0;trailingUnknown=0;
    panelStateReady=false;panelStateFile="";lastSavedPanelRecord="";lastStateSave=0;
 }
@@ -83,21 +87,25 @@ void LoadPanelState()
    int h=FileOpen(panelStateFile,FILE_READ|FILE_TXT|FILE_ANSI);
    if(h==INVALID_HANDLE) return;
    string record=FileReadString(h);FileClose(h);
+   RestorePanelRecord(record);
+}
+void RestorePanelRecord(const string record)
+{
    string a[];
    int n=StringSplit(record,'|',a);
    if(n<24 || (a[0]!="CSM140" && a[0]!="CSM160" && a[0]!="CSM170")){Print("CSM: invalid saved state");return;}
    bool hasTP=a[0]=="CSM170",hasBESide=a[0]!="CSM140";
    int side=(int)StringToInteger(a[5]),risk=(int)StringToInteger(a[6]),trail=(int)StringToInteger(a[7]);
-   double scale=StringToDouble(a[3]),points=StringToDouble(a[15]),ratio=StringToDouble(a[16]);
+   double scale=StringToDouble(a[3]),points=0,ratio=0;
    double entry=StringToDouble(a[17]),sl=StringToDouble(a[18]),tp=StringToDouble(a[19]),be=StringToDouble(a[20]);
-   double riskValue=StringToDouble(a[21]),amount=StringToDouble(a[22]);
+   double riskValue=0,amount=0;
    int count=(int)StringToInteger(a[23]);
    bool pointsValid=ParseNonnegativePanelDecimal(a[15],points) && (hasTP || points>0);
    bool valid=(side==1 || side==-1) && risk>=0 && risk<=2 && trail>=0 && trail<=1 &&
-              scale>=0.65 && scale<=2.0 && pointsValid && ratio>0 &&
+              scale>=0.65 && scale<=2.0 && pointsValid && ParseNonnegativePanelDecimal(a[16],ratio) && ratio>0 &&
               ValidStateNumber(entry) && ValidStateNumber(sl) && ValidStateNumber(tp) && ValidStateNumber(be) &&
-              MathIsValidNumber(points) && MathIsValidNumber(ratio) && count>=0 && count<=10000 && n==24+count*2+(hasTP?4:hasBESide?1:0) &&
-              ValidStateNumber(riskValue) && ValidStateNumber(amount);
+              count>=0 && count<=10000 && n==24+count*2+(hasTP?4:hasBESide?1:0) &&
+              ParseNonnegativePanelDecimal(a[21],riskValue) && ParseNonnegativePanelDecimal(a[22],amount);
    for(int i=8;i<=14;i++) if(a[i]!="0" && a[i]!="1") valid=false;
    if(a[4]!="0" && a[4]!="1") valid=false;
    int beSide=side,tpSide=side;double tpLevel=0;bool tpShown=false;
@@ -114,8 +122,8 @@ void LoadPanelState()
       }
    }
    if(!valid){Print("CSM: rejected saved state");return;}
-   panelX=(int)MathMax(0,MathMin(100000,StringToInteger(a[1])));
-   panelY=(int)MathMax(0,MathMin(100000,StringToInteger(a[2])));
+   preferredPanelX=(int)MathMax(0,MathMin(100000,StringToInteger(a[1])));
+   preferredPanelY=(int)MathMax(0,MathMin(100000,StringToInteger(a[2])));
    panelScale=scale;
    panelMinimized=a[4]=="1";tradeSide=side;breakEvenSide=beSide;takeProfitSide=tpSide;takeProfitShown=tpShown;takeProfitPrice=tpLevel;riskMode=risk;trailingMode=trail;
    groupMode=a[8]=="1";pendingOrderMode=a[9]=="1";
@@ -133,10 +141,13 @@ void LoadPanelState()
    {
       ulong ticket=(ulong)StringToInteger(a[24+2*i]);
       double best=StringToDouble(a[25+2*i]);
-      if(!OwnedTrailingTicket(ticket) || !ValidStateNumber(best) || best<=0) continue;
-      int k=ArraySize(trailingPositionTickets);
-      ArrayResize(trailingPositionTickets,k+1);ArrayResize(favorablePrices,k+1);
-      trailingPositionTickets[k]=ticket;favorablePrices[k]=best;
+      // Older records contain ticket and price only. Bind the restored
+      // peak to the position we can actually verify at load time.
+      TrailingPosition restored={};
+      if(!ValidStateNumber(best) || best<=0 || !ReadTrailingPosition(ticket,restored))continue;
+      int k=ArraySize(trailingPositions);
+      if(ArrayResize(trailingPositions,k+1)!=k+1)break;
+      restored.best=best;trailingPositions[k]=restored;
    }
    lastSavedPanelRecord=record;
    csmPanelStatus="Estado restaurado; revisa niveles antes de operar";
@@ -151,13 +162,15 @@ void SavePanelState()
    if(!ValidStateNumber(risk) || !ValidStateNumber(amount)) return;
    string pairs="";
    int count=0;
-   for(int i=0;i<ArraySize(trailingPositionTickets);i++)
+   for(int i=0;i<ArraySize(trailingPositions);i++)
    {
-      if(!OwnedTrailingTicket(trailingPositionTickets[i]) || favorablePrices[i]<=0 || !MathIsValidNumber(favorablePrices[i])) continue;
-      pairs+="|"+StringFormat("%I64u",trailingPositionTickets[i])+"|"+StateNumber(favorablePrices[i]);count++;
+      TrailingPosition saved=trailingPositions[i],current={};
+      if(!ReadTrailingPosition(saved.ticket,current) || current.identifier!=saved.identifier ||
+         current.direction!=saved.direction || !ValidStateNumber(saved.best) || saved.best<=0)continue;
+      pairs+="|"+StringFormat("%I64u",saved.ticket)+"|"+StateNumber(saved.best);count++;
    }
    string record=StringFormat("CSM170|%d|%d|%s|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d",
-      panelX,panelY,StateNumber(panelScale),(int)panelMinimized,tradeSide,riskMode,trailingMode,
+      preferredPanelX,preferredPanelY,StateNumber(panelScale),(int)panelMinimized,tradeSide,riskMode,trailingMode,
       (int)groupMode,(int)pendingOrderMode,(int)orderPrepared,(int)fixedStopMode,(int)riskRewardMode,(int)percentTargetMode,(int)breakEvenShown);
    record+="|"+StateNumber(stopDistancePoints)+"|"+StateNumber(rewardRiskRatio)+"|"+StateNumber(csmPlannedEntry)+
       "|"+StateNumber(plannedStopLoss)+"|"+StateNumber(plannedTakeProfit)+"|"+StateNumber(breakEvenPrice)+

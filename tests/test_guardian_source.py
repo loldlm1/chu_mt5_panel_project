@@ -15,8 +15,8 @@ class GuardianSourceTests(unittest.TestCase):
             self.assertIn('"' + name + '"', source)
         self.assertIn('if(!reliable) return "unknown";', source)
         self.assertIn('if(!stopValid) return "stop";', source)
-        self.assertIn('actual>=limit', source)
-        self.assertIn('projected>limit', source)
+        self.assertIn('facts[f].actual.Compare(limit)>=0', source)
+        self.assertIn('facts[f].projected.Compare(limit)>0', source)
         self.assertNotIn('OrderSend(', source)
         self.assertNotIn('WebRequest(', source)
 
@@ -115,15 +115,20 @@ class GuardianSourceTests(unittest.TestCase):
         entry=source.split('bool GuardianEntryObserved(',1)[1].split('bool GuardianRecoverReservation',1)[0]
         self.assertIn('HistorySelect(',entry)
         self.assertIn('DEAL_ORDER',entry)
-        self.assertIn('expectedFilled',entry)
-        self.assertLess(entry.index('MathAbs(filled-expectedFilled)'),entry.index('JournalIdeaPut('))
+        side=source.split('bool BrokerEntrySide(',1)[1].split('\n}',1)[0]
+        self.assertIn('HistoryDealGetInteger(deal,DEAL_TYPE,type)',side)
+        self.assertIn('HistoryDealGetInteger(deal,DEAL_ENTRY,kind)',side)
+        self.assertIn('kind==DEAL_ENTRY_IN',side)
+        self.assertLess(entry.index('BrokerEntrySide(t,'),entry.index('JournalIdeaPut('))
+        self.assertLess(entry.index('SameBrokerVolume(filled+remaining,initial)'),entry.index('JournalIdeaPut('))
         self.assertIn('GuardianPositionObserved(',entry)
 
     def test_uncertain_reference_recovery_and_pending_stop_reduction(self):
         source=(MOD / 'GuardianOrders.mqh').read_text()
         recovery=source.split('bool GuardianRecoverReservation(',1)[1].split('void GuardianRelease(',1)[0]
         self.assertIn('r.state=="uncertain"',recovery)
-        self.assertIn('r.resultOrder==0 && r.resultDeal==0',recovery)
+        self.assertIn('(r.resultOrder==0 || r.state=="uncertain") && r.resultDeal==0',recovery)
+        self.assertIn('savedOrder!=r.resultOrder',recovery)
         reduction=source.split('bool GuardianPendingReduces(',1)[1].split('void GuardianFinish(',1)[0]
         self.assertIn('if(oldSL==0)return true;',reduction)
 
@@ -135,10 +140,28 @@ class GuardianSourceTests(unittest.TestCase):
         self.assertIn('GuardianStopAtLeastAsProtective(',position)
         self.assertIn('POSITION_MAGIC',position)
 
+    def test_expiry_during_preparation_cannot_authorize_submission(self):
+        source = (MOD / 'GuardianOrders.mqh').read_text()
+        ready = source.split('bool GuardianReadyToSend(', 1)[1].split('\n}', 1)[0]
+        classic = ready.split('if(!a.protectedMode)', 1)[1].split('}', 1)[0]
+        self.assertLess(classic.index('bool access=GuardianAccessCurrent(false,a.linked);'),
+                        classic.index('return ChuRequireEntryLicense() && access;'))
+        submission = source.split('bool GuardianSubmissionCurrent(', 1)[1].split('\n}', 1)[0]
+        self.assertLess(submission.index('bool access=GuardianAccessCurrent(true);'), submission.index('TimeGMT()'))
+        self.assertIn('!ChuRequireEntryLicenseAt(now) || !access', submission)
+        self.assertLess(ready.index('GuardianMarkSending('), ready.rindex('GuardianSubmissionCurrent('))
+        orders = (MOD / 'Orders.mqh').read_text()
+        for send in ('OrderSend(request,result)', 'OrderSend(modify,result)', 'trade.OrderDelete(ticket)'):
+            for before in orders.split(send)[:-1]:
+                last_check = before.rsplit('GuardianReadyToSend(', 1)[-1]
+                self.assertNotIn('GuardianTagRequest(', last_check)
+        modify = orders.split('bool guardianNeeded=!GuardianPendingReduces(', 1)[1].split('OrderSend(modify', 1)[0]
+        self.assertIn('ChuRequireEntryLicense()', modify)
+
     def test_numeric_block_retains_limit_and_observed_evidence(self):
         rules=(MOD / 'GuardianRules.mqh').read_text()
         self.assertIn('GuardianEvaluateDetailed(',rules)
-        self.assertIn('observedLimit=limit;observedValue=projected;',rules)
+        self.assertIn('observedLimit=limit.Wire();observedValue=facts[f].projected.Wire();',rules)
         source=(MOD / 'GuardianOrders.mqh').read_text()
         self.assertIn('GuardianEvaluateDetailed(',source)
         self.assertIn('risk,limit,observed)',source)
@@ -195,7 +218,7 @@ class GuardianSourceTests(unittest.TestCase):
         self.assertIn('if(candidate==0)return false;',tag)
         self.assertIn('candidate!=0 && candidate!=t',tag)
         self.assertNotIn('GuardianFinalizeReservation(',tag)
-        self.assertIn('r.positionIdentifier>0?GuardianPositionObserved',source)
+        self.assertIn('if(r.positionIdentifier>0)observed=GuardianPositionObserved(r.positionIdentifier,r,none) && none.Complete();',source)
 
     def test_observations_and_storage_faults_have_auditable_contract(self):
         source=(MOD / 'GuardianOrders.mqh').read_text()

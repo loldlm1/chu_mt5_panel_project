@@ -1,6 +1,6 @@
 # Chu Sniper Manager
 
-MetaTrader 5 Expert Advisor for preparing orders and managing positions from a chart. **v0.20.1** (MQL5 `0.201`) · [Changelog](CHANGELOG.md) · [Roadmap and QA](docs/ROADMAP.md)
+MetaTrader 5 Expert Advisor for preparing orders and managing positions from a chart. **v0.20.2** (MQL5 `0.202`) · [Changelog](CHANGELOG.md) · [Roadmap and QA](docs/ROADMAP.md)
 
 **Use an isolated demo hedging account for setup and testing.** The EA supports operator-directed trading on Demo and Real retail hedging accounts. Netting and contest accounts are view-only. Never use live accounts for verification.
 
@@ -18,13 +18,15 @@ For command-line builds on Windows, run `MetaEditor64.exe /compile:"<full path>/
 
 | Guide | What it covers |
 | --- | --- |
-| [Panel](docs/panel.md) | Drafts, broker limits, break-even, take profit, trailing and saved settings |
+| [Panel](docs/panel.md) | Drafts, partial pending results, broker limits, break-even, take profit, trailing and saved settings |
 | [Offline licensing](docs/licensing.md) | Activation, expiry, renewal and license checks |
 | [Journal connector](docs/journal-connector.md) | Optional account-wide reporting, pairing and sync recovery |
-| [Guardian](docs/guardian.md) | Optional local limits on new exposure and recovery after interruptions |
+| [Guardian](docs/guardian.md) | Optional local limits, broker receipt recovery and incomplete audit queues |
 
 ## Local checks
 
 Run `python -m unittest discover -s tests -v` from the repository root for structural and shared contract checks. For the optional [license service](license-bot/README.md), install its test dependencies and run `python -m pytest -q` in `license-bot/`. Both suites run without production credentials.
+
+Run the [ten native checks](docs/ROADMAP.md#native-checks) before opening any demo positions. Verify numeric edits and restored values on a native demo chart. See the [visual Tester build 6416 observation](docs/panel.md#visual-tester-on-build-6416). Keep license keys out of Tester presets.
 
 **Joint QA remains open.** See the [handoff](docs/ROADMAP.md) for native MetaEditor, demo and Strategy Tester checks.

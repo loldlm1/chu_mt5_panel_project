@@ -16,16 +16,21 @@ bool groupMode=true, pendingOrderMode=false, orderPrepared=false, fixedStopMode=
 double csmPlannedEntry=0,plannedStopLoss=0,plannedTakeProfit=0,stopDistancePoints=250,rewardRiskRatio=2,breakEvenPrice=0,takeProfitPrice=0;
 ulong closeConfirmationDeadline=0;
 bool editingStopPoints=false;
-ulong trailingPositionTickets[];
-double favorablePrices[];
-ulong trailingRetryAfter[]; // transient server-rejection cooldown, never persisted
+// Only ticket and best are persisted in the existing panel record.
+struct TrailingPosition
+{
+   ulong ticket,identifier,retryAfter;
+   int direction;
+   double best;
+};
+TrailingPosition trailingPositions[];
 // 1 = reliable original distance, 0 = opened without SL, -1 = unavailable.
 // The authoritative durable record is opening deal/order history, never current SL.
 struct InitialRiskRecord
 {
-   ulong identifier,checked,lastSeen;
+   ulong ticket,identifier,checked,lastSeen;
    double volume,entry,distance;
-   int state;
+   int direction,state;
 };
 InitialRiskRecord initialRiskCache[];
 int trailingNoSL=0,trailingUnknown=0;
@@ -44,11 +49,14 @@ double chartDragStartSL=0, chartDragStartTP=0;
 bool chartDragOriginalFixedStop=false, chartDragOriginalRiskReward=false;
 ulong chartDragLastEvent=0, chartHoverAt=0,lastPanelRefresh=0;
 bool panelDirty=true;
+bool panelTimerActive=false,panelTimerSlow=false;
 
 int panelX=12,panelY=20;
+int preferredPanelX=12,preferredPanelY=20;
 double panelScale=1.0,panelDrawScale=1.0;
 bool panelMinimized=false;
 int panelGesture=0,panelGestureX=0,panelGestureY=0,panelGestureStartX=0,panelGestureStartY=0;
+int panelGestureDeltaX=0,panelGestureDeltaY=0;
 double panelGestureStartScale=1.0;
 bool suppressPanelClick=false;
 ulong panelGestureLastEvent=0;
