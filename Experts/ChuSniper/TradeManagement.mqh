@@ -87,7 +87,14 @@ int ApplyResolvedStop(const ulong ticket,const double wanted,const bool allowExa
    return decision;
 }
 // Exact manual BE can move either way; adapted BE must improve existing SL.
-void ApplyBreakEvenStops()
+bool BEImprovementsOnly(const PositionRow &rows[],const int count)
+{
+   if(count<0 || count!=ArraySize(rows))return true;
+   for(int i=0;i<count;i++)
+      if(rows[i].stop==EMPTY_VALUE || rows[i].target==EMPTY_VALUE)return true;
+   return false;
+}
+void ApplyBreakEvenStops(const bool previewRestricted=false)
 {
    if(!breakEvenShown || breakEvenPrice<=0){csmPanelStatus="Selecciona un nivel BE valido";return;}
    if(!TradePermissionsAllowed()){csmPanelStatus="BE: trading no permitido";return;}
@@ -95,6 +102,8 @@ void ApplyBreakEvenStops()
    PositionRow rows[];
    int n=CollectManagedPositionsForSide(rows,breakEvenSide),exact=0,adapted=0,same=0,unchanged=0,frozen=0,failed=0,notCrossed=0;
    bool complete=n>=0;
+   // A recovered read cannot widen the action offered by the last preview.
+   bool allowRetreat=!previewRestricted && !BEImprovementsOnly(rows,n);
    n=ArraySize(rows);
    if(n==0){csmPanelStatus=complete?"BE: no hay posiciones elegibles":"BE: alcance sin verificar";return;}
    int blocked=0;
@@ -105,7 +114,7 @@ void ApplyBreakEvenStops()
       // Only a refusal from this ticket belongs to this Apply. An allowed
       // tightening on a later ticket must not erase the first refusal.
       csmPanelStatus="";
-      int outcome=ApplyResolvedStop(rows[i].id,breakEvenPrice,complete,breakEvenSide,true,rows[i].identifier);
+      int outcome=ApplyResolvedStop(rows[i].id,breakEvenPrice,allowRetreat,breakEvenSide,true,rows[i].identifier);
       if(outcome<=0 && StringFind(csmPanelStatus,"Guardian: ")==0)
       {
          if(blocked==0)firstBlock=csmPanelStatus;
@@ -216,7 +225,7 @@ struct ManagementPreview
    // As in the collector, a negative total means the scope is unverified.
    int total,exact,adapted,valid,changes,frozen,invalid,unknown;
    double subset,requested;
-   bool active,known,permitted,canApply;
+   bool active,known,permitted,canApply,improvementsOnly;
 };
 void BuildManagementPreview(PositionRow &rows[],const int count,const bool active,const bool isTP,
                             const int direction,const double wanted,const MqlTick &q,
@@ -230,6 +239,7 @@ void BuildManagementPreview(PositionRow &rows[],const int count,const bool activ
    view.permitted=permitted;
    // Incomplete scope permits only ticket-specific protection, never a TP basket.
    if(!active || (isTP && view.total<0) || ArraySize(rows)==0 || !MathIsValidNumber(wanted) || wanted<=0 || !rulesKnown) return;
+   view.improvementsOnly=!isTP && BEImprovementsOnly(rows,count);
    bool quoteKnown=ValidBrokerQuote(q);
    if(isTP)view.requested=ProfitAtPriceLevel(rows,wanted,direction);
    ProfitTotal profit={};
@@ -253,8 +263,8 @@ void BuildManagementPreview(PositionRow &rows[],const int count,const bool activ
       else
       {
          decision=ResolveManualBE(direction,q,b,wanted,rows[i].stop,rows[i].target,level);
-         // ApplyResolvedStop disallows retreats when membership is unknown.
-         if(view.total<0 && (decision==1 || decision==2) && !GuardianStopReduces(direction,rows[i].stop,level))
+         // Match the stop restriction enforced at Apply.
+         if(view.improvementsOnly && (decision==1 || decision==2) && !GuardianStopReduces(direction,rows[i].stop,level))
             decision=0;
       }
       if(decision>=1 && decision<=3)

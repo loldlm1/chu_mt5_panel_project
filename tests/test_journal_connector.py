@@ -71,6 +71,8 @@ class ConnectorSourceTests(unittest.TestCase):
                             '         if(direction!=0 && CollectManagedPositionsForSide(rows,direction)>0)')
         # Normalize reviewed panel changes at the event boundaries.
         layer_changes = [
+            ('if(PanelHit(k,(int)lp,(int)dp)) ApplyPreviewedBE();',
+             'if(PanelHit(k,(int)lp,(int)dp) && ManagementApplyEnabled(false)) ApplyBreakEvenStops();'),
             ('   for(int i=0;i<ArraySize(trailingPositions);i++)trailingPositions[i].retryAfter=0;',
              '   ArrayResize(trailingRetryAfter,0);'),
             ('ArrayResize(trailingPositions,0);',

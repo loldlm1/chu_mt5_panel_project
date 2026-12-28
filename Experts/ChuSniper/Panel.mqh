@@ -165,7 +165,7 @@ string ManagementPreviewDetail(const ManagementPreview &v)
    string detail=v.total<0?"Alcance sin verificar":StringFormat("Exactos %d | Adaptados %d | Validas %d/%d | Cambios %d | Freeze %d | Otros %d | Desconocidos %d",
                        v.exact,v.adapted,v.valid,v.total,v.changes,v.frozen,v.invalid,v.unknown);
    if(!v.permitted) detail+=" | Trading no permitido";
-   else if(v.total<0 && v.canApply) detail+=" | Solo mejoras de SL";
+   else if(v.improvementsOnly && v.canApply) detail+=" | Solo mejoras de SL";
    else if(!v.known) detail+=" | Datos no disponibles";
    else if(v.requested!=EMPTY_VALUE && v.subset!=EMPTY_VALUE && (v.requested<0 || v.subset<=0)) detail+=" | Revisar rentabilidad";
    return detail;
@@ -231,6 +231,10 @@ void RefreshManagementApply(const bool isTP,PositionRow &rows[],const int count)
    else {ReadManagementPreview(rows,count,false,bePreview);DrawManagementApply(false,120,y,bePreview);}
 }
 bool ManagementApplyEnabled(const bool isTP){return isTP?tpPreview.canApply:bePreview.canApply;}
+void ApplyPreviewedBE()
+{
+   if(ManagementApplyEnabled(false))ApplyBreakEvenStops(bePreview.improvementsOnly);
+}
 string ScopeCaption(const PositionRow &rows[],const bool complete)
 {
    if(!complete)return _Symbol+" "+(tradeSide>0?"Compras":"Ventas")+" | Alcance y flotante sin verificar";

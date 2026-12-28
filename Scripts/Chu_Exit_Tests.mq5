@@ -284,6 +284,8 @@ long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 }
 double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
 {
+   if(!First() && ((key==POSITION_SL && scenario=="missing second SL") ||
+      (key==POSITION_TP && scenario=="missing second TP"))){SetUserError(6);return 0;}
    if((key==POSITION_SL && scenario=="unknown SL") ||
       (key==POSITION_TP && scenario=="unknown TP"))
    {SetUserError(6);return 0;}
@@ -311,6 +313,7 @@ double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
    if(SplitExits() && First() && key==POSITION_VOLUME)return 10;
    if(Mixed() && key==POSITION_VOLUME)return !First() && scenario=="basket rounded"?0.02:0.01;
    if(Mixed() && key==POSITION_PROFIT)return First()?-5:15;
+   if(key==POSITION_SL && scenario=="BE recovery" && !First())return 105-2*tradeSide;
    if(key==POSITION_SL && scenario=="BE denial" && !First())return breakEvenPrice;
    if(key==POSITION_SL)return currentStop;
    if(key==POSITION_TP && basketTP && First())return winnerTarget;
@@ -543,7 +546,7 @@ int PositionsForSide(PositionRow &rows[],const int direction,const bool cached=f
 }
 bool Begin(const MqlTradeRequest &request,GuardianAttempt &a)
 {
-   if(scenario=="BE denial"){csmPanelStatus="Guardian: account_risk";return false;}
+   if(scenario=="BE denial" || scenario=="BE recovery"){csmPanelStatus="Guardian: account_risk";return false;}
    ZeroMemory(a);a.protectedMode=true;a.lock=INVALID_HANDLE;
    a.lease.device=deviceId;a.lease.policy=1;a.lease.ttl=600;
    a.lease.issuedTick=GetTickCount64();a.lease.issuedWall=(ulong)TimeGMT();
@@ -668,6 +671,33 @@ void CheckBEDenial(const int dir)
    if(!ok)exitFailures++;
    Print(ok?"PASS ":"FAIL ",BESideCaption()," BE refusal and next action");
    breakEvenShown=false;targetCount=0;panelDrawScale=1;tradeSide=1;
+}
+// The second ticket has a better SL. After a failed side read it becomes
+// visible before the click. Only a fresh preview may offer its retreat.
+void CheckRecoveredBE(const int direction,const string missing,const bool repaint=false)
+{
+   scenario=missing;tradeSide=breakEvenSide=direction;
+   groupMode=breakEvenShown=true;scopeSize=2;lastClosed=lastModified=0;requests=0;
+   currentStop=105-4*direction;currentTarget=105+5*direction;breakEvenPrice=105-3*direction;
+   PositionRow rows[];BrokerRules rules;MqlTick quote;
+   int count=PositionsForSide(rows,direction);
+   bool ready=PaperRules(rules) && Quote(_Symbol,quote);
+   BuildManagementPreview(rows,count,true,false,direction,breakEvenPrice,quote,rules,ready,true,bePreview);
+   bool offered=ready && (count<0 || bePreview.unknown==1) && ManagementApplyEnabled(false);
+   scenario="BE recovery";
+   if(repaint)
+   {
+      count=PositionsForSide(rows,direction);
+      BuildManagementPreview(rows,count,true,false,direction,breakEvenPrice,quote,rules,ready,true,bePreview);
+      offered=offered && count==2 && ManagementApplyEnabled(false);
+   }
+   ApplyPreviewedBE();
+   bool retreatRequested=StringFind(csmPanelStatus,"Guardian: account_risk")>=0;
+   bool ok=offered && requests==1 && lastModified==1 && retreatRequested==repaint;
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ",missing,
+      repaint?" fresh BE can request retreat":" incomplete BE stays protective");
+   scopeSize=-1;breakEvenShown=false;
 }
 void CheckLiveInventory(const int direction)
 {
@@ -1029,6 +1059,8 @@ void OnStart()
    for(int side=-1;side<=1;side+=2)
    {
       CheckLiveInventory(side);
+      CheckRecoveredBE(side,"unknown side");CheckRecoveredBE(side,"unknown side",true);
+      CheckRecoveredBE(side,"missing second SL");CheckRecoveredBE(side,"missing second TP");
       CheckWinner(side,true,false);CheckWinner(side,true,true);
       CheckWinner(side,true,true,true);
       CheckWinner(side,false,false);CheckWinner(side,false,true);

@@ -277,7 +277,7 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
       else if(k=="send") SubmitOrder();
       else if(k=="apply")
       {
-         if(PanelHit(k,(int)lp,(int)dp) && ManagementApplyEnabled(false)) ApplyBreakEvenStops();
+         if(PanelHit(k,(int)lp,(int)dp)) ApplyPreviewedBE();
       }
       else if(k=="applyTP")
       {
