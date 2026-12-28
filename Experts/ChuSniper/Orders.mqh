@@ -133,8 +133,16 @@ bool ReadReportedProtection(const MqlTradeRequest &request,const bool position,i
    protection=ProtectionMatch(sl,slKnown,tp,tpKnown,request);
    return slKnown && tpKnown;
 }
-// Judge each matched leg on its own. A size or link conflict blocks
-// attribution but cannot erase a known protection failure on either leg.
+// Judge each matched leg on its own. Both reads must match to verify
+// protection. A known discrepancy survives a failed comparison, even
+// when SL and TP are readable. Attribution is checked separately.
+bool RecheckReportedProtection(const MqlTradeRequest &request,const bool position,int &protection)
+{
+   int latest=0;
+   bool read=ReadReportedProtection(request,position,latest);
+   if(latest<0 || protection==1)protection=latest;
+   return read;
+}
 bool ReadEntryFill(const MqlTradeRequest &request,const ulong deal,EntryFill &fill)
 {
    ResetLastError();
@@ -195,10 +203,8 @@ bool EntryPositionProtection(const MqlTradeRequest &request,const ulong deal,con
       (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=fill.identifier || PositionGetString(POSITION_SYMBOL)!=request.symbol ||
       (ulong)PositionGetInteger(POSITION_MAGIC)!=request.magic ||
       PositionGetInteger(POSITION_TYPE)!=(buy?POSITION_TYPE_BUY:POSITION_TYPE_SELL) || GetLastError()!=0)return false;
-   int level=0;
-   bool read=ReadReportedProtection(request,true,level);
-   if(level<0)protection=level;
-   return read && SameBrokerVolume(PositionGetDouble(POSITION_VOLUME),volume) && GetLastError()==0;
+   if(!RecheckReportedProtection(request,true,protection))return false;
+   return SameBrokerVolume(PositionGetDouble(POSITION_VOLUME),volume) && GetLastError()==0;
 }
 // A clean placement or unlinked FILLED history can establish the order
 // alone. A link, partial state or size change needs the corresponding fill.
@@ -253,12 +259,8 @@ int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &r
       bool sameTicket=reread && ReadEntryOrder(order,active,request.symbol,request.magic,request.type,latest);
       stable=sameTicket && SameEntryOrder(row,latest);
       if(sameTicket && OrderReportsPartial(latest))partial=true;
-      if(active && reread && (sameTicket || SelectedEntryMatches(request.symbol,request.magic,request.type)))
-      {
-         int level=0;
-         if(!ReadReportedProtection(request,false,level))levelsRead=false;
-         if(level<0 || remaining==1)remaining=level;
-      }
+      bool inspectAgain=active && reread && (sameTicket || SelectedEntryMatches(request.symbol,request.magic,request.type));
+      if(inspectAgain && !RecheckReportedProtection(request,false,remaining))levelsRead=false;
    }
 
    bool validFill=filled && positionValid && fill.timeMillis/1000>=brokerStart &&

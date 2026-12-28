@@ -159,7 +159,7 @@ class ConnectorSourceTests(unittest.TestCase):
         # Restore their original text before checking the trade path digest.
         for start, end, digest, previous in (
             ('// Judge each matched leg on its own.', 'bool IndividualEntryAllowed(',
-             '683b188ff1190eb15663c6aa09ebd774af5bbc60', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
+             'd1a6fb03d5476725f16b047ddcc3b619a31648e4', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
 {
    if(result.deal>0 && HistoryDealSelect(result.deal))
    {

@@ -79,6 +79,21 @@ int remainderReads=0;
 long setupSecond=1000,fillMillis=1000000;
 int setupFraction=0,failedLinkRead=0;
 bool setupRevised=false;
+// Vary one leg of a receipt without changing its identity, volume or history.
+enum StopSample { REQUESTED_STOP, DIFFERENT_STOP, RULES_UNAVAILABLE };
+StopSample firstStop=REQUESTED_STOP,nextStop=REQUESTED_STOP;
+bool sampleOrder=false,invalidRules=false;
+void SampleStops(const StopSample first,const StopSample next,const bool order=false)
+{
+   firstStop=first;nextStop=next;sampleOrder=order;
+}
+double ReportedStop(const bool order)
+{
+   if(order!=sampleOrder)return 100-2*editSide;
+   StopSample sample=firstStop;firstStop=nextStop;nextStop=REQUESTED_STOP;
+   invalidRules=sample==RULES_UNAVAILABLE;
+   return 100-(sample==REQUESTED_STOP?2:3)*editSide;
+}
 long SetupMillis()
 {
    if(setupFraction<0)return 0;
@@ -139,7 +154,7 @@ double OrderAmount(const ENUM_ORDER_PROPERTY_DOUBLE key)
       if(key==ORDER_VOLUME_INITIAL)return partialReply==WRONG_SIZE?0.04:0.03;
       if(key==ORDER_VOLUME_CURRENT && !Unfilled())return 0.02;
       if(key==ORDER_SL)return missingOrderStop || partialReply==MISSING_REMAINDER_STOP || partialReply==PLACED_PARTIAL ||
-         ((partialReply==STOP_REMOVED || partialReply==LATE_STOP_LINK) && remainderReads>1)?0:100-2*editSide;
+         ((partialReply==STOP_REMOVED || partialReply==LATE_STOP_LINK) && remainderReads>1)?0:ReportedStop(true);
       if(key==ORDER_TP)return 100+editSide;
    }
    if(key==ORDER_PRICE_OPEN)return 100+editSide;
@@ -215,6 +230,7 @@ bool Quote(const string symbol,MqlTick &q)
 }
 bool FixtureRules(BrokerRules &b)
 {
+   if(invalidRules){invalidRules=false;return false;} // e.g. a zero tick with no terminal error
    if(rollover==AT_FINAL_SCOPE && deleted && calls=="CDH")fixtureUTC=(datetime)chuClaims.expires;
    b.tick=0.01;b.point=0.01;b.stopGap=0.01;b.freezeGap=0;
    b.minVolume=0.01;b.stepVolume=0.01;b.maxVolume=100;b.limitVolume=0;
@@ -280,7 +296,7 @@ double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
       if(partialReply==REDUCED_POSITION || partialReply==MISSING_EXIT)return 0.005;
       return FillAmount(101,DEAL_VOLUME);
    }
-   return key==POSITION_SL?(missingPositionStop || partialReply==MISSING_STOP?0:100-2*editSide):100+editSide;
+   return key==POSITION_SL?(missingPositionStop || partialReply==MISSING_STOP?0:ReportedStop(false)):100+editSide;
 }
 string PositionText(const ENUM_POSITION_PROPERTY_STRING key){return key==POSITION_SYMBOL?_Symbol:"";}
 bool FixtureSend(const MqlTradeRequest &request,MqlTradeResult &result)
@@ -485,8 +501,8 @@ void CheckMarketReply(const PartialReply reply,const string outcome,const bool p
    request.price=99;request.sl=98;request.tp=101;
    SendProtectedEntry(request,"BUY",2,false);
    Check(calls=="CS" && attempts==1 && StringFind(csmPanelStatus,outcome)>=0 &&
-         StringFind(csmPanelStatus,"pendiente protegida")<0 && (!partial ||
-         (StringFind(csmPanelStatus,"parcial")>=0 && StringFind(csmPanelStatus,"Riesgo est.")<0)),
+         (StringFind(csmPanelStatus,"Riesgo est.")>=0)==(outcome==": protegida") &&
+         StringFind(csmPanelStatus,"pendiente protegida")<0 && (!partial || StringFind(csmPanelStatus,"parcial")>=0),
          "market "+IntegerToString((int)reply)+" | "+csmPanelStatus);
    acceptReplacement=replacementLive=false;partialReply=NONE_PARTIAL;
 }
@@ -704,8 +720,24 @@ void OnStart()
       CheckPendingReply(REPLACED_FILL,"SL/TP no verificado",replace);
       CheckPendingReply(REPLACED_FILL,"SL/TP no verificado",replace,true);
       CheckPendingReply(OVER_REPORTED,"SL/TP no verificado",replace);
+      SampleStops(REQUESTED_STOP,RULES_UNAVAILABLE);
+      CheckPendingReply(VERIFIED_FILL,"parcial: SL/TP no verificado",replace,true);
+      SampleStops(REQUESTED_STOP,RULES_UNAVAILABLE,true);
+      CheckPendingReply(VERIFIED_FILL,"parcial: SL/TP no verificado",replace);
+      SampleStops(DIFFERENT_STOP,RULES_UNAVAILABLE,true);
+      CheckPendingReply(NONE_PARTIAL,"ALERTA:",replace,true);
    }
    CheckMarketReply(DONE_DEAL,": protegida");
+   SampleStops(REQUESTED_STOP,RULES_UNAVAILABLE);
+   CheckMarketReply(DONE_DEAL,"SL/TP no verificado");
+   SampleStops(RULES_UNAVAILABLE,REQUESTED_STOP);
+   CheckMarketReply(DONE_DEAL,"SL/TP no verificado");
+   SampleStops(DIFFERENT_STOP,RULES_UNAVAILABLE);
+   CheckMarketReply(DONE_DEAL,"ALERTA:");
+   SampleStops(RULES_UNAVAILABLE,DIFFERENT_STOP);
+   CheckMarketReply(DONE_DEAL,"ALERTA:");
+   SampleStops(REQUESTED_STOP,RULES_UNAVAILABLE);
+   CheckMarketReply(VERIFIED_FILL,"SL/TP no verificado",true);
    CheckMarketReply(DONE_CONFLICT,"SL/TP no verificado");
    CheckMarketReply(VERIFIED_FILL,"SL/TP verificado",true);
    CheckMarketReply(NO_FILL_ID,"SL/TP no verificado",true);
