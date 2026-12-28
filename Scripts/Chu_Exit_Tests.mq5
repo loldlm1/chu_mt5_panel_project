@@ -64,10 +64,10 @@ bool InventoryQuote(const string symbol,MqlTick &q)
    return symbol==_Symbol;
 }
 // A pending order and a position may share the same numeric ticket.
-int activeOrders=0;
+int inventoryOrderCount=0;
 bool repeatOrder=false;
 ulong activeTicket=0;
-int InventoryOrders(){return activeOrders;}
+int InventoryOrders(){return inventoryOrderCount;}
 ulong InventoryOrder(const int i){activeTicket=repeatOrder?1:i+1;return activeTicket;}
 bool InventorySelect(const ulong ticket){return ticket==activeTicket;}
 string InventoryOrderText(const ENUM_ORDER_PROPERTY_STRING key){return _Symbol;}
@@ -132,7 +132,7 @@ double stepProfits[]={-0.30,0.10,0.20,10.00};
 int targetCount=0;
 bool basketTP=false,moveQuote=false;
 double winnerTarget=0;
-int winnerReads=0,afterWinner=0;
+int winnerQuotes=0,freezeQuote=0,afterWinner=0;
 const string deviceId="00000000-0000-0000-0000-000000000001";
 bool First(){return currentPosition==1;}
 bool Mixed(){return StringFind(scenario,"basket")==0;}
@@ -293,7 +293,7 @@ double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
    if(Mixed() && key==POSITION_PROFIT)return First()?-5:15;
    if(key==POSITION_SL && scenario=="BE denial" && !First())return breakEvenPrice;
    if(key==POSITION_SL)return currentStop;
-   if(key==POSITION_TP && basketTP && First()){winnerReads++;return winnerTarget;}
+   if(key==POSITION_TP && basketTP && First())return winnerTarget;
    if(key==POSITION_TP)return currentTarget;
    if(targetCount>0 && key==POSITION_PRICE_OPEN)return targetEntries[currentPosition-1];
    if(targetCount>0 && key==POSITION_VOLUME)return 0.1;
@@ -481,7 +481,8 @@ bool Quote(const string symbol,MqlTick &q)
    if(scenario=="moving SL")currentStop+=0.01;
    if(basketTP)
    {
-      bool nearTarget=moveQuote && (scenario=="applied winner"?requests>0:winnerReads>3);
+      winnerQuotes++;
+      bool nearTarget=moveQuote && (scenario=="applied winner"?requests>0:winnerQuotes>=freezeQuote);
       double distance=nearTarget?0.05:1;
       q.bid=tradeSide>0?100-distance:100+distance-0.02;
       q.ask=q.bid+0.02;
@@ -632,7 +633,7 @@ void CheckBEDenial(const int dir)
 }
 void CheckLiveInventory(const int direction)
 {
-   tradeSide=direction;scopeSize=2;lastClosed=0;activeOrders=2;unitContract=true;
+   tradeSide=direction;scopeSize=2;lastClosed=0;inventoryOrderCount=2;unitContract=true;
    currentStop=100-10*direction;
    for(int i=0;i<4;i++)
    {
@@ -645,7 +646,7 @@ void CheckLiveInventory(const int direction)
       if(!ok)exitFailures++;
       Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ","account inventory case ",i);
    }
-   repeatedPosition=repeatOrder=unitContract=false;scopeSize=-1;activeOrders=0;
+   repeatedPosition=repeatOrder=unitContract=false;scopeSize=-1;inventoryOrderCount=0;
 }
 void CheckTarget(const bool changed)
 {
@@ -659,7 +660,7 @@ void CheckTarget(const bool changed)
 }
 // In the first snapshot the winner contributes +0.50 and the other
 // position -0.20. A frozen target must no longer fund the second change.
-void CheckWinner(const int direction,const bool matched,const bool moving)
+void CheckWinner(const int direction,const bool matched,const bool moving,const bool afterMatch=false)
 {
    double first=targetEntries[0],second=targetEntries[1];
    scenario=matched?"matched winner":"applied winner";
@@ -668,15 +669,19 @@ void CheckWinner(const int direction,const bool matched,const bool moving)
    currentStop=100-10*direction;currentTarget=100+10*direction;
    winnerTarget=matched?100:currentTarget;
    basketTP=unitContract=true;moveQuote=moving;targetCount=2;
-   requests=winnerReads=0;
+   // The third quote precedes the first decision. The fourth tests
+   // the next request after an existing target was matched.
+   requests=winnerQuotes=0;freezeQuote=afterMatch?4:3;
    if(afterWinner>0){scopeSize=2;lastClosed=0;groupMode=true;}
    ApplyTakeProfitTargets();
    scopeSize=-1;
    bool halt=moving || (afterWinner>0 && afterWinner<5);
    bool ok=requests==(matched?0:1)+(halt?0:1) && winnerTarget==100 &&
       currentTarget==(halt?100+10*direction:100);
+   if(matched && moving)
+      ok=ok && StringFind(csmPanelStatus,afterMatch?"1/2":"0/2")>=0;
    if(!ok)exitFailures++;
-   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ",scenario,moving?" freezes":" steady quote"," change=",afterWinner);
+   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ",scenario,afterMatch?" after recognition":"",moving?" freezes":" steady quote"," change=",afterWinner);
    targetEntries[0]=first;targetEntries[1]=second;
    basketTP=unitContract=takeProfitShown=false;targetCount=0;
 }
@@ -904,6 +909,7 @@ void OnStart()
    {
       CheckLiveInventory(side);
       CheckWinner(side,true,false);CheckWinner(side,true,true);
+      CheckWinner(side,true,true,true);
       CheckWinner(side,false,false);CheckWinner(side,false,true);
       // Corrected charge, unavailable history, swap, changed membership and stable live control.
       for(afterWinner=1;afterWinner<=5;afterWinner++)CheckWinner(side,false,false);

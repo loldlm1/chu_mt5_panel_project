@@ -358,7 +358,10 @@ void CheckGate(const string label,const bool protect,const ulong expiry,
    a.reservation.state="prepared";a.reservation.device=testDevice;a.reservation.policy=1;
    a.reservation.id="synthetic-reservation";
    a.reservation.risk=1000000;a.reservation.symbol=_Symbol;a.reservation.stop=candidate.sl;
-   a.reservation.price=candidate.price;a.reservation.volume=candidate.volume;a.reservation.idea="synthetic";
+   a.reservation.price=candidate.price;a.reservation.volume=candidate.volume;
+   // On a flat account a new entry gets the reservation ID as its idea.
+   // A replacement keeps the original order's assignment.
+   a.reservation.idea=replaced>0 || label=="mismatched-idea"?"synthetic":a.reservation.id;
 
    bool leaseExpired=label=="lease-expired" || label=="both-expired";
    if(label=="after-intent-clock" || leaseExpired)a.lease.ttl=1;
@@ -381,6 +384,16 @@ void CheckGate(const string label,const bool protect,const ulong expiry,
    a.reservation.action=TRADE_ACTION_PENDING;
    a.reservation.brokerStart=(ulong)gateQuote-(advanced?1:0);
    bool allowed=GuardianReadyToSend(candidate,a,replaced,deleted);
+   if(label=="mismatched-idea")
+   {
+      string event;
+      Check(!allowed && a.reservation.state=="cancelled" && !FileIsExist(GuardianReservationPath()) &&
+            csmPanelStatus=="Guardian: unknown" &&
+            GuardianReadRecord(GuardianDeviceRoot(testDevice)+"event-00000000000000000001.json",event) &&
+            StringFind(event,"\"reservation_state\":\"cancelled\"")>=0,
+            "changed idea blocks before send intent");
+      return;
+   }
    if(advanced)
    {
       GuardianReservation saved;bool exists=false;
@@ -1493,6 +1506,7 @@ void OnStart()
    CheckGate("before-delete",false,expirySecond-1,1,false,false);
    CheckGate("after-delete",false,expirySecond-1,1,true,false);
    CheckGate("protected-valid",true,expirySecond+1,0,false,true);
+   CheckGate("mismatched-idea",true,expirySecond+20,0,false,false);
    CheckGate("new-quote",true,expirySecond+20,0,false,true);
    CheckGate("replacement-quote",true,expirySecond+20,1,true,true);
    CheckGate("protected-expiry",true,expirySecond,0,false,false);
