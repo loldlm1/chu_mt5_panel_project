@@ -16,8 +16,8 @@ ulong journalNextHttp=0,journalHeartbeatAt=0,journalSnapshotAt=0,journalLiveAt=0
 int journalBackoff=5,journalEpoch=0;
 long journalWindowStart=0,journalWindowEnd=0;
 ulong journalWindowDeals[],journalWindowOrders[];
-int journalHistoryIndex=0,journalHistoryPhase=0,journalHistoryEpoch=0;
-bool journalAudit=false;
+int journalHistoryIndex=0,journalHistoryPhase=0;
+bool journalAudit=false,journalHistoryInvalidated=false;
 int journalLiveIndex=0,journalLivePhase=0,journalLiveEpoch=0,journalLiveCount=0,journalLiveOrders=0;
 LiveInventory journalLive;
 string journalLiveIds="",journalOldIds="",journalRetiredIds="";
@@ -46,7 +46,7 @@ void JournalInit()
    journalVersion=0;journalHistoryStart=0;journalCursor=0;journalAuditCursor=0;journalStorageFailed=false;
    journalHintHead=0;journalHintCount=0;journalGap=false;journalLostHint=false;journalHintsDirty=false;journalRevoked=false;journalRejected=false;journalError="";
    journalNextHttp=0;journalHeartbeatAt=0;journalSnapshotAt=0;journalLiveAt=0;journalAuditAt=0;journalBackoff=5;
-   journalWindowStart=0;journalWindowEnd=0;journalHistoryIndex=0;journalHistoryPhase=0;journalAudit=false;
+   journalWindowStart=0;journalWindowEnd=0;journalHistoryIndex=0;journalHistoryPhase=0;journalAudit=false;journalHistoryInvalidated=false;
    journalLivePhase=0;journalEpoch=0;ArrayResize(journalQueueFiles,0);journalQueueBytes=0;
    if(!JournalEnabled || MQLInfoInteger(MQL_TESTER) || AccountInfoInteger(ACCOUNT_LOGIN)<=0) return;
    journalShowRole=true;
@@ -150,8 +150,11 @@ void JournalShutdown()
 void JournalCapture(const MqlTradeTransaction &trans)
 {
    if(journalLock==INVALID_HANDLE || journalStorageFailed) return;
+   // Every callback can invalidate the live scan. Only order and deal
+   // notifications can invalidate history, even if a ticket is missing.
    journalEpoch++;
    if(trans.type==TRADE_TRANSACTION_REQUEST || trans.type==TRADE_TRANSACTION_POSITION) return;
+   journalHistoryInvalidated=true;
    if(trans.deal==0 && trans.order==0) return;
    if(journalHintCount>=JOURNAL_HINTS){journalGap=true;journalLostHint=true;journalHintsDirty=true;return;}
    int index=(journalHintHead+journalHintCount)%JOURNAL_HINTS;
@@ -394,7 +397,7 @@ bool JournalHistoryStep(const ulong now)
    if(deals!=ArraySize(journalWindowDeals) || orders!=ArraySize(journalWindowOrders))return JournalHistoryRetry();
    // Spend the same page budget on both passes. The second pass
    // verifies membership before advancing the durable checkpoint.
-   if(phase>=2 && journalHistoryEpoch!=journalEpoch)return JournalHistoryRetry();
+   if(phase>=2 && journalHistoryInvalidated)return JournalHistoryRetry();
    while(work<JOURNAL_PAGE && phase<4)
    {
       bool deal=phase==0 || phase==2;
@@ -404,7 +407,7 @@ bool JournalHistoryStep(const ulong now)
          if(phase==2)
          {
             if(!DistinctTickets(journalWindowDeals,deals) || !DistinctTickets(journalWindowOrders,orders))return JournalHistoryRetry();
-            journalHistoryEpoch=journalEpoch;
+            journalHistoryInvalidated=false;
          }
          continue;
       }
@@ -425,7 +428,7 @@ bool JournalHistoryStep(const ulong now)
    bool finished=phase==4;
    ResetLastError();
    if(HistoryDealsTotal()!=deals || HistoryOrdersTotal()!=orders || GetLastError()!=0 ||
-      (phase>=2 && journalHistoryEpoch!=journalEpoch))return JournalHistoryRetry();
+      (phase>=2 && journalHistoryInvalidated))return JournalHistoryRetry();
    if(!JournalQueueFacts(facts,finished?journalWindowStart:0,finished?journalWindowEnd:0,journalAudit)) return false;
    journalHistoryIndex=index;journalHistoryPhase=phase;
    if(finished)

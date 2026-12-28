@@ -24,6 +24,19 @@ class ConnectorSourceTests(unittest.TestCase):
         for forbidden in ('WebRequest', 'FileOpen', 'HistorySelect', 'OrderSend', 'Sleep('):
             self.assertNotIn(forbidden, capture)
 
+    def test_position_and_request_callbacks_only_invalidate_live_inventory(self):
+        connector = (MODULES / 'JournalConnector.mqh').read_text()
+        capture = connector.split('void JournalCapture(', 1)[1].split('\n}', 1)[0]
+        live_only = 'if(trans.type==TRADE_TRANSACTION_REQUEST || trans.type==TRADE_TRANSACTION_POSITION) return;'
+        self.assertLess(capture.index('journalEpoch++;'), capture.index(live_only))
+        self.assertLess(capture.index(live_only), capture.index('journalHistoryInvalidated=true;'))
+        self.assertLess(capture.index('journalHistoryInvalidated=true;'), capture.index('if(trans.deal==0'))
+        history = connector.split('bool JournalHistoryStep(', 1)[1].split('\n}', 1)[0]
+        self.assertNotIn('journalEpoch', history)
+        self.assertIn('phase>=2 && journalHistoryInvalidated', history)
+        live = connector.split('bool JournalLiveCurrent(', 1)[1].split('\n}', 1)[0]
+        self.assertIn('journalLiveEpoch==journalEpoch', live)
+
     def test_connector_modules_do_not_trade(self):
         modules = list(MODULES.glob('Journal*.mqh'))
         self.assertGreaterEqual(len(modules), 3)
