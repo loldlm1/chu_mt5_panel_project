@@ -21,7 +21,7 @@ int OnInit()
    trade.SetExpertMagicNumber(Magic);
    trade.SetTypeFillingBySymbol(_Symbol);
    ApplyPandoraChartStyle(ChartID());
-   ArrayResize(trailingRetryAfter,0);
+   for(int i=0;i<ArraySize(trailingPositions);i++)trailingPositions[i].retryAfter=0;
    tradeExecutionEnabled=SupportedTradingAccount();
    ChuInitializeLicense();
    csmPanelStatus=chuLicenseStatus!=CHU_LICENSE_VALID?ChuLicenseCaption(chuLicenseStatus):
@@ -217,7 +217,7 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
    {
       bool adjusted=false;AdaptManualPlan(k=="tpMode" && riskRewardMode,adjusted);
    }
-   if(k=="trail"){trailingMode=(trailingMode+1)%2;ArrayResize(trailingPositionTickets,0);ArrayResize(favorablePrices,0);ArrayResize(trailingRetryAfter,0);}
+   if(k=="trail"){trailingMode=(trailingMode+1)%2;ArrayResize(trailingPositions,0);}
    if(k=="units") {percentTargetMode=!percentTargetMode;SetPanelInputText("amount",percentTargetMode?"50":"100");}
    if(k=="be")
    {

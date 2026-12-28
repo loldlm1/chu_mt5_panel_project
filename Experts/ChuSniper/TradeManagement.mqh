@@ -541,6 +541,8 @@ void CloseManagedPositions(bool all)
    string scope=CurrentPanelScope();
    int n=CollectManagedPositions(rows);
    if(n<0 && !all){csmPanelStatus="Flotante sin verificar: revisa posiciones";return;}
+   if(all && n<0 && ArraySize(rows)==0)
+   {closeConfirmationDeadline=0;csmPanelStatus="Cierre: alcance sin verificar";return;}
    if(all)n=ArraySize(rows);
    if(all && !ConfirmCloseScope(rows,scope))return;
    ProfitTotal executed={};
@@ -670,7 +672,7 @@ int RecoverInitialRisk(const ulong identifier,const int direction,const double c
    if(!MathIsValidNumber(distance) || distance<=0) return -1;
    return 1;
 }
-int GetInitialRisk(const ulong identifier,const int direction,const double volume,
+int GetInitialRisk(const ulong ticket,const ulong identifier,const int direction,const double volume,
                    const double currentEntry,double &entry,double &distance)
 {
    int key=-1;
@@ -689,13 +691,15 @@ int GetInitialRisk(const ulong identifier,const int direction,const double volum
    // A verified terminal opening order cannot gain another fill. Preserve its
    // original risk through partial closes; refresh only if volume grows or
    // opening price changes, or when previously incomplete history can recover.
-   bool changed=initialRiskCache[key].volume<0 || volume>initialRiskCache[key].volume+1e-8 ||
+   bool changed=initialRiskCache[key].volume<0 || initialRiskCache[key].ticket!=ticket ||
+                initialRiskCache[key].direction!=direction || volume>initialRiskCache[key].volume+1e-8 ||
                 (initialRiskCache[key].state>=0 && MathAbs(initialRiskCache[key].entry-currentEntry)>_Point);
    if(changed || (initialRiskCache[key].state<0 && now-initialRiskCache[key].checked>=5000))
    {
       double origin=0,gap=0;
       int state=RecoverInitialRisk(identifier,direction,volume,currentEntry,origin,gap);
       bool newlyUnknown=state<0 && (initialRiskCache[key].volume<0 || initialRiskCache[key].state>=0);
+      initialRiskCache[key].ticket=ticket;initialRiskCache[key].direction=direction;
       initialRiskCache[key].checked=now;
       initialRiskCache[key].entry=origin;initialRiskCache[key].distance=gap;
       initialRiskCache[key].state=state;
@@ -713,12 +717,8 @@ void PruneTrailingState()
    lastTrailingPrune=now;
    for(int i=ArraySize(initialRiskCache)-1;i>=0;i--)
       if(now-initialRiskCache[i].lastSeen>60000) ArrayRemove(initialRiskCache,i,1);
-   for(int i=ArraySize(trailingPositionTickets)-1;i>=0;i--)
-   {
-      if(SelectManagedTicket(trailingPositionTickets[i])) continue;
-      ArrayRemove(trailingPositionTickets,i,1);ArrayRemove(favorablePrices,i,1);
-      if(i<ArraySize(trailingRetryAfter)) ArrayRemove(trailingRetryAfter,i,1);
-   }
+   for(int i=ArraySize(trailingPositions)-1;i>=0;i--)
+      if(!SelectManagedTicket(trailingPositions[i].ticket))ArrayRemove(trailingPositions,i,1);
 }
 void UpdateTrailingStops()
 {
@@ -728,46 +728,44 @@ void UpdateTrailingStops()
    MqlTick quote;
    if(!SymbolInfoTick(_Symbol,quote) || !ValidBrokerQuote(quote)) return;
    // Trailing applies to every eligible ticket independently of groupMode or tradeSide.
-   for(int i=0;i<PositionsTotal();i++)
+   LiveInventory live;int sides[];
+   ReadManagedInventory(live,sides);
+   for(int i=0;i<ArraySize(sides);i++)
    {
-      ResetLastError();
-      ulong ticket=PositionGetTicket(i);
-      int direction=ticket?SelectedManagedSide():0;
+      int direction=sides[i];
       if(!direction)continue;
+      ulong ticket=live.positions[i],identifier=live.identifiers[i];
+      ResetLastError();
+      if(direction==MANAGED_SIDE_UNKNOWN || !PositionSelectByTicket(ticket) || SelectedManagedSide()!=direction ||
+         (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=identifier || GetLastError()!=0)
+      {trailingUnknown++;continue;}
       double market=direction>0?quote.bid:quote.ask;
-      ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
       double volume=PositionGetDouble(POSITION_VOLUME),currentEntry=PositionGetDouble(POSITION_PRICE_OPEN);
       if(GetLastError()!=0 || !identifier || !MathIsValidNumber(volume) || volume<=0 ||
          !MathIsValidNumber(currentEntry) || currentEntry<=0){trailingUnknown++;continue;}
       double entry=0,distance=0;
-      int initial=GetInitialRisk(identifier,direction,volume,currentEntry,entry,distance);
+      int initial=GetInitialRisk(ticket,identifier,direction,volume,currentEntry,entry,distance);
       if(initial==0){trailingNoSL++;continue;}
       if(initial<0){trailingUnknown++;continue;}
-      int key=ArraySize(trailingPositionTickets);
-      for(int j=0;j<ArraySize(trailingPositionTickets);j++)
-         if(trailingPositionTickets[j]==ticket){key=j;break;}
-      if(key==ArraySize(trailingPositionTickets))
+      int key=0;
+      while(key<ArraySize(trailingPositions) && trailingPositions[key].ticket!=ticket)key++;
+      bool added=key==ArraySize(trailingPositions);
+      if(added && ArrayResize(trailingPositions,key+1)!=key+1){trailingUnknown++;continue;}
+      if(added || trailingPositions[key].identifier!=identifier || trailingPositions[key].direction!=direction)
       {
-         ArrayResize(trailingPositionTickets,key+1);
-         ArrayResize(favorablePrices,key+1);
-         trailingPositionTickets[key]=ticket;
-         favorablePrices[key]=market;
+         trailingPositions[key].ticket=ticket;trailingPositions[key].identifier=identifier;
+         trailingPositions[key].direction=direction;trailingPositions[key].retryAfter=0;
+         trailingPositions[key].best=market;
       }
-      if(direction*(market-favorablePrices[key])>0) favorablePrices[key]=market;
-      double gain=direction*(favorablePrices[key]-entry);
+      if(direction*(market-trailingPositions[key].best)>0)trailingPositions[key].best=market;
+      double gain=direction*(trailingPositions[key].best-entry);
       if(gain+_Point*1e-7<distance) continue;
-      double level=favorablePrices[key]-direction*distance;
+      double level=trailingPositions[key].best-direction*distance;
       if(level<=0) continue;
       // No exact retreat and no adapted retreat; the fresh ticket decides.
       // A rejected/frozen server response must not produce a 250ms retry storm.
-      if(ArraySize(trailingRetryAfter)!=ArraySize(trailingPositionTickets))
-      {
-         int previous=ArraySize(trailingRetryAfter);
-         ArrayResize(trailingRetryAfter,ArraySize(trailingPositionTickets));
-         for(int j=previous;j<ArraySize(trailingRetryAfter);j++) trailingRetryAfter[j]=0;
-      }
-      if(GetTickCount64()<trailingRetryAfter[key]) continue;
+      if(GetTickCount64()<trailingPositions[key].retryAfter) continue;
       int outcome=ApplyResolvedStop(ticket,level,false,direction,false,identifier);
-      if(outcome<0 || outcome==4) trailingRetryAfter[key]=GetTickCount64()+3000;
+      if(outcome<0 || outcome==4) trailingPositions[key].retryAfter=GetTickCount64()+3000;
    }
 }

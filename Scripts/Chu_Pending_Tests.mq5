@@ -45,7 +45,7 @@ string pendingRoot="";
 string FixtureRoot(){return pendingRoot;}
 #define GuardianAccountRoot FixtureRoot
 #include "../Experts/ChuSniper/GuardianAudit.mqh"
-enum ConversionClock { STEADY, AT_CHECK, AT_DELETE, AT_HISTORY };
+enum ConversionClock { STEADY, AT_CHECK, AT_DELETE, AT_HISTORY, AT_FINAL_SCOPE };
 ConversionClock rollover=STEADY;
 bool converting=false,deleted=false,acceptReplacement=false,replacementLive=false;
 string calls="";
@@ -215,6 +215,7 @@ bool Quote(const string symbol,MqlTick &q)
 }
 bool FixtureRules(BrokerRules &b)
 {
+   if(rollover==AT_FINAL_SCOPE && deleted && calls=="CDH")fixtureUTC=(datetime)chuClaims.expires;
    b.tick=0.01;b.point=0.01;b.stopGap=0.01;b.freezeGap=0;
    b.minVolume=0.01;b.stepVolume=0.01;b.maxVolume=100;b.limitVolume=0;
    b.orderModes=SYMBOL_ORDER_MARKET|SYMBOL_ORDER_LIMIT|SYMBOL_ORDER_STOP|SYMBOL_ORDER_SL|SYMBOL_ORDER_TP;
@@ -434,6 +435,8 @@ void CheckLicenseWindow(const string label,const datetime start,const Conversion
    bool removed=StringFind(expectedCalls,"D")>=0,replaced=StringFind(expectedCalls,"S")>=0;
    bool ok=calls==expectedCalls && checks==(expectedCalls==""?0:1) && attempts==(replaced?1:0) &&
       deleted==removed && Active(42)==!removed && Active(43)==replaced && csmPanelStatus==expectedStatus;
+   if(removed && !replaced)
+      ok=ok && PanelAlertCaption(csmPanelStatus,1)=="ALERTA: eliminada; nueva NO creada";
    if(checks>0)
       ok=ok && recorded.action==TRADE_ACTION_PENDING && recorded.type==ORDER_TYPE_BUY_LIMIT &&
          recorded.magic==Magic && recorded.symbol==_Symbol && recorded.volume==0.03 &&
@@ -595,6 +598,7 @@ void OnStart()
    CheckLicenseWindow("expiry before delete",199,AT_CHECK,"C","License Expired");
    CheckLicenseWindow("expiry after delete",199,AT_DELETE,"CD",warning);
    CheckLicenseWindow("expiry during reconciliation",199,AT_HISTORY,"CDH",warning);
+   CheckLicenseWindow("expiry during final scope check",199,AT_FINAL_SCOPE,"CDH",warning);
    for(int path=0;path<2;path++)
    {
       bool replace=path==1;

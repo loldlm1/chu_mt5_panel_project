@@ -57,7 +57,19 @@ int SelectedManagedSide()
 }
 // Unreadable is different from outside scope. Retain the verified
 // subset for explicit exits and protective stops, never for a total.
-bool ReadManagedInventory(LiveInventory &live,int &sides[])
+const int MANAGED_SIDE_UNKNOWN=2;
+void ReadInventoryPosition(const int index,ulong &ticket,ulong &identifier,int &side)
+{
+   ResetLastError();
+   ticket=PositionGetTicket(index);identifier=0;side=MANAGED_SIDE_UNKNOWN;
+   if(!ticket || GetLastError()!=0){ticket=0;return;}
+   identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
+   if(GetLastError()!=0)identifier=0;
+   // A missing identifier need not erase a verified exclusion.
+   ResetLastError();
+   if(!ReadManagedSide(side))side=MANAGED_SIDE_UNKNOWN;
+}
+bool ReadManagedInventory(LiveInventory &live,int &sides[],const int individualSide=0)
 {
    ResetLastError();
    int count=PositionsTotal();
@@ -65,26 +77,61 @@ bool ReadManagedInventory(LiveInventory &live,int &sides[])
    bool complete=true;
    for(int i=0;i<count;i++)
    {
-      sides[i]=0;
-      ResetLastError();
-      ulong ticket=PositionGetTicket(i);
-      if(!ticket || !live.Position(i,ticket,(ulong)PositionGetInteger(POSITION_IDENTIFIER)) ||
-         !ReadManagedSide(sides[i]))complete=false;
+      ReadInventoryPosition(i,live.positions[i],live.identifiers[i],sides[i]);
+      if(sides[i]==MANAGED_SIDE_UNKNOWN)complete=false;
    }
    ResetLastError();
-   if(!live.Complete(PositionsTotal(),0))complete=false;
+   int current=PositionsTotal();
+   bool stable=current==count && GetLastError()==0;
+   if(!live.Complete(current,0))complete=false;
    for(int i=0;i<count;i++)
    {
-      ResetLastError();
-      int side=0;
-      ulong ticket=PositionGetTicket(i);
-      if(!ticket || ticket!=live.positions[i] ||
-         (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=live.identifiers[i] ||
-         !ReadManagedSide(side) || side!=sides[i])
-      {sides[i]=0;complete=false;}
+      ulong ticket,identifier;int side;
+      ReadInventoryPosition(i,ticket,identifier,side);
+      if(!ticket || ticket!=live.positions[i])stable=false;
+      if(!ticket || !identifier || ticket!=live.positions[i] || identifier!=live.identifiers[i])
+      {
+         // A changed pair can also contradict another row in this pass.
+         for(int j=0;j<count;j++)
+            if((ticket && live.positions[j]==ticket && identifier && live.identifiers[j]!=identifier) ||
+               (identifier && live.identifiers[j]==identifier && live.positions[j]!=ticket))
+               sides[j]=MANAGED_SIDE_UNKNOWN;
+         bool excluded=side==0 || (individualSide!=0 && side==-individualSide);
+         if(!excluded || side!=sides[i])sides[i]=MANAGED_SIDE_UNKNOWN;
+         complete=false;
+      }
+      else if(side!=sides[i])
+      {sides[i]=MANAGED_SIDE_UNKNOWN;complete=false;}
    }
    ResetLastError();
-   return complete && PositionsTotal()==count && GetLastError()==0;
+   if(PositionsTotal()!=count || GetLastError()!=0)stable=false;
+   if(individualSide!=0)
+   {
+      // Rank before dropping unreadable or conflicting rows. A lower
+      // unreadable side cannot displace a verified higher ticket.
+      int highest=-1;
+      if(stable && (complete || DistinctTickets(live.positions,count)))
+         for(int i=0;i<count;i++)
+            if((sides[i]==individualSide || sides[i]==MANAGED_SIDE_UNKNOWN) &&
+               (highest<0 || live.positions[i]>live.positions[highest]))highest=i;
+      for(int i=0;i<count;i++)if(i!=highest)sides[i]=0;
+   }
+   // Compare against the entire inventory, including opposite and
+   // excluded positions. Preserve independently identified Group rows.
+   if(!complete)
+      for(int i=0;i<count;i++)
+      {
+         if(sides[i]==0 || sides[i]==MANAGED_SIDE_UNKNOWN)continue;
+         for(int j=0;j<count;j++)
+         {
+            if(i==j)continue;
+            bool sameTicket=live.positions[j]==live.positions[i];
+            bool samePosition=live.identifiers[j]==live.identifiers[i];
+            if(sameTicket!=samePosition || (sameTicket && j<i))
+            {sides[i]=MANAGED_SIDE_UNKNOWN;break;}
+         }
+      }
+   return complete && stable;
 }
 // Read both levels from the same selection. Only a successful read of zero
 // means that the broker has no stop or target.
@@ -120,16 +167,11 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
    if(!useUiCache)InvalidatePositionFeeCache();
    ArrayResize(rows,0);
    LiveInventory live;int sides[];
-   bool complete=ReadManagedInventory(live,sides);
+   bool complete=ReadManagedInventory(live,sides,groupMode?0:direction);
    for(int i=0;i<ArraySize(sides);i++)
    {
       if(sides[i]!=direction)continue;
       ulong id=live.positions[i];
-      bool repeated=false;
-      if(!complete)
-         for(int j=0;j<ArraySize(rows);j++)
-            if(rows[j].id==id || rows[j].identifier==live.identifiers[i]){repeated=true;break;}
-      if(repeated)continue;
       ResetLastError();
       int side=0;
       if(!PositionSelectByTicket(id) || !ReadManagedSide(side) || side!=direction ||
@@ -152,13 +194,12 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
       if(GetLastError()!=0 || !MathIsValidNumber(rows[n].gross))rows[n].gross=EMPTY_VALUE;
    }
    for(int i=1;i<ArraySize(rows);i++)
-      for(int j=i;j>0 && (groupMode?direction*(rows[j].open-rows[j-1].open)>0:rows[j].id>rows[j-1].id);j--)
+      for(int j=i;j>0 && direction*(rows[j].open-rows[j-1].open)>0;j--)
       {
          PositionRow tmp=rows[j];
          rows[j]=rows[j-1];
          rows[j-1]=tmp;
       }
-   if(!groupMode && ArraySize(rows)>1) ArrayResize(rows,1);
    for(int i=0;i<ArraySize(rows);i++)
    {
       ulong identifier=rows[i].identifier;

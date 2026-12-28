@@ -130,10 +130,10 @@ bool GuardianAnchorHistory(const string root,const ulong now)
    return now>900 && !FileIsExist(path+".tmp") && GuardianWriteRecord(path,JournalUInt(now-900));
 }
 int GuardianResumeExternal(const string root,const string &names[]);
-bool GuardianAppend(const string device,const ulong policy,const string kind,const string reason,
-                    const string reservation="",const string state="",const string idea="",const ulong ticket=0,const double risk=-1,
-                    const double limit=-1,const double observed=-1,const ulong leaseSequence=0,const string metrics="",const string occurred="",
-                    const string observationKey="")
+bool GuardianStoreEvent(const string device,const ulong policy,const string kind,const string reason,
+                        const string reservation,const string state,const string idea,const ulong ticket,
+                        const double risk,const double limit,const double observed,const ulong leaseSequence,
+                        const string metrics,const string occurred,const string observationKey,int &budget)
 {
    string root=GuardianDeviceRoot(device),names[];
    if(root=="" || FileIsExist(root+"audit-error") || FileIsExist(root+"audit-error.tmp") ||
@@ -153,6 +153,10 @@ bool GuardianAppend(const string device,const ulong policy,const string kind,con
       {
          string waiting[];ulong first=0;int depth=0;
          if(!GuardianReadWaiting(root,pending,waiting,first,depth) || first!=sequence+1 || waiting[2]!="waiting")return false;
+         // Until delivery makes room, the staged key is the only durable
+         // evidence of this observation. Preserve its first ID and time.
+         for(int i=3;i<ArraySize(waiting);i+=3)
+            if(waiting[i]==observationKey)return true;
          int count=ArraySize(waiting)/3-1;
          if(count>=GUARDIAN_OBSERVE_BUDGET)return false;
          sequence+=(ulong)count;
@@ -190,11 +194,21 @@ bool GuardianAppend(const string device,const ulong policy,const string kind,con
       pending+="\n"+observationKey+"\n"+record;
       // All external fields are ASCII. Include the checksum and newline.
       if(StringLen(pending)+65>128*1024 || !GuardianWriteRecord(root+"external-waiting",pending))return false;
-      return full || GuardianResumeExternal(root,names)==1;
+      if(!full && GuardianResumeExternal(root,names)!=1)return false;
+      budget--;
+      return true;
    }
    string destination=root+StringFormat("event-%020I64u.json",sequence);
    return !FileIsExist(destination) && !FileIsExist(destination+".tmp") &&
           GuardianWriteRecord(path,JournalUInt(sequence)) && GuardianWriteRecord(destination,record);
+}
+bool GuardianAppend(const string device,const ulong policy,const string kind,const string reason,
+                    const string reservation="",const string state="",const string idea="",const ulong ticket=0,const double risk=-1,
+                    const double limit=-1,const double observed=-1,const ulong leaseSequence=0,const string metrics="",const string occurred="")
+{
+   int unused=0;
+   return GuardianStoreEvent(device,policy,kind,reason,reservation,state,idea,ticket,risk,limit,observed,
+                             leaseSequence,metrics,occurred,"",unused);
 }
 // If storage or the mutex is temporarily unavailable, preserve the failure in
 // the Experts log and retry a discrepancy on the same account/device. A hard
@@ -264,7 +278,7 @@ bool GuardianObserveOnce(const GuardianLease &lease,const string key,const strin
       return true;
    }
    if(budget<=0)return true;
-   if(!GuardianAppend(lease.device,lease.policy,kind,reason,"","","",ticket,-1,limit,observed,0,"","",key))
+   if(!GuardianStoreEvent(lease.device,lease.policy,kind,reason,"","","",ticket,-1,limit,observed,0,"","",key,budget))
    {
       // Stop this pass. A durable single append can retry under the timer lock.
       string pending,fields[];ulong first=0;int depth=0;
@@ -272,7 +286,7 @@ bool GuardianObserveOnce(const GuardianLease &lease,const string key,const strin
          depth<GUARDIAN_OUTBOX_LIMIT && fields[3]==key)return false;
       return GuardianObservationStorageFailure(lease);
    }
-   budget--;return true;
+   return true;
 }
 // Attribute only directly evidenced entry violations during the exact grant
 // interval, using a confirmed broker-to-UTC conversion. Historic policy is

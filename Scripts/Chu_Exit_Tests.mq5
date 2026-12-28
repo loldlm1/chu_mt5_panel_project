@@ -17,13 +17,16 @@ int openingFills=0;
 bool reducedPosition=false,lateEntry=false;
 double openingFee=0;
 bool collectingPair=false;
-int scopeSize=-1;
-bool repeatedPosition=false;
+int scopeSize=-1,paperIndex=-1;
+bool changedTrailingTicket=false,changedTrailingId=false;
+bool repeatedPosition=false,reversePositions=false;
 int OpenCount(){return scopeSize>=0?scopeSize:collectingPair?2:openingFills?1:0;}
 ulong OpenTicket(const int i)
 {
-   ulong ticket=repeatedPosition?1:i+1;
-   return i<OpenCount() && SelectTicket(ticket)?ticket:0;
+   ulong ticket=changedTrailingTicket?2:repeatedPosition?1:reversePositions?OpenCount()-i:i+1;
+   if(i>=OpenCount() || !SelectTicket(ticket))return 0;
+   paperIndex=i;
+   return ticket;
 }
 #define PositionsTotal OpenCount
 #define PositionGetTicket OpenTicket
@@ -134,6 +137,11 @@ bool basketTP=false,moveQuote=false;
 double winnerTarget=0;
 int winnerQuotes=0,freezeQuote=0,afterWinner=0;
 const string deviceId="00000000-0000-0000-0000-000000000001";
+bool TrailPair()
+{
+   return scenario=="trailing alias" || scenario=="trailing distinct" ||
+          scenario=="trailing peak" || scenario=="trailing cooldown";
+}
 bool First(){return currentPosition==1;}
 bool Mixed(){return StringFind(scenario,"basket")==0;}
 bool OffsetPair(){return StringFind(scenario,"basket offset")==0;}
@@ -189,7 +197,7 @@ bool SimulatedPermissions(){return true;}
 bool SimulatedCompletion(){return true;}
 bool SelectTicket(const ulong ticket)
 {
-   currentPosition=ticket;
+   paperIndex=-1;currentPosition=ticket;
    if(StepBasket())return ticket>=1 && ticket<=4;
    return ticket>=1 && ticket<=(ulong)(targetCount>0?targetCount:2);
 }
@@ -259,7 +267,17 @@ long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
    {SetUserError(5);return key==POSITION_TYPE?POSITION_TYPE_BUY:(long)Magic;}
    if(key==POSITION_TYPE && !First() && scenario=="unknown side")
    {SetUserError(3);return POSITION_TYPE_BUY;}
-   if(key==POSITION_IDENTIFIER && scenario=="duplicate live identifier")return 501;
+   if(key==POSITION_TYPE && First() && scenario=="unknown lower side")
+   {SetUserError(3);return POSITION_TYPE_BUY;}
+   if(key==POSITION_TYPE && !First() && scenario=="opposite duplicate")
+      return tradeSide>0?POSITION_TYPE_SELL:POSITION_TYPE_BUY;
+   if(key==POSITION_IDENTIFIER && changedTrailingId)return 503;
+   if(key==POSITION_IDENTIFIER && scenario=="conflicting ticket" && paperIndex==1)return 502;
+   if(key==POSITION_IDENTIFIER && (scenario=="duplicate live identifier" || scenario=="opposite duplicate" ||
+      scenario=="foreign duplicate"))return 501;
+   if(key==POSITION_IDENTIFIER && scenario=="unidentified foreign" && !First()){SetUserError(8);return 0;}
+   if(key==POSITION_IDENTIFIER && scenario=="trailing alias" && currentPosition==2)return 501;
+   if(key==POSITION_IDENTIFIER && !First() && scenario=="ambiguous higher pair")return 502;
    if(key==POSITION_IDENTIFIER)return (long)currentPosition+500;
    if(key==POSITION_MAGIC)return (long)Magic;
    return tradeSide>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL;
@@ -271,6 +289,8 @@ double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
    {SetUserError(6);return 0;}
    if(scenario=="last SL unavailable" && targetQuotes>=3 && key==POSITION_SL)
    {SetUserError(4);return 0;}
+   if(TrailPair() && key==POSITION_VOLUME)return 0.01;
+   if(TrailPair() && key==POSITION_PRICE_OPEN)return 100;
    if(reducedPosition && key==POSITION_PROFIT)return 1;
    if(reducedPosition && key==POSITION_SL)return 100-30*tradeSide;
    if(reducedPosition && key==POSITION_TP)return 100+25*tradeSide;
@@ -302,7 +322,10 @@ double PositionAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
    if(key==POSITION_PROFIT)return (First()?30:100)+(scenario=="fees"?2:0);
    return 0;
 }
-string PositionText(const ENUM_POSITION_PROPERTY_STRING key){return _Symbol;}
+string PositionText(const ENUM_POSITION_PROPERTY_STRING key)
+{
+   return !First() && (scenario=="foreign duplicate" || scenario=="unidentified foreign")?_Symbol+"-other":_Symbol;
+}
 // Before a paper close, supply the opening history used to recheck fees.
 // After it, return the recorded execution for that same position.
 bool capturingOrders=false;
@@ -374,6 +397,14 @@ double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
    {
       if(key==DEAL_VOLUME)return ticket==40?0.20:0.10;
       return key==DEAL_PROFIT && ticket==41?10:0;
+   }
+   if(entryHistory && TrailPair())
+   {
+      if(key==DEAL_VOLUME)return 0.01;
+      if(key==DEAL_PRICE)return 100;
+      if(key==DEAL_SL && scenario=="trailing peak" && !changedTrailingId)return 100-10*tradeSide;
+      if(key==DEAL_SL && !changedTrailingTicket && entryHistory!=2)return 100-2*tradeSide;
+      return 0;
    }
    if(entryHistory && reducedPosition)
    {
@@ -476,6 +507,13 @@ bool PaperRules(BrokerRules &b)
 bool Quote(const string symbol,MqlTick &q)
 {
    q.bid=105;q.ask=105.02;q.time_msc=1;
+   if(TrailPair())
+   {
+      bool nearEntry=scenario=="trailing peak"?changedTrailingId:
+         scenario!="trailing cooldown" && scopeSize==1 && !changedTrailingTicket;
+      double market=100+tradeSide*(nearEntry?1:5);
+      q.bid=tradeSide>0?market:market-0.02;q.ask=q.bid+0.02;
+   }
    if(reducedPosition && tradeSide<0){q.ask=95;q.bid=94.98;}
    if(scenario=="last SL unavailable" && ++targetQuotes==3)currentStop=101;
    if(scenario=="moving SL")currentStop+=0.01;
@@ -739,6 +777,88 @@ void CheckMixed(const string label,const string amount,const bool all,const int 
    if(!ok)exitFailures++;
    Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ",label," ",amount,all?" close all":" target"," requests=",requests," ",csmPanelStatus);
 }
+void CheckAmbiguousClose(const int direction)
+{
+   scenario="duplicate live identifier";tradeSide=direction;groupMode=false;
+   scopeSize=1;lastClosed=0;requests=0;closeConfirmationDeadline=0;
+   CloseManagedPositions(true);
+   scopeSize=2;
+   CloseManagedPositions(true);
+   bool held=requests==0;
+   scopeSize=1;
+   CloseManagedPositions(true);
+   bool rearmed=requests==0;
+   CloseManagedPositions(true);
+   bool ok=held && rearmed && requests==1 && lastClosed==1;
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ","Individual ambiguous target needs fresh confirmation");
+   scopeSize=-1;groupMode=true;
+}
+// Apply an already visible manual BE, then ask for an explicit close.
+void CheckManagedTarget(const int direction,const string name,const bool grouped,const int count,const ulong expected)
+{
+   scenario=name;tradeSide=breakEvenSide=direction;groupMode=grouped;
+   scopeSize=targetCount=count;repeatedPosition=name=="duplicate live ticket" || name=="conflicting ticket";
+   currentStop=105-4*direction;currentTarget=105+5*direction;
+   breakEvenShown=true;breakEvenPrice=105-3*direction;
+   requests=0;lastModified=lastClosed=0;closeConfirmationDeadline=0;
+   ApplyBreakEvenStops();
+   bool stop=requests==(expected?1:0) && lastModified==expected;
+   breakEvenShown=false;requests=0;
+   CloseManagedPositions(true);CloseManagedPositions(true);
+   bool ok=stop && requests==(expected?1:0) && lastClosed==expected &&
+      (expected!=0 || StringFind(csmPanelStatus,"sin verificar")>=0);
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ",grouped?"Grupo ":"Individual ",name,
+      reversePositions?" reversed":" forward"," BE #",lastModified," close #",lastClosed," ",csmPanelStatus);
+   repeatedPosition=false;targetCount=0;scopeSize=-1;groupMode=true;
+}
+void CheckTrailingIdentity(const int direction,const bool shared)
+{
+   scenario=shared?"trailing alias":"trailing distinct";tradeSide=direction;
+   currentStop=100-10*direction;currentTarget=100+10*direction;
+   ArrayResize(initialRiskCache,0);ArrayResize(trailingPositions,0);
+   requests=0;lastModified=lastClosed=0;trailingMode=1;
+   // First cache the verified risk below 1R, before ticket 2 appears.
+   scopeSize=1;targetCount=3;
+   UpdateTrailingStops();
+   bool primed=requests==0 && trailingUnknown==0;
+   scopeSize=3;
+   UpdateTrailingStops();
+   bool ok=primed && (shared?(requests==1 && lastModified==3 && trailingUnknown==2):
+      (requests==2 && trailingNoSL==1 && trailingUnknown==0));
+   if(shared)
+   {
+      // Only ticket 2 remains. Its verified opening stop is zero.
+      changedTrailingTicket=true;scopeSize=1;requests=0;
+      UpdateTrailingStops();
+      ok=ok && requests==0 && trailingNoSL==1;
+      changedTrailingTicket=false;
+   }
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ",scenario,reversePositions?" reversed":" forward",
+      " requests=",requests," unknown=",trailingUnknown," no SL=",trailingNoSL);
+   trailingMode=0;scopeSize=-1;targetCount=0;
+   ArrayResize(initialRiskCache,0);ArrayResize(trailingPositions,0);
+}
+void CheckTrailingChange(const int direction,const bool rejected)
+{
+   scenario=rejected?"trailing cooldown":"trailing peak";tradeSide=direction;
+   currentStop=100-10*direction;currentTarget=100+10*direction;
+   requests=0;lastClosed=0;trailingMode=1;scopeSize=1;
+   UpdateTrailingStops();
+   bool primed=requests==(rejected?1:0) && trailingUnknown==0;
+   // Same ticket, different position. Discard both the previous peak
+   // and any delay after the paper broker's refusal.
+   changedTrailingId=true;requests=0;
+   ArrayResize(initialRiskCache,0);
+   UpdateTrailingStops();
+   bool ok=primed && requests==(rejected?1:0) && trailingUnknown==0;
+   if(!ok)exitFailures++;
+   Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ",scenario," reset on identity change");
+   changedTrailingId=false;scopeSize=-1;trailingMode=0;
+   ArrayResize(initialRiskCache,0);ArrayResize(trailingPositions,0);
+}
 void CheckCloseScope(const int direction,const bool grouped)
 {
    scenario="scope";tradeSide=direction;groupMode=grouped;
@@ -876,7 +996,7 @@ void CheckReducedPosition(const int direction)
    if(!ok)exitFailures++;
    Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ","1R waits for consistent exit volume");
    trailingMode=0;
-   ArrayResize(trailingPositionTickets,0);ArrayResize(favorablePrices,0);ArrayResize(trailingRetryAfter,0);
+   ArrayResize(trailingPositions,0);
    scopeSize=-1;unitContract=reducedPosition=percentTargetMode=false;groupMode=true;
 }
 void OnStart()
@@ -1047,6 +1167,28 @@ void OnStart()
       CheckExit("prior fresh split",true);
       CheckMixed("prior fresh pair","60",true,2,"Neto 130.00",side);
       CheckReducedPosition(side);
+      CheckAmbiguousClose(side);
+      for(int order=0;order<2;order++)
+      {
+         reversePositions=order==1;
+         CheckManagedTarget(side,"duplicate live identifier",false,2,0);
+         CheckManagedTarget(side,"opposite duplicate",false,2,0);
+         CheckManagedTarget(side,"foreign duplicate",false,2,0);
+         CheckManagedTarget(side,"unidentified foreign",false,2,1);
+         CheckManagedTarget(side,"conflicting ticket",true,2,0);
+         CheckManagedTarget(side,"duplicate live ticket",true,2,1);
+         CheckManagedTarget(side,"duplicate live ticket",false,2,0);
+         CheckManagedTarget(side,"ambiguous higher pair",false,3,0);
+         CheckManagedTarget(side,"ambiguous higher pair",true,3,1);
+         CheckManagedTarget(side,"unknown side",false,2,0);
+         CheckManagedTarget(side,"unknown lower side",false,2,2);
+         CheckManagedTarget(side,"scope",false,2,2);
+         CheckTrailingIdentity(side,false);
+         CheckTrailingIdentity(side,true);
+      }
+      reversePositions=false;
+      CheckTrailingChange(side,false);
+      CheckTrailingChange(side,true);
       CheckCloseScope(side,false);
       CheckCloseScope(side,true);
       CheckShortfall(side,"shortfall unknown",false,1);

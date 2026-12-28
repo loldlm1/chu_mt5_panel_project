@@ -867,12 +867,15 @@ void CheckAuditCapacity()
    int budget=GUARDIAN_OBSERVE_BUDGET;
    bool held=setup && GuardianObserveOnce(lease,"order-42-external","external","external",42,budget) &&
       GuardianObserveOnce(lease,"order-42-missing-stop","violation","stop",42,budget) &&
+      GuardianObserveOnce(lease,"order-42-external","external","external",42,budget) &&
       GuardianAuditWaiting(root) && !FileIsExist(root+"audit-error") && GuardianLoad(lease)<0;
    Check(held,"full audit queue preserves external evidence and blocks increases");
    if(held)
    {
       ulong now=GetTickCount64();
       bool drained=GuardianFlushAudit(now) && GuardianFlushAudit(now+5000) && GuardianFlushAudit(now+10000);
+      Check(budget==GUARDIAN_OBSERVE_BUDGET-2 && drained && !FileIsExist(root+"audit-error"),
+         "repeated external observation uses one waiting slot and never stalls ACKs");
       string names[],first,second;
       Check(drained && auditCalls==3 && !GuardianAuditWaiting(root) && GuardianLoad(lease)==1 &&
          GuardianAuditFiles(root,names) && ArraySize(names)==GUARDIAN_OUTBOX_LIMIT-1 &&

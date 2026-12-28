@@ -4,6 +4,8 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Cancel ambiguous Individual closes and skip conflicting holdings during protection. Reset trailing prices and retry delays when a ticket changes identity.
+- Preserve one external observation per key while the Guardian queue is full. Keep the same warning for license expiry through the final replacement check.
 - Require a complete live selection for Individual entry checks, grouped profit calculations, directional capacity and Guardian exposure. Keep verified tightening and explicit exits available.
 - Recheck opening charges, swaps and membership between requests. Pause on conflicting receipts and withhold uncertain idea assignments.
 - Verify that closed history can explain the saved stop-change volume. Report Guardian usage from the latest verified inventory.

@@ -705,12 +705,13 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
       csmPanelStatus=BrokerFailureStatus("cancelacion",deletion);
       return;
    }
+   const string licenseFailure=StringFormat("ALERTA: #%I64u eliminada; licencia no valida; nueva NO creada",ticket);
    // Send exactly the request that passed OrderCheck, preserving magic/expiry/comment.
    MqlTradeResult result={};
    if(!ChuRequireEntryLicense())
    {
       GuardianCancelUnsent(replacementGuard);
-      csmPanelStatus=StringFormat("ALERTA: #%I64u eliminada; licencia no valida; nueva NO creada",ticket);
+      csmPanelStatus=licenseFailure;
       Print("Chu Sniper Manager: ",csmPanelStatus);
       return;
    }
@@ -720,14 +721,15 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
    if(!GuardianReadyToSend(request,replacementGuard,ticket,true))
    {
       csmPanelStatus=chuLicenseStatus==CHU_LICENSE_VALID?"ALERTA: pendiente eliminada; Guardian bloqueo reemplazo":
-         StringFormat("ALERTA: #%I64u eliminada; licencia no valida; nueva NO creada",ticket);
+         licenseFailure;
       Print("Chu Sniper Manager: ",csmPanelStatus);
       return;
    }
    if(!EntryScopeCurrent(request,replacementGuard,false))
    {
       GuardianCancelUnsent(replacementGuard);
-      csmPanelStatus=StringFormat("ALERTA: #%I64u eliminada; nueva NO creada | ",ticket)+csmPanelStatus;
+      csmPanelStatus=chuLicenseStatus==CHU_LICENSE_VALID?
+         StringFormat("ALERTA: #%I64u eliminada; nueva NO creada | ",ticket)+csmPanelStatus:licenseFailure;
       Print("Chu Sniper Manager: ",csmPanelStatus);
       return;
    }

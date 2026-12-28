@@ -71,6 +71,10 @@ class ConnectorSourceTests(unittest.TestCase):
                             '         if(direction!=0 && CollectManagedPositionsForSide(rows,direction)>0)')
         # Normalize reviewed panel changes at the event boundaries.
         layer_changes = [
+            ('   for(int i=0;i<ArraySize(trailingPositions);i++)trailingPositions[i].retryAfter=0;',
+             '   ArrayResize(trailingRetryAfter,0);'),
+            ('ArrayResize(trailingPositions,0);',
+             'ArrayResize(trailingPositionTickets,0);ArrayResize(favorablePrices,0);ArrayResize(trailingRetryAfter,0);'),
             ('if(!TradePermissionsAllowed())\n'
              '      {closeConfirmationDeadline=0;csmPanelStatus="Trading no permitido: requiere hedging y permisos";}',
              'if(!TradePermissionsAllowed()) csmPanelStatus="Trading no permitido: requiere hedging y permisos";'),
@@ -216,7 +220,7 @@ class ConnectorSourceTests(unittest.TestCase):
             ('bool IndividualEntryAllowed(', '   MqlTradeCheckResult check={};', '2da803b6b6b292e4d042bcfc9f2c04e3eb3ff64f',
              'bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const double loss,const bool adjusted)\n{\n'),
             ('   if(!EntryScopeCurrent(request,guard,individual))', '   long brokerStart=guard.', 'c68d4fb1ac07449f7197c095363868fe4636d90c', ''),
-            ('   if(!EntryScopeCurrent(request,replacementGuard,false))', '   long brokerStart=replacementGuard.', '8c767c6a1dd169255bbf8e77330cfb5608e7ad47', ''),
+            ('   if(!EntryScopeCurrent(request,replacementGuard,false))', '   long brokerStart=replacementGuard.', '696fc77189e123ba7ca1f9ceba33e26208fa23b5', ''),
             ('   if(!groupMode && !IndividualEntryAllowed(tradeSide))', '   MqlTradeRequest request={};', 'af2f3e9590bff8bd9a776fc6b5bd88e383cb9f8e',
              '   PositionRow rows[];\n   if(CollectManagedPositions(rows)>0 && !groupMode){csmPanelStatus="Activa Grupo para agregar entradas";return;}\n'),
         ):
@@ -224,6 +228,13 @@ class ConnectorSourceTests(unittest.TestCase):
             last = orders.index(end, first)
             self.assertEqual(git_blob(orders[first:last]), expected)
             orders = orders[:first] + original + orders[last:]
+        # Both earlier license checks now use the same warning as final scope.
+        warning = 'StringFormat("ALERTA: #%I64u eliminada; licencia no valida; nueva NO creada",ticket)'
+        declaration = f'   const string licenseFailure={warning};\n'
+        self.assertEqual(orders.count(declaration), 1)
+        orders = orders.replace(declaration, '')
+        self.assertEqual(orders.count('licenseFailure'), 2)
+        orders = orders.replace('licenseFailure', warning)
         manual = 'SendProtectedEntry(request,OrderTypeCaption(type),loss,false,!groupMode)'
         self.assertEqual(orders.count(manual), 1)
         orders = orders.replace(manual, 'SendProtectedEntry(request,OrderTypeCaption(type),loss,false)')
