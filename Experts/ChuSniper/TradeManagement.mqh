@@ -213,25 +213,28 @@ int NextTPTicket(const TPApplyPlan &plans[])
 // broker-valid participation (an equal but frozen ticket cannot fund a TP plan).
 struct ManagementPreview
 {
+   // As in the collector, a negative total means the scope is unverified.
    int total,exact,adapted,valid,changes,frozen,invalid,unknown;
    double subset,requested;
    bool active,known,permitted,canApply;
 };
-void BuildManagementPreview(PositionRow &rows[],const bool active,const bool isTP,
+void BuildManagementPreview(PositionRow &rows[],const int count,const bool active,const bool isTP,
                             const int direction,const double wanted,const MqlTick &q,
                             const BrokerRules &b,const bool rulesKnown,const bool permitted,
                             ManagementPreview &view)
 {
    ZeroMemory(view);
-   view.active=active;view.total=active?ArraySize(rows):0;
+   view.active=active;
+   view.total=!active?0:count==ArraySize(rows)?count:-1;
    view.subset=EMPTY_VALUE;view.requested=EMPTY_VALUE;
    view.permitted=permitted;
-   if(!active || view.total==0 || !MathIsValidNumber(wanted) || wanted<=0 || !rulesKnown) return;
+   // Incomplete scope permits only ticket-specific protection, never a TP basket.
+   if(!active || (isTP && view.total<0) || ArraySize(rows)==0 || !MathIsValidNumber(wanted) || wanted<=0 || !rulesKnown) return;
    bool quoteKnown=ValidBrokerQuote(q);
    if(isTP)view.requested=ProfitAtPriceLevel(rows,wanted,direction);
    ProfitTotal profit={};
    bool unknownProfit=false;
-   for(int i=0;i<view.total;i++)
+   for(int i=0;i<ArraySize(rows);i++)
    {
       if(rows[i].stop==EMPTY_VALUE || rows[i].target==EMPTY_VALUE)
       {view.unknown++;unknownProfit=true;continue;}
@@ -247,7 +250,13 @@ void BuildManagementPreview(PositionRow &rows[],const bool active,const bool isT
          decision=EvaluateTPRow(rows[i],direction,wanted,q,b,plan);
          if(decision>=1 && decision<=3){level=plan.level;net=plan.net;}
       }
-      else decision=ResolveManualBE(direction,q,b,wanted,rows[i].stop,rows[i].target,level);
+      else
+      {
+         decision=ResolveManualBE(direction,q,b,wanted,rows[i].stop,rows[i].target,level);
+         // ApplyResolvedStop disallows retreats when membership is unknown.
+         if(view.total<0 && (decision==1 || decision==2) && !GuardianStopReduces(direction,rows[i].stop,level))
+            decision=0;
+      }
       if(decision>=1 && decision<=3)
       {
          view.valid++;

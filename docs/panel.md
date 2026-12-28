@@ -68,6 +68,8 @@ Quick and R:B orders start without take profit (TP). Manual TP creates a draggab
 
 Drag either projection line or its caption to preview the result. Releasing or canceling a drag changes no broker order. Only **Aplicar BE** or **Aplicar TP** requests the corresponding changes. Automatic trailing runs independently. Projections exclude unknown future costs and slippage.
 
+**Alcance sin verificar** in the Apply tooltip means Manager cannot confirm which positions belong to the projection. The panel hides coverage counts and completion indicators, including while you drag. **Aplicar BE** remains available for verified stop improvements. TP waits for the full selection. If only opening costs are missing, you can still see how many positions already have the requested levels.
+
 ### Break-even (BE)
 
 If only one side has eligible positions, BE selects it. Otherwise it uses the selected side. The draft keeps its own direction and prices. The preview shows estimated net P/L, balance percentage and retracement.

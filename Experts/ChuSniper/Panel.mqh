@@ -140,6 +140,7 @@ string ManagementApplyCaption(const ManagementPreview &v,const bool isTP)
 {
    string tag=isTP?"TP":"BE";
    if(!v.active) return "Aplicar "+tag;
+   if(v.total<0) return v.canApply?"Aplicar "+tag:tag+" no disp.";
    if(v.total>0 && v.exact==v.total) return tag+" aplicado";
    if(v.total>0 && v.exact+v.adapted==v.total) return tag+" adaptado";
    if(v.canApply)
@@ -160,10 +161,11 @@ color ManagementApplyColor(const ManagementPreview &v,const bool isTP)
 }
 string ManagementPreviewDetail(const ManagementPreview &v)
 {
-   string detail=StringFormat("Exactos %d | Adaptados %d | Validas %d/%d | Cambios %d | Freeze %d | Otros %d | Desconocidos %d",
-                       v.exact,v.adapted,v.valid,v.total,v.changes,v.frozen,v.invalid,v.unknown);
    if(!v.active) return "Proyeccion desactivada";
+   string detail=v.total<0?"Alcance sin verificar":StringFormat("Exactos %d | Adaptados %d | Validas %d/%d | Cambios %d | Freeze %d | Otros %d | Desconocidos %d",
+                       v.exact,v.adapted,v.valid,v.total,v.changes,v.frozen,v.invalid,v.unknown);
    if(!v.permitted) detail+=" | Trading no permitido";
+   else if(v.total<0 && v.canApply) detail+=" | Solo mejoras de SL";
    else if(!v.known) detail+=" | Datos no disponibles";
    else if(v.requested!=EMPTY_VALUE && v.subset!=EMPTY_VALUE && (v.requested<0 || v.subset<=0)) detail+=" | Revisar rentabilidad";
    return detail;
@@ -175,12 +177,12 @@ void DrawManagementApply(const bool isTP,const int x,const int y,const Managemen
    ObjectSetString(0,PanelObjectName(key),OBJPROP_TOOLTIP,ManagementPreviewDetail(v));
    ObjectSetInteger(0,PanelObjectName(key),OBJPROP_STATE,false);
 }
-void ReadManagementPreview(PositionRow &rows[],const bool isTP,ManagementPreview &v)
+void ReadManagementPreview(PositionRow &rows[],const int count,const bool isTP,ManagementPreview &v)
 {
    BrokerRules b;MqlTick q={};
    bool rulesKnown=ReadBrokerRules(b);
    SymbolInfoTick(_Symbol,q);
-   BuildManagementPreview(rows,isTP?takeProfitShown:breakEvenShown,isTP,
+   BuildManagementPreview(rows,count,isTP?takeProfitShown:breakEvenShown,isTP,
                           isTP?takeProfitSide:breakEvenSide,isTP?takeProfitPrice:breakEvenPrice,
                           q,b,rulesKnown,TradePermissionsAllowed(),v);
 }
@@ -190,7 +192,7 @@ void ReadManagementPreview(PositionRow &rows[],const bool isTP,ManagementPreview
 void DrawTPMetrics(const int x,const int y,const ManagementPreview &v)
 {
    int covered=v.exact+v.adapted;
-   string coverage="--",profit="--";
+   string coverage=v.total<0?"No disponible":"--",profit="--";
    if(v.active && v.total>0)
    {
       if(covered>0) coverage=StringFormat("%d/%d cubiertas",covered,v.total);
@@ -216,17 +218,17 @@ void DrawTPMetrics(const int x,const int y,const ManagementPreview &v)
    ObjectSetInteger(0,PanelObjectName("tpcoverage"),OBJPROP_STATE,false);
    ObjectSetInteger(0,PanelObjectName("tpnet"),OBJPROP_STATE,false);
 }
-void RefreshManagementApply(const bool isTP,PositionRow &rows[])
+void RefreshManagementApply(const bool isTP,PositionRow &rows[],const int count)
 {
    // Existing expanded row coordinates; hidden by DrawPanelObject in compact mode.
    int y=(isTP?326:297)+CSM_QUICK_EXTRA;
    if(isTP)
    {
-      ReadManagementPreview(rows,true,tpPreview);
+      ReadManagementPreview(rows,count,true,tpPreview);
       DrawManagementApply(true,120,y,tpPreview);
       DrawTPMetrics(8,y,tpPreview);
    }
-   else {ReadManagementPreview(rows,false,bePreview);DrawManagementApply(false,120,y,bePreview);}
+   else {ReadManagementPreview(rows,count,false,bePreview);DrawManagementApply(false,120,y,bePreview);}
 }
 bool ManagementApplyEnabled(const bool isTP){return isTP?tpPreview.canApply:bePreview.canApply;}
 string ScopeCaption(const PositionRow &rows[],const bool complete)
@@ -265,12 +267,12 @@ void RefreshProjectionSide(const int direction)
    if(breakEvenShown && breakEvenSide==direction)
    {
       RenderManagementProjection(rows,false);
-      RefreshManagementApply(false,rows);
+      RefreshManagementApply(false,rows,count);
    }
    if(takeProfitShown && takeProfitSide==direction)
    {
       RenderManagementProjection(rows,true);
-      RefreshManagementApply(true,rows);
+      RefreshManagementApply(true,rows,count);
    }
 }
 void RefreshManagementProjectionDuringDrag(const bool force=false)
@@ -566,8 +568,8 @@ void RenderPanel()
    y+=29;
    DrawPanelButton("scopeinfo",x,y,444,ScopeCaption(rows,count>=0));
    y+=29;
-   ReadManagementPreview(beRows,false,bePreview);
-   ReadManagementPreview(tpRows,true,tpPreview);
+   ReadManagementPreview(beRows,beCount,false,bePreview);
+   ReadManagementPreview(tpRows,tpCount,true,tpPreview);
    DrawPanelButton("be",x,y,108,breakEvenShown?"X BE "+BESideCaption():"Break-even",breakEvenShown?highlightColor:CSM_PANEL_NAVY);
    DrawManagementApply(false,x+112,y,bePreview);
    DrawPanelButton("units",x+222,y,108,percentTargetMode?"% flotante":"Dinero",highlightColor);

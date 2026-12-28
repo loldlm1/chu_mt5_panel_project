@@ -4,6 +4,7 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Withhold BE and TP coverage when the selection is incomplete. Keep verified stop improvements available while dragging or refreshing a projection.
 - Cancel ambiguous Individual closes and skip conflicting holdings during protection. Reset trailing prices and retry delays when a ticket changes identity.
 - Preserve one external observation per key while the Guardian queue is full. Keep the same warning for license expiry through the final replacement check.
 - Require a complete live selection for Individual entry checks, grouped profit calculations, directional capacity and Guardian exposure. Keep verified tightening and explicit exits available.

@@ -755,10 +755,10 @@ void CheckNetTarget(const string label,const double cost,const bool positive,con
    currentStop=105-4*direction;currentTarget=105+5*direction;takeProfitPrice=105+3*direction;
    currentSwap=count || fills?0:-0.70;currentCost=cost;openingFills=fills;openingFee=cost;
    unitContract=true;targetCount=count;
-   PositionRow rows[];PositionsForSide(rows,direction);
+   PositionRow rows[];int selected=PositionsForSide(rows,direction);
    BrokerRules rules;MqlTick quote;ManagementPreview view;
    bool ready=ReadBrokerRules(rules) && Quote(_Symbol,quote);
-   BuildManagementPreview(rows,true,true,direction,takeProfitPrice,quote,rules,ready,true,view);
+   BuildManagementPreview(rows,selected,true,true,direction,takeProfitPrice,quote,rules,ready,true,view);
    ApplyTakeProfitTargets();
    bool ok=ready && view.known && view.canApply==positive && requests==(positive?1:0) &&
       (!positive || lastModified==(count?4:1));
@@ -952,9 +952,10 @@ void CheckReducedPosition(const int direction)
    {
       scenario=missing?"unknown TP":"unknown SL";
       BrokerRules rules;MqlTick quote;ManagementPreview be,tp;
-      bool ready=ReadBrokerRules(rules) && Quote(_Symbol,quote) && CollectManagedPositions(rows)==1;
-      BuildManagementPreview(rows,true,false,direction,100,quote,rules,ready,true,be);
-      BuildManagementPreview(rows,true,true,direction,100+30*direction,quote,rules,ready,true,tp);
+      int selected=CollectManagedPositions(rows);
+      bool ready=ReadBrokerRules(rules) && Quote(_Symbol,quote) && selected==1;
+      BuildManagementPreview(rows,selected,true,false,direction,100,quote,rules,ready,true,be);
+      BuildManagementPreview(rows,selected,true,true,direction,100+30*direction,quote,rules,ready,true,tp);
       ok=ready && be.unknown==1 && tp.unknown==1 && !be.canApply && !tp.canApply;
       requests=0;lastClosed=0;
       CloseManagedPositions(true);CloseManagedPositions(true);
@@ -1130,8 +1131,13 @@ void OnStart()
       for(int i=0;i<2;i++)
       {
          requests=0;lastModified=0;breakEvenPrice=105-(i==0?3:5)*side;
+         PositionRow rows[];BrokerRules rules;MqlTick quote;ManagementPreview be;
+         int selected=PositionsForSide(rows,side);
+         bool ready=PaperRules(rules) && Quote(_Symbol,quote);
+         BuildManagementPreview(rows,selected,true,false,side,breakEvenPrice,quote,rules,ready,true,be);
          ApplyBreakEvenStops();
          bool ok=i==0?requests==1 && lastModified==1:requests==0;
+         ok=ok && ready && selected<0 && be.canApply==(i==0);
          if(!ok)exitFailures++;
          Print(ok?"PASS ":"FAIL ",side>0?"BUY ":"SELL ",i==0?"verified tightening":"no retreat on incomplete scope");
       }

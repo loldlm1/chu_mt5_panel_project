@@ -54,19 +54,38 @@ bool FixtureTick(const string symbol,MqlTick &quote)
    quote=fixtureQuote;
    return symbol==_Symbol;
 }
-// One synthetic holding keeps the projection active during a header drag.
+// Synthetic holdings for the header drag and group coverage checks.
 // The real flat-account guard runs outside these aliases.
 bool fixtureHolding=false;
 long fixtureIdentifier=501;
 ulong fixtureHistoryIdentifier=0;
-int FixturePositions(){return fixtureHolding?1:0;}
-ulong FixtureTicket(const int index){return fixtureHolding && index==0?1:0;}
-bool FixtureSelectHolding(const ulong ticket){return fixtureHolding && ticket==1;}
+bool fixtureGroup=false,fixtureUnknownSide=false,fixtureBothMatch=false;
+ulong selectedHolding=0;
+long fixtureSide=POSITION_TYPE_BUY;
+double fixtureStop=0,fixtureTarget=0;
+int FixturePositions(){return fixtureGroup?2:fixtureHolding?1:0;}
+ulong FixtureTicket(const int index)
+{
+   selectedHolding=index>=0 && index<FixturePositions()?(ulong)(index+1):0;
+   return selectedHolding;
+}
+bool FixtureSelectHolding(const ulong ticket)
+{
+   selectedHolding=ticket;
+   return ticket>0 && ticket<=(ulong)FixturePositions();
+}
 // Never consult terminal history for the synthetic identifier.
 bool FixturePositionHistory(const ulong identifier){fixtureHistoryIdentifier=identifier;return false;}
 string FixtureSymbol(const ENUM_POSITION_PROPERTY_STRING key){return key==POSITION_SYMBOL?_Symbol:"";}
 double FixtureAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
-{return key==POSITION_VOLUME?0.01:key==POSITION_PRICE_OPEN?100:0;}
+{
+   if(fixtureGroup && (selectedHolding==1 || fixtureBothMatch))
+   {
+      if(key==POSITION_SL)return fixtureStop;
+      if(key==POSITION_TP)return fixtureTarget;
+   }
+   return key==POSITION_VOLUME?0.01:key==POSITION_PRICE_OPEN?100:0;
+}
 bool FixtureProjection(const long chart,const int window,const datetime time,const double price,int &x,int &y)
 {x=500;y=236;return true;}
 long FixtureChart(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const int window=0)
@@ -137,8 +156,9 @@ bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const
 
 long FixturePositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 {
-   if(key==POSITION_IDENTIFIER)return fixtureIdentifier;
-   return key==POSITION_MAGIC?(long)Magic:POSITION_TYPE_BUY;
+   if(key==POSITION_IDENTIFIER)return selectedHolding==2?502:fixtureIdentifier;
+   if(key==POSITION_TYPE && selectedHolding==2 && fixtureUnknownSide)SetUserError(42);
+   return key==POSITION_MAGIC?(long)Magic:fixtureSide;
 }
 int statusFailures=0;
 void Check(const bool matched,const string label)
@@ -448,6 +468,50 @@ void CheckLayout()
    Check(ControlPosition("bg",OBJPROP_YDISTANCE)==24 && ControlPosition("bg",OBJPROP_XDISTANCE)==94,
          "shrinking an expanded panel recovers both offsets");
    fixtureWidth=0;fixtureHeight=0;
+}
+void CheckGroupCoverage(const int direction)
+{
+   ResetPanelOperationalState();
+   fixtureGroup=true;groupMode=true;
+   fixtureSide=direction>0?POSITION_TYPE_BUY:POSITION_TYPE_SELL;
+   tradeSide=breakEvenSide=takeProfitSide=direction;
+   breakEvenShown=takeProfitShown=true;
+   double tick=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE);
+   breakEvenPrice=fixtureStop=NormalizeTradePrice((1000-10*direction)*tick);
+   takeProfitPrice=fixtureTarget=NormalizeTradePrice((1000+10*direction)*tick);
+   string side=direction>0?"BUY ":"SELL ";
+   fixtureUnknownSide=true;
+   RenderPanel();
+   Check(PanelInputText("apply")=="BE no disp." && PanelInputText("applyTP")=="TP no disp." &&
+         PanelInputText("tpcoverage")=="No disponible" &&
+         StringFind(ObjectGetString(0,PanelObjectName("apply"),OBJPROP_TOOLTIP),"Alcance sin verificar")>=0,
+         side+"matched subset cannot confirm group coverage");
+   fixtureUnknownSide=false;
+   RenderPanel();
+   Check(PanelInputText("tpcoverage")=="1/2 cubiertas" && PanelInputText("tpnet")=="--",
+         side+"verified partial coverage despite missing fees");
+   fixtureBothMatch=true;
+   RenderPanel();
+   Check(PanelInputText("apply")=="BE aplicado" && PanelInputText("applyTP")=="TP aplicado" &&
+         PanelInputText("tpcoverage")=="2/2 cubiertas" && PanelInputText("tpnet")=="--",
+         side+"verified complete coverage despite missing fees");
+   tradeSide=-direction;RenderPanel();
+   chartLineDragging=true;chartDragKey=direction>0?"ManagedTP":"BE";
+   fixtureUnknownSide=true;
+   RefreshManagementProjectionDuringDrag(true);
+   Check(PanelInputText("apply")=="BE no disp." && PanelInputText("applyTP")=="TP no disp." &&
+         PanelInputText("tpcoverage")=="No disponible" &&
+         StringFind(ObjectGetString(0,PanelObjectName("tpcoverage"),OBJPROP_TOOLTIP),"Alcance sin verificar")>=0,
+         side+"pinned projections lose group coverage while dragging");
+   fixtureUnknownSide=false;
+   RefreshManagementProjectionDuringDrag(true);
+   Check(PanelInputText("apply")=="BE aplicado" && PanelInputText("applyTP")=="TP aplicado" &&
+         PanelInputText("tpcoverage")=="2/2 cubiertas",side+"pinned projections recover during drag");
+   chartLineDragging=false;chartDragKey="";
+   fixtureGroup=fixtureBothMatch=false;fixtureSide=POSITION_TYPE_BUY;
+   RenderPanel();
+   Check(!breakEvenShown && !takeProfitShown && PanelInputText("tpcoverage")=="--",
+         side+"verified empty selection dismisses projections");
 }
 void CheckProjectionDrag()
 {
@@ -950,6 +1014,7 @@ void OnStart()
    CheckStartup(0);CheckStartup(1);CheckStartup(2);CheckStartup(0);
    Check(!layersChanged,"startup preserves history, description and trade level preferences");
    CheckLayout();
+   CheckGroupCoverage(1);CheckGroupCoverage(-1);
    CheckProjectionDrag();
    CheckSecondary();
    CheckIsolatedGuardian();
