@@ -21,6 +21,7 @@ Manager keeps a six-point text minimum. The status and Journal rows use spare sp
 - Click **Comprar** or **Vender** to prepare a draft. The selected side shows `*` and an active draft shows `X`. Click the same active button to discard the draft. Broker orders stay in place.
 - Check the **Confirmar** label before submitting. If the license activates before the panel refreshes, the first click updates the confirmation. Review the draft and click again to submit.
 - **Quick BUY/SELL** shows Ask for BUY and Bid for SELL at the symbol's precision. The price can change before execution. Each shortcut uses the configured stop distance, R:B and risk. It leaves the draft untouched. Check the side, size and protection before clicking.
+- In **Individual**, a prepared order requires a verified selection with no matching position. Manager checks again after order preparation. Wait for unreadable holdings to recover before retrying.
 - New panels default to 1% of balance per entry. Grupo adds no group risk or position cap. Broker volume and margin limits apply.
 
 ### Numeric fields
@@ -71,7 +72,7 @@ Drag either projection line or its caption to preview the result. Releasing or c
 
 If only one side has eligible positions, BE selects it. Otherwise it uses the selected side. The draft keeps its own direction and prices. The preview shows estimated net P/L, balance percentage and retracement.
 
-**Flotante sin verificar** means the selection’s net P/L is unknown. A single position with incomplete costs prevents a new BE estimate for the group. A missing cost also hides projected net P/L, percentage and retracement while dragging a line or restoring a preview. An existing manual BE level remains available for protection. Check the price before applying it. When history reconciles, the panel calculates the estimates again.
+**Flotante sin verificar** means the selection’s net P/L is unknown. A single position with incomplete costs prevents a new BE estimate for the group. When the scope itself is uncertain, an existing manual BE can still tighten a verified position. A missing cost also hides projected net P/L, percentage and retracement while dragging a line or restoring a preview. An existing manual BE level remains available for protection. Check the price before applying it. When history reconciles, the panel calculates the estimates again.
 
 On Apply, Bid must be strictly above the requested BE for BUY, or Ask strictly below it for SELL. Each ticket can receive the exact level or a broker-valid improvement. Frozen, rejected or unimproved stops stay unchanged. No change is queued for a later crossing.
 
@@ -81,7 +82,7 @@ If Guardian refuses a stop change, the status shows the covered tickets and the 
 
 The TP preview starts at estimated BE for the selected positions, independently of existing targets. **Individual** requires a positive projected net result per ticket. **Grupo** includes losses and zeros in the total and requires both a positive total and a profitable executable subset.
 
-Manager rechecks the profitable subset with a single quote before each request. When an earlier match or applied target freezes, is reached or needs a different price, Manager stops the batch. A reached target is rejected. A target still ahead but too close may move outward. Partial application is possible. Existing SL and pending orders stay unchanged. There is no rollback, automatic retry or compensating close. Check the panel counts and Experts log for each outcome.
+Manager rechecks all selected positions and their opening charges and swaps before each request. The full total still includes holdings excluded from the executable subset. Both calculations use the same quote. An unreadable selection or a membership change stops the batch. When an earlier match or applied target freezes, is reached or needs a different price, Manager stops the batch. A reached target is rejected. A target still ahead but too close may move outward. Partial application is possible. Existing SL and pending orders stay unchanged. There is no rollback, automatic retry or compensating close. Check the panel counts and Experts log for each outcome.
 
 ### Read the display
 
@@ -103,7 +104,7 @@ For the [license window checks](licensing.md#verify-on-demo), read each simulate
 
 **Realizar ganancia** counts all verified exit fills for the closing order, including fees and the share of entry costs. A receipt must identify a new closing order and new fills. Earlier exits on the same position do not count again, even in the same broker second. Manager pauses before the next position if a close is partial or cannot be verified. **Cerrar todo** still attempts the other eligible positions. If you see **neto sin confirmar**, inspect open volume and broker history before taking another action.
 
-Before starting, Manager checks whether the planned lot sizes and known costs allow a positive net. **% flotante** needs verified costs for the entire selection. **Dinero** can use a smaller set when it covers the amount. If actual proceeds fall short, Manager checks the next position’s identity, volume and opening costs again before requesting another close. Missing evidence pauses the target. If the target cannot be reached exactly, lot rounding may leave a positive result below the target. Check the actual net when you see **objetivo pendiente**. Prices and position eligibility may change during execution.
+Before starting, Manager checks whether the planned lot sizes and known costs allow a positive net. **% flotante** needs verified costs for the entire selection. Before another request, Manager checks the outstanding holdings against the original target basis. Missing contributors or changed charges pause the target. **Dinero** can use a smaller set when it covers the amount. If actual proceeds fall short, Manager checks the next position’s identity, volume and opening costs again before requesting another close. Missing evidence pauses the target. If the target cannot be reached exactly, lot rounding may leave a positive result below the target. Check the actual net when you see **objetivo pendiente**. Prices and position eligibility may change during execution.
 
 Opening volume must account for the remaining lots plus all exits, including close-by deals. A delayed opening fill can leave the costs unverified even when the visible entries equal the open lots. Wait for the history to reconcile before using a profit target. **Cerrar todo** remains available with a warning about the unconfirmed net.
 
@@ -111,7 +112,7 @@ Both **Aplicar TP** and **Realizar ganancia** require a positive estimated net r
 
 The profit target allows a difference of 0.005 in account currency. For example, a final gain of 0.25 fits a target of 0.245. A verified total of 0.03 already meets a target of 0.035. Manager applies the same rule before the first close and after each verified order.
 
-Run [Chu_Exit_Tests](../Scripts/Chu_Exit_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off, minimum lot 0.01 and step, tick and point 0.01. Expect 204 passes and zero failures. The script records simulated closes and protection changes, including changed confirmation targets, shortfalls with missing or lost cost history, Guardian refusals on BUY and SELL, a tighter stop and closes without account identity, split fills, delayed entry costs, contradictory exit volume, fractional fees, repeated orders or fills, frozen winners, zero-net plans, target boundaries and a rejected group contributor. It uses isolated `SJ007_T02_Stop_*` folders for the cancellation audit. Verify broker fills, costs and concurrent changes separately.
+Run [Chu_Exit_Tests](../Scripts/Chu_Exit_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off, minimum lot 0.01 and step, tick and point 0.01. Expect 232 passes and zero failures. The script records simulated closes and protection changes, including changed confirmation targets, shortfalls with missing or lost cost history, Guardian refusals on BUY and SELL, a tighter stop and closes without account identity, split fills, delayed entry costs, contradictory exit volume, fractional fees, repeated live tickets, identifiers and fills, corrected charges, frozen winners, zero-net plans, target boundaries and a rejected group contributor. It uses isolated `SJ007_T02_Stop_*` folders for the cancellation audit. Verify broker fills, costs and concurrent changes separately.
 
 ### Trailing at 1R
 

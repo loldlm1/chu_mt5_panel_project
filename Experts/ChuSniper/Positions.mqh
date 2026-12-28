@@ -15,6 +15,7 @@ bool EstimateOrderProfit(double open,double end,double lots,double &result)
 }
 struct PositionRow {ulong id,identifier; double open,vol,stop,target,swap,cost,gross,floatPL; bool costKnown;};
 #include "PositionHistory.mqh"
+#include "LiveInventory.mqh"
 // Fold gross, swap and the allocated opening cost the same way for cached
 // rows, freshly selected positions and projections.
 double PositionNet(const double gross,const double swap,const double cost)
@@ -32,14 +33,58 @@ struct PositionFeeCache
 PositionFeeCache uiFeeCache[];
 void InvalidatePositionFeeCache(){ArrayResize(uiFeeCache,0);}
 // Side and Magic can be zero. A failed read cannot establish scope.
+bool ReadManagedSide(int &side)
+{
+   side=0;
+   string symbol=PositionGetString(POSITION_SYMBOL);
+   if(GetLastError()!=0 || symbol=="")return false;
+   if(symbol!=_Symbol)return true;
+   if(!IncludeOtherPositions)
+   {
+      long magic=PositionGetInteger(POSITION_MAGIC);
+      if(GetLastError()!=0)return false;
+      if(magic!=(long)Magic)return true;
+   }
+   long type=PositionGetInteger(POSITION_TYPE);
+   if(GetLastError()!=0)return false;
+   side=type==POSITION_TYPE_BUY?1:type==POSITION_TYPE_SELL?-1:0;
+   return side!=0;
+}
 int SelectedManagedSide()
 {
+   int side=0;
+   return ReadManagedSide(side)?side:0;
+}
+// Unreadable is different from outside scope. Retain the verified
+// subset for explicit exits and protective stops, never for a total.
+bool ReadManagedInventory(LiveInventory &live,int &sides[])
+{
    ResetLastError();
-   if(PositionGetString(POSITION_SYMBOL)!=_Symbol ||
-      (!IncludeOtherPositions && PositionGetInteger(POSITION_MAGIC)!=(long)Magic))return 0;
-   long type=PositionGetInteger(POSITION_TYPE);
-   if(GetLastError()!=0)return 0;
-   return type==POSITION_TYPE_BUY?1:type==POSITION_TYPE_SELL?-1:0;
+   int count=PositionsTotal();
+   if(!live.Start(count,0) || ArrayResize(sides,count)!=count)return false;
+   bool complete=true;
+   for(int i=0;i<count;i++)
+   {
+      sides[i]=0;
+      ResetLastError();
+      ulong ticket=PositionGetTicket(i);
+      if(!ticket || !live.Position(i,ticket,(ulong)PositionGetInteger(POSITION_IDENTIFIER)) ||
+         !ReadManagedSide(sides[i]))complete=false;
+   }
+   ResetLastError();
+   if(!live.Complete(PositionsTotal(),0))complete=false;
+   for(int i=0;i<count;i++)
+   {
+      ResetLastError();
+      int side=0;
+      ulong ticket=PositionGetTicket(i);
+      if(!ticket || ticket!=live.positions[i] ||
+         (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=live.identifiers[i] ||
+         !ReadManagedSide(side) || side!=sides[i])
+      {sides[i]=0;complete=false;}
+   }
+   ResetLastError();
+   return complete && PositionsTotal()==count && GetLastError()==0;
 }
 // Read both levels from the same selection. Only a successful read of zero
 // means that the broker has no stop or target.
@@ -54,43 +99,57 @@ bool SelectedProtection(PositionRow &row)
 }
 // Determine the BE activation side without opening an order or querying history.
 // The same symbol/Magic policy as the managed position collector applies.
-int ResolveBEActivationSide(const int selected)
+int ResolveBEActivationSide(const int selected,bool &complete)
 {
    bool buys=false,sells=false;
-   for(int i=0;i<PositionsTotal();i++)
+   LiveInventory live;int sides[];
+   complete=ReadManagedInventory(live,sides);
+   if(!complete)return 0;
+   for(int i=0;i<ArraySize(sides);i++)
    {
-      if(!PositionGetTicket(i))continue;
-      int side=SelectedManagedSide();
-      if(side>0)buys=true;
-      else if(side<0)sells=true;
-      if(buys && sells) return selected;
+      if(sides[i]>0)buys=true;
+      else if(sides[i]<0)sells=true;
+      if(buys && sells)return selected;
    }
    return buys?1:sells?-1:0;
 }
+// A negative count signals an incomplete selection. Only ticket-specific
+// protective actions may use the remaining rows.
 int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool useUiCache=false)
 {
-   // An action can discover stale or unavailable history before the next
-   // transaction notification. Do not redisplay an older cached estimate.
    if(!useUiCache)InvalidatePositionFeeCache();
    ArrayResize(rows,0);
-   for(int i=0;i<PositionsTotal();i++)
+   LiveInventory live;int sides[];
+   bool complete=ReadManagedInventory(live,sides);
+   for(int i=0;i<ArraySize(sides);i++)
    {
-      ulong id=PositionGetTicket(i);
-      if(!id || SelectedManagedSide()!=direction)continue;
+      if(sides[i]!=direction)continue;
+      ulong id=live.positions[i];
+      bool repeated=false;
+      if(!complete)
+         for(int j=0;j<ArraySize(rows);j++)
+            if(rows[j].id==id || rows[j].identifier==live.identifiers[i]){repeated=true;break;}
+      if(repeated)continue;
+      ResetLastError();
+      int side=0;
+      if(!PositionSelectByTicket(id) || !ReadManagedSide(side) || side!=direction ||
+         (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=live.identifiers[i] || GetLastError()!=0)
+      {complete=false;continue;}
       int n=ArraySize(rows);
-      ArrayResize(rows,n+1);
-      rows[n].id=id;rows[n].identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
+      if(ArrayResize(rows,n+1)!=n+1){complete=false;break;}
+      rows[n].id=id;rows[n].identifier=live.identifiers[i];
       rows[n].open=PositionGetDouble(POSITION_PRICE_OPEN);
       rows[n].vol=PositionGetDouble(POSITION_VOLUME);
-      if(GetLastError()!=0)rows[n].vol=0;
+      if(GetLastError()!=0 || !MathIsValidNumber(rows[n].open) || rows[n].open<=0 ||
+         !MathIsValidNumber(rows[n].vol) || rows[n].vol<=0){rows[n].vol=0;complete=false;}
       SelectedProtection(rows[n]);
       rows[n].cost=0;rows[n].costKnown=false;
       ResetLastError();
       rows[n].swap=PositionGetDouble(POSITION_SWAP);
-      if(GetLastError()!=0)rows[n].swap=EMPTY_VALUE;
+      if(GetLastError()!=0 || !MathIsValidNumber(rows[n].swap))rows[n].swap=EMPTY_VALUE;
       ResetLastError();
       rows[n].gross=PositionGetDouble(POSITION_PROFIT);
-      if(GetLastError()!=0)rows[n].gross=EMPTY_VALUE;
+      if(GetLastError()!=0 || !MathIsValidNumber(rows[n].gross))rows[n].gross=EMPTY_VALUE;
    }
    for(int i=1;i<ArraySize(rows);i++)
       for(int j=i;j>0 && (groupMode?direction*(rows[j].open-rows[j-1].open)>0:rows[j].id>rows[j-1].id);j--)
@@ -102,10 +161,8 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
    if(!groupMode && ArraySize(rows)>1) ArrayResize(rows,1);
    for(int i=0;i<ArraySize(rows);i++)
    {
-      if(!PositionSelectByTicket(rows[i].id)) continue;
-      ResetLastError();
-      ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
-      if(GetLastError()!=0 || !identifier || identifier!=rows[i].identifier || rows[i].vol<=0 || rows[i].open<=0)continue;
+      ulong identifier=rows[i].identifier;
+      if(rows[i].vol<=0)continue;
       int cached=-1;
       if(useUiCache)
       {
@@ -126,6 +183,11 @@ int CollectManagedPositionsForSide(PositionRow &rows[],const int direction,bool 
          uiFeeCache[cached].volume=rows[i].vol;uiFeeCache[cached].cost=rows[i].cost;
          uiFeeCache[cached].refreshed=GetTickCount64();
       }
+   }
+   if(!complete)
+   {
+      for(int i=0;i<ArraySize(rows);i++){rows[i].costKnown=false;rows[i].floatPL=EMPTY_VALUE;}
+      return -1;
    }
    for(int i=0;i<ArraySize(rows);i++)
       rows[i].floatPL=rows[i].costKnown && rows[i].gross!=EMPTY_VALUE && rows[i].swap!=EMPTY_VALUE?

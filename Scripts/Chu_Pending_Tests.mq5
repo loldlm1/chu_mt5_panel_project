@@ -181,6 +181,11 @@ bool FillHistory(const ulong identifier){return identifier==77 && partialReply!=
 int HistoryCount(){return partialReply==REDUCED_POSITION || partialReply==CONTRADICTORY_EXIT ||
    partialReply==REPLACED_CLOSED || partialReply==MATCHED_CLOSED?2:1;}
 ulong HistoryTicket(const int index){return (partialReply==REPLACED_FILL || partialReply==REPLACED_CLOSED) && index==0?103:101+index;}
+#define PositionsTotal OpenFills
+#define PositionGetTicket FillPosition
+#define PositionGetInteger PositionValue
+#define PositionGetDouble PositionAmount
+#define PositionGetString PositionText
 #define HistorySelectByPosition FillHistory
 #define HistoryDealsTotal HistoryCount
 #define HistoryDealGetTicket HistoryTicket
@@ -322,11 +327,6 @@ bool FixtureTrade::OrderDelete(const ulong ticket)
 datetime BrokerSecond(){return 1000;}
 #define TimeCurrent BrokerSecond
 #define HistoryDealSelect FillAvailable
-#define PositionsTotal OpenFills
-#define PositionGetTicket FillPosition
-#define PositionGetInteger PositionValue
-#define PositionGetDouble PositionAmount
-#define PositionGetString PositionText
 #define OrderCheck FixtureCheck
 #define OrderSend FixtureSend
 #define TradePermissionsAllowed FixturePermissions

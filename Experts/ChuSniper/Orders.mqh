@@ -161,32 +161,44 @@ bool EntryPositionProtection(const MqlTradeRequest &request,const ulong deal,con
    if(!ReadEntryFill(request,deal,latest) || latest.order!=fill.order || latest.identifier!=fill.identifier)return false;
    bool consistent=latest.timeMillis==fill.timeMillis && SameBrokerVolume(latest.volume,fill.volume);
    ResetLastError();
-   int count=PositionsTotal();
-   if(GetLastError()!=0 || count<0)return false;
+   int count=PositionsTotal(),match=-1;
+   LiveInventory live;
+   if(!live.Start(count,0))return false;
    double volume=0;
    bool buy=JournalBuyOrder(request.type);
    for(int i=0;i<count;i++)
    {
-      if(!PositionGetTicket(i))return false;
       ResetLastError();
-      ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
-      if(GetLastError()!=0 || !identifier)return false;
-      if(identifier!=fill.identifier)continue;
+      ulong ticket=PositionGetTicket(i);
+      if(!ticket || !live.Position(i,ticket,(ulong)PositionGetInteger(POSITION_IDENTIFIER)))
+      {consistent=false;continue;}
+      if(live.identifiers[i]!=fill.identifier)continue;
       if(PositionGetString(POSITION_SYMBOL)!=request.symbol || (ulong)PositionGetInteger(POSITION_MAGIC)!=request.magic ||
          PositionGetInteger(POSITION_TYPE)!=(buy?POSITION_TYPE_BUY:POSITION_TYPE_SELL) || GetLastError()!=0)return false;
-      if(!ReadReportedProtection(request,true,protection) || !consistent)return false;
+      if(match>=0)return false;
+      match=i;
+      if(!ReadReportedProtection(request,true,protection))return false;
       ResetLastError();
       volume=PositionGetDouble(POSITION_VOLUME);
       if(GetLastError()!=0 || !MathIsValidNumber(volume) || volume<=0)return false;
-      break;
    }
    // A deal can outlive its position. Require the exact opening fill and
    // a balanced history even after a complete exit.
    BrokerEntries entries;
    if(!consistent || ArrayResize(entries.fills,1)!=1)return false;
    entries.fills[0]=fill;
-   return entries.Index(request.symbol,request.magic) &&
-      BrokerPositionBalance(fill.order,fill.identifier,fill.volume,volume,buy,entries) && entries.Complete();
+   if(!entries.Index(request.symbol,request.magic) ||
+      !BrokerPositionBalance(fill.order,fill.identifier,fill.volume,volume,buy,entries) ||
+      !entries.Complete() || !ConfirmBrokerPositions(live))return false;
+   if(match<0)return true;
+   if(PositionGetTicket(match)!=live.positions[match] ||
+      (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=fill.identifier || PositionGetString(POSITION_SYMBOL)!=request.symbol ||
+      (ulong)PositionGetInteger(POSITION_MAGIC)!=request.magic ||
+      PositionGetInteger(POSITION_TYPE)!=(buy?POSITION_TYPE_BUY:POSITION_TYPE_SELL) || GetLastError()!=0)return false;
+   int level=0;
+   bool read=ReadReportedProtection(request,true,level);
+   if(level<0)protection=level;
+   return read && SameBrokerVolume(PositionGetDouble(POSITION_VOLUME),volume) && GetLastError()==0;
 }
 // A clean placement or unlinked FILLED history can establish the order
 // alone. A link, partial state or size change needs the corresponding fill.
@@ -305,7 +317,29 @@ string PendingEditStatus(const MqlTradeRequest &request,const MqlTradeResult &re
    return verified && row.state==ORDER_STATE_PLACED && row.linked==0 && SameBrokerVolume(row.initial,row.remaining)?
       StringFormat("Pendiente #%I64u modificada",request.order):"Pendiente aceptada: niveles no verificados; revisar";
 }
-bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const double loss,const bool adjusted)
+bool IndividualEntryAllowed(const int direction)
+{
+   LiveInventory live;int sides[];
+   if(!ReadManagedInventory(live,sides)){csmPanelStatus="Posiciones sin verificar";return false;}
+   for(int i=0;i<ArraySize(sides);i++)
+      if(sides[i]==direction){csmPanelStatus="Activa Grupo para agregar entradas";return false;}
+   return true;
+}
+// A pending order can activate or another client can consume volume
+// during OrderCheck and durable preparation. The prior lot cannot grow.
+bool EntryScopeCurrent(const MqlTradeRequest &request,GuardianAttempt &guard,const bool individual)
+{
+   BrokerRules rules;
+   int direction=JournalBuyOrder(request.type)?1:-1;
+   if(!ReadBrokerRules(rules) || request.volume>RemainingDirectionalVolume(direction,rules)+1e-9)
+   {csmPanelStatus="Limite de volumen sin confirmar";return false;}
+   if(individual && !IndividualEntryAllowed(direction))return false;
+   string reason="";
+   return guard.protectedMode?GuardianSubmissionCurrent(guard.lease) && GuardianConfirmEntryClock(guard,reason):
+                              GuardianAccessCurrent(false,guard.linked) && ChuRequireEntryLicense();
+}
+bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const double loss,const bool adjusted,
+                        const bool individual=false)
 {
    MqlTradeCheckResult check={};MqlTradeResult result={};
    if(!TradePermissionsAllowed()){csmPanelStatus="Trading no permitido";return false;}
@@ -316,6 +350,7 @@ bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const doub
    if(!GuardianBegin(request,guard)) return false;
    GuardianTagRequest(request,guard);
    if(!GuardianReadyToSend(request,guard)) return false;
+   if(!EntryScopeCurrent(request,guard,individual)){GuardianCancelUnsent(guard);return false;}
    long brokerStart=guard.protectedMode?(long)guard.reservation.brokerStart:(long)TimeCurrent();
    bool sent=OrderSend(request,result);
    GuardianFinish(guard,sent,result);
@@ -430,11 +465,10 @@ void SubmitOrder()
    double lot=0,loss=0;
    if(!CalculateOrderSize(tradeSide,pendingOrderMode,q,csmPlannedEntry,plannedStopLoss,plannedTakeProfit,lot,loss,stopDistancePoints==0))
    {csmPanelStatus="Orden invalida: revisa niveles, riesgo y lote";return;}
-   PositionRow rows[];
-   if(CollectManagedPositions(rows)>0 && !groupMode){csmPanelStatus="Activa Grupo para agregar entradas";return;}
+   if(!groupMode && !IndividualEntryAllowed(tradeSide))return;
    MqlTradeRequest request={};
    if(!BuildProtectedRequest(type,csmPlannedEntry,plannedStopLoss,plannedTakeProfit,lot,"Chu Sniper Manager",request,stopDistancePoints==0)) return;
-   if(SendProtectedEntry(request,OrderTypeCaption(type),loss,false))
+   if(SendProtectedEntry(request,OrderTypeCaption(type),loss,false,!groupMode))
    {
       orderPrepared=false;
       ForgetPriceLevel("Entrada");ForgetPriceLevel("Stop loss");ForgetPriceLevel("Take profit");
@@ -687,6 +721,13 @@ void AdjustBrokerPendingOrder(const string key,const double wantedPrice,const do
    {
       csmPanelStatus=chuLicenseStatus==CHU_LICENSE_VALID?"ALERTA: pendiente eliminada; Guardian bloqueo reemplazo":
          StringFormat("ALERTA: #%I64u eliminada; licencia no valida; nueva NO creada",ticket);
+      Print("Chu Sniper Manager: ",csmPanelStatus);
+      return;
+   }
+   if(!EntryScopeCurrent(request,replacementGuard,false))
+   {
+      GuardianCancelUnsent(replacementGuard);
+      csmPanelStatus=StringFormat("ALERTA: #%I64u eliminada; nueva NO creada | ",ticket)+csmPanelStatus;
       Print("Chu Sniper Manager: ",csmPanelStatus);
       return;
    }

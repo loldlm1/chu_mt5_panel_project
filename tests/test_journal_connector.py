@@ -55,6 +55,20 @@ class ConnectorSourceTests(unittest.TestCase):
         tp_start = ea.index('   if(k=="tp")')
         self.assertEqual(ea[tp_start:].count(seed), 1)
         ea = ea[:tp_start] + ea[tp_start:].replace(seed, 'double level=CalculateBreakEvenPrice(rows,direction,true);')
+        for tag in ('BE', 'TP'):
+            activation = (
+                '         bool complete=false;\n'
+                '         int direction=ResolveBEActivationSide(tradeSide,complete);\n'
+                '         PositionRow rows[];\n'
+                '         int count=direction==0?0:CollectManagedPositionsForSide(rows,direction);\n'
+                f'         if(!complete || count<0)csmPanelStatus="{tag}: alcance sin verificar";\n'
+                '         else if(count>0)'
+            )
+            self.assertEqual(ea.count(activation), 1)
+            ea = ea.replace(activation,
+                            '         int direction=ResolveBEActivationSide(tradeSide);\n'
+                            '         PositionRow rows[];\n'
+                            '         if(direction!=0 && CollectManagedPositionsForSide(rows,direction)>0)')
         # Normalize reviewed panel changes at the event boundaries.
         layer_changes = [
             ('if(!TradePermissionsAllowed())\n'
@@ -115,6 +129,9 @@ class ConnectorSourceTests(unittest.TestCase):
         self.assertEqual(orders.count('OrderSend('), 3)
         self.assertEqual(orders.count('trade.OrderDelete('), 1)
         self.assertEqual(orders.count('JournalAcceptedEntry('), 2)
+        initial = orders.split('bool SendProtectedEntry(', 1)[1].split('void SubmitQuickMarket(', 1)[0]
+        self.assertLess(initial.index('GuardianReadyToSend(request,guard)'), initial.index('EntryScopeCurrent(request,guard,individual)'))
+        self.assertLess(initial.index('EntryScopeCurrent(request,guard,individual)'), initial.index('OrderSend(request,result)'))
         edit = orders.split('void AdjustBrokerPendingOrder(', 1)[1]
         for sequence in (
             ('OrderCheck(modify,check)', 'GuardianReadyToSend(guardianCandidate,guard)',
@@ -122,7 +139,8 @@ class ConnectorSourceTests(unittest.TestCase):
             ('OrderCheck(request,check)', 'GuardianReadyToSend(request,replacementGuard,ticket)',
              'ConfirmPreparedPending(ticket,original,replacementGuard)', 'trade.OrderDelete(ticket)',
              'GuardianReplacementCancelled(ticket,volume)', 'GuardianReadyToSend(request,replacementGuard,ticket,true)',
-             'OrderSend(request,result)', 'GuardianFinish(replacementGuard,placed,result)',
+             'EntryScopeCurrent(request,replacementGuard,false)', 'OrderSend(request,result)',
+             'GuardianFinish(replacementGuard,placed,result)',
              'VerifyEntryProtection(request,result,observed,partial,brokerStart,ticket)',
              'JournalAcceptedEntry(request,observed,ticket)'),
         ):
@@ -134,8 +152,8 @@ class ConnectorSourceTests(unittest.TestCase):
         # Pin only the changed post-send verification and reporting blocks.
         # Restore their original text before checking the trade path digest.
         for start, end, digest, previous in (
-            ('// Judge each matched leg on its own.', 'bool SendProtectedEntry(',
-             'e7deec7dcad3fb067f3271b70d5251d808b5b711', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
+            ('// Judge each matched leg on its own.', 'bool IndividualEntryAllowed(',
+             '683b188ff1190eb15663c6aa09ebd774af5bbc60', '''int VerifyEntryProtection(const MqlTradeRequest &request,const MqlTradeResult &result)
 {
    if(result.deal>0 && HistoryDealSelect(result.deal))
    {
@@ -192,6 +210,23 @@ class ConnectorSourceTests(unittest.TestCase):
             last = orders.index(end, first)
             self.assertEqual(git_blob(orders[first:last]), digest)
             orders = orders[:first] + previous + orders[last:]
+        # Verify the exact final inventory checks before restoring the
+        # original entry signatures and guard for the historical digest.
+        for start, end, expected, original in (
+            ('bool IndividualEntryAllowed(', '   MqlTradeCheckResult check={};', '2da803b6b6b292e4d042bcfc9f2c04e3eb3ff64f',
+             'bool SendProtectedEntry(MqlTradeRequest &request,const string caption,const double loss,const bool adjusted)\n{\n'),
+            ('   if(!EntryScopeCurrent(request,guard,individual))', '   long brokerStart=guard.', 'c68d4fb1ac07449f7197c095363868fe4636d90c', ''),
+            ('   if(!EntryScopeCurrent(request,replacementGuard,false))', '   long brokerStart=replacementGuard.', '8c767c6a1dd169255bbf8e77330cfb5608e7ad47', ''),
+            ('   if(!groupMode && !IndividualEntryAllowed(tradeSide))', '   MqlTradeRequest request={};', 'af2f3e9590bff8bd9a776fc6b5bd88e383cb9f8e',
+             '   PositionRow rows[];\n   if(CollectManagedPositions(rows)>0 && !groupMode){csmPanelStatus="Activa Grupo para agregar entradas";return;}\n'),
+        ):
+            first = orders.index(start)
+            last = orders.index(end, first)
+            self.assertEqual(git_blob(orders[first:last]), expected)
+            orders = orders[:first] + original + orders[last:]
+        manual = 'SendProtectedEntry(request,OrderTypeCaption(type),loss,false,!groupMode)'
+        self.assertEqual(orders.count(manual), 1)
+        orders = orders.replace(manual, 'SendProtectedEntry(request,OrderTypeCaption(type),loss,false)')
         # Protected receipts must use the durable sample. Classic mode
         # still samples the quote immediately before each send.
         for result, guard in (('sent', 'guard'), ('placed', 'replacementGuard')):

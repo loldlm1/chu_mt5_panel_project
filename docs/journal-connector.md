@@ -83,8 +83,15 @@ checkpoints. Restart resumes the last ACKed interval, not a speculative cursor;
 repeat scans and a rolling audit handle missed/late history facts. The initial
 range includes a one-day margin before account basis to avoid timezone loss.
 Live positions are identified by POSITION_IDENTIFIER; closure is observed only
-from a complete stable live inventory. Historical deletion is sent only for an
-explicit terminal deletion notification when the current fact is unavailable.
+from a complete stable live inventory. Manager checks the position tickets,
+stable identifiers and order tickets across pages, including unchanged rows.
+A second pass verifies membership before reporting missing positions or
+advancing a history checkpoint. It shares the eight-row budget per timer
+with the first pass, so a large inventory takes additional timer cycles.
+A failed or inconsistent read leaves the previous evidence available for retry.
+Historical deletion is sent only for an
+explicit terminal deletion notification when no current fact is found.
+An unreadable selected order or deal retains its notification for retry.
 Position/order/deal changes use exact string tickets; MT5 binary-double values
 are serialized to the protocol's 8 decimal places. Unknown historical offsets
 are not guessed. Heartbeat is 30 s, snapshots 60 s; stale state is 120 s.

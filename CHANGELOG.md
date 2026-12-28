@@ -4,6 +4,11 @@ All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, 
 
 ## [0.20.2] — Unreleased
 
+- Require a complete live selection for Individual entry checks, grouped profit calculations, directional capacity and Guardian exposure. Keep verified tightening and explicit exits available.
+- Recheck opening charges, swaps and membership between requests. Pause on conflicting receipts and withhold uncertain idea assignments.
+- Verify that closed history can explain the saved stop-change volume. Report Guardian usage from the latest verified inventory.
+- Recheck live identifiers and historical tickets in bounded pages before inferring closures or advancing Journal checkpoints.
+
 - Require distinct broker tickets before using fills in recovery, profit, risk or trailing calculations. Keep Guardian’s first audit window through restarts.
 - Recheck earlier TP matches and applied targets against the same executable quote as the next change. Stop the batch if a winner becomes ineligible.
 - Skip unverified protection changes and retain explicit closes. Recheck pending orders before modifying or cancelling them. Require readable charges, size and direction for risk estimates.

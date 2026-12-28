@@ -17,8 +17,19 @@ int failures=0,fixtureIndex=0;
 long fixturePositionSide=POSITION_TYPE_BUY;
 double visibleSL=101,visibleVolume=0.02;
 bool closed=false,positionUnavailable=false;
-int OpenPositions(){return closed || positionUnavailable?0:1;}
-ulong PositionTicket(const int index){return index==0?77:0;}
+int receiptIssue=0,liveReads=0;
+int OpenPositions()
+{
+   if(receiptIssue==3 && ++liveReads>1)return 2;
+   if(receiptIssue==1 || receiptIssue==2)return 2;
+   return closed || positionUnavailable?0:1;
+}
+ulong PositionTicket(const int index)
+{
+   if(receiptIssue==4 && ++liveReads>1)return 78;
+   if(receiptIssue==1 || index==0)return 77;
+   return receiptIssue==2?78:0;
+}
 bool SelectedPosition(const ulong ticket){return ticket==77 && !closed;}
 long PositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
 {
@@ -81,6 +92,7 @@ double OrderAmount(const ulong ticket,const ENUM_ORDER_PROPERTY_DOUBLE key)
 {return key==ORDER_VOLUME_INITIAL?originalVolume:remainingVolume;}
 int DealCount()
 {
+   if(changeSet=="interleaved")return 4;
    if(splitExit)return selectedHistory?3:1;
    if(changeSet=="overlapping window" && !selectedHistory)return 3;
    return closed?2:availableFills+(selectedHistory && reduced?1:0);
@@ -97,12 +109,15 @@ ulong DealAt(const int index)
 long DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key)
 {
    bool exit=(closed && ticket!=101) || (reduced && ticket>(ulong)(100+availableFills));
+   if(changeSet=="interleaved")exit=ticket==102 || ticket==104;
+   if(key==DEAL_TIME_MSC && changeSet=="interleaved")return 10000+((long)ticket-101)*1000;
    if(key==DEAL_TYPE)
    {
       bool sell=exit?!sellPending:sellPending;
       if(exit?wrongExit:wrongSide)sell=!sell;
       return sell?DEAL_TYPE_SELL:DEAL_TYPE_BUY;
    }
+   if(key==DEAL_TIME_MSC && exit && changeSet=="exit before entry")return dealMillis-1;
    if(key==DEAL_TIME_MSC)return selectedHistory && paidEarlier?15749:dealMillis;
    if(key==DEAL_ENTRY)return exit?(closeBy?DEAL_ENTRY_OUT_BY:DEAL_ENTRY_OUT):DEAL_ENTRY_IN;
    if(key==DEAL_POSITION_ID)return 88;
@@ -117,6 +132,7 @@ bool DealValue(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key,long &val
 double DealAmount(const ulong ticket,const ENUM_DEAL_PROPERTY_DOUBLE key)
 {
    if(key!=DEAL_VOLUME)return 0;
+   if(changeSet=="interleaved")return ticket==101 || ticket==104?0.02:0.01;
    if(splitExit)return ticket==101?0.02:0.01;
    if(selectedHistory && changeSet=="redistributed")return ticket==101?0.005:0.015;
    return closed && ticket==101?closedEntry:pendingHistory || availableFills>1?0.01:0.02;
@@ -217,6 +233,27 @@ void CheckRetreat(const bool buy,const bool legacy)
    Check(held,label+" unchanged stronger stop remains unresolved");
    visibleSL=100;
    Check(GuardianRecoverReservation(deviceId) && !FileIsExist(GuardianReservationPath()),label+" observed retreat resolves");
+}
+void CheckClosedRetreat(const bool sell,const bool by)
+{
+   GuardianReservation r={};
+   if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
+   r.type=sell?ORDER_TYPE_SELL:ORDER_TYPE_BUY;
+   sellPending=sell;closeBy=by;closed=splitExit=true;
+   string label=sell?"SELL retreat":"BUY retreat";
+   label+=by?" OUT_BY":" OUT";
+   r.volume=0.01;
+   changeSet="exit before entry";
+   Check(GuardianSaveReservation(r) && !GuardianRecoverReservation(deviceId),label+" impossible chronology");
+   changeSet="";
+   // The position was reduced from 0.02 to the saved 0.01 before closing.
+   Check(GuardianRecoverReservation(deviceId),label+" earlier partial exit");
+   if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
+   r.type=sell?ORDER_TYPE_SELL:ORDER_TYPE_BUY;
+   r.volume=0.03;r.brokerStart=12;
+   closed=true;sellPending=sell;changeSet="interleaved";
+   Check(GuardianSaveReservation(r) && !GuardianRecoverReservation(deviceId),label+" lifetime entries exceed peak");
+   closeBy=splitExit=false;changeSet="";
 }
 void CheckTag(const string state,const string scenario,const bool resolve)
 {
@@ -513,8 +550,24 @@ void OnStart()
    closed=true;
    Check(GuardianSaveReservation(r) && GuardianRecoverReservation(deviceId),"verified closure resolves retreat");
    if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
+   closed=true;closedEntry=0.01;availableFills=2;
+   Check(GuardianSaveReservation(r) && !GuardianRecoverReservation(deviceId) &&
+         FileIsExist(GuardianReservationPath()),"balanced history cannot cover saved volume");
+   closedEntry=0.02;availableFills=1;
+   Check(GuardianRecoverReservation(deviceId),"full history resolves held retreat");
+   if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
    closed=true;closedEntry=0.02000001;
    Check(GuardianSaveReservation(r) && !GuardianRecoverReservation(deviceId),"one open volume step is not closure");
+   for(int i=1;i<=4;i++)
+   {
+      if(!StartCase(r)){Check(false,"unsafe fixture root");return;}
+      receiptIssue=i;liveReads=0;visibleSL=100;
+      Check(GuardianSaveReservation(r) && !GuardianRecoverReservation(deviceId),
+            "unstable live stop evidence "+IntegerToString(i));
+      receiptIssue=0;
+      Check(GuardianRecoverReservation(deviceId),"verified live retry "+IntegerToString(i));
+   }
+   for(int i=0;i<4;i++)CheckClosedRetreat(i%2==1,i>=2);
    CheckTag("uncertain","unique",true);
    CheckTag("accepted","unique",true);
    CheckTag("partial","unique",false); // A lone full fill contradicts a partial response.

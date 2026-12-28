@@ -2,6 +2,7 @@
 #define CSM_GUARDIAN_FACTS
 #include "GuardianClient.mqh"
 #include "PositionHistory.mqh"
+#include "LiveInventory.mqh"
 // Account-wide facts. The Manager's chart/magic filters only determine the
 // candidate idea, never which existing exposure consumes the account budget.
 #define GUARDIAN_MAX_INVENTORY 2048
@@ -62,8 +63,9 @@ bool GuardianPositionFees(const ulong identifier,const bool buy,const double vol
 }
 bool GuardianReadPosition(const ulong ticket,GuardianExposure &row)
 {
-   if(ticket==0 || !PositionSelectByTicket(ticket))return false;
-   ResetLastError();row.ticket=ticket;row.position=true;row.identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
+   ResetLastError();
+   if(ticket==0 || !PositionSelectByTicket(ticket) || GetLastError()!=0)return false;
+   row.ticket=ticket;row.position=true;row.identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
    row.magic=(ulong)PositionGetInteger(POSITION_MAGIC);row.symbol=PositionGetString(POSITION_SYMBOL);
    long type=PositionGetInteger(POSITION_TYPE);row.buy=type==POSITION_TYPE_BUY;
    row.volume=PositionGetDouble(POSITION_VOLUME);row.entry=PositionGetDouble(POSITION_PRICE_OPEN);
@@ -82,8 +84,9 @@ bool GuardianReadPosition(const ulong ticket,GuardianExposure &row)
 }
 bool GuardianReadPending(const ulong ticket,GuardianExposure &row)
 {
-   if(ticket==0 || !OrderSelect(ticket))return false;
-   ResetLastError();row.ticket=ticket;row.position=false;row.identifier=(ulong)OrderGetInteger(ORDER_POSITION_ID);
+   ResetLastError();
+   if(ticket==0 || !OrderSelect(ticket) || GetLastError()!=0)return false;
+   row.ticket=ticket;row.position=false;row.identifier=(ulong)OrderGetInteger(ORDER_POSITION_ID);
    row.magic=(ulong)OrderGetInteger(ORDER_MAGIC);row.symbol=OrderGetString(ORDER_SYMBOL);
    ENUM_ORDER_TYPE type=(ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);row.buy=JournalBuyOrder(type);
    row.volume=OrderGetDouble(ORDER_VOLUME_CURRENT);row.entry=OrderGetDouble(ORDER_PRICE_OPEN);
@@ -106,10 +109,28 @@ bool GuardianInventory(GuardianExposure &rows[],string &fingerprint)
    ArrayResize(rows,0);fingerprint="";
    ResetLastError();
    int positions=PositionsTotal(),orders=OrdersTotal();
-   if(GetLastError()!=0 || positions<0 || orders<0 || positions+orders>GUARDIAN_MAX_INVENTORY || ArrayResize(rows,positions+orders)!=positions+orders)return false;
-   for(int i=0;i<positions;i++)if(!GuardianReadPosition(PositionGetTicket(i),rows[i]))return false;
-   for(int i=0;i<orders;i++)if(!GuardianReadPending(OrderGetTicket(i),rows[positions+i]))return false;
+   LiveInventory live;
+   if(positions<0 || orders<0 || positions>GUARDIAN_MAX_INVENTORY-orders ||
+      !live.Start(positions,orders) || ArrayResize(rows,positions+orders)!=positions+orders)return false;
+   for(int i=0;i<positions;i++)
+   {
+      ResetLastError();
+      ulong ticket=PositionGetTicket(i);
+      if(!ticket || !live.Position(i,ticket,(ulong)PositionGetInteger(POSITION_IDENTIFIER)) ||
+         !GuardianReadPosition(ticket,rows[i]) || rows[i].identifier!=live.identifiers[i])return false;
+   }
+   for(int i=0;i<orders;i++)
+   {
+      ResetLastError();
+      ulong ticket=OrderGetTicket(i);
+      if(!live.Order(i,ticket) || !GuardianReadPending(ticket,rows[positions+i]))return false;
+   }
    ResetLastError();
+   if(!live.Complete(PositionsTotal(),OrdersTotal()))return false;
+   for(int i=0;i<positions;i++)
+      if(PositionGetTicket(i)!=live.positions[i] ||
+         (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=live.identifiers[i])return false;
+   for(int i=0;i<orders;i++)if(OrderGetTicket(i)!=live.orders[i])return false;
    if(positions!=PositionsTotal() || orders!=OrdersTotal() || GetLastError()!=0)return false;
    // Stable order is not assumed: a change in ordering conservatively aborts.
    // CryptEncode rejects a zero-byte input. A verified flat account is known.
@@ -118,6 +139,7 @@ bool GuardianInventory(GuardianExposure &rows[],string &fingerprint)
    {
       GuardianExposure r=rows[i];
       raw+=(r.position?"p":"o")+JournalUInt(r.ticket)+":"+JournalUInt(r.identifier)+":"+JournalQuote(r.symbol)+":"+
+           JournalUInt(r.magic)+":"+(r.buy?"b":"s")+":"+JournalUInt((ulong)r.setup)+":"+
            JournalDecimal(r.volume)+":"+JournalDecimal(r.entry)+":"+JournalDecimal(r.stop)+":"+JournalQuote(r.idea)+";";
    }
    fingerprint=JournalHash(raw);return fingerprint!="";

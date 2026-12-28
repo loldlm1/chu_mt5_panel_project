@@ -226,9 +226,12 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
       else
       {
          // A sole held direction takes precedence. Never invert a prepared order.
-         int direction=ResolveBEActivationSide(tradeSide);
+         bool complete=false;
+         int direction=ResolveBEActivationSide(tradeSide,complete);
          PositionRow rows[];
-         if(direction!=0 && CollectManagedPositionsForSide(rows,direction)>0)
+         int count=direction==0?0:CollectManagedPositionsForSide(rows,direction);
+         if(!complete || count<0)csmPanelStatus="BE: alcance sin verificar";
+         else if(count>0)
          {
             double level=CalculateBreakEvenPrice(rows,direction);
             if(MathIsValidNumber(level) && level>0 && level!=EMPTY_VALUE)
@@ -248,9 +251,12 @@ void OnChartEvent(const int id,const long &lp,const double &dp,const string &sp)
       if(takeProfitShown) takeProfitShown=false;
       else
       {
-         int direction=ResolveBEActivationSide(tradeSide);
+         bool complete=false;
+         int direction=ResolveBEActivationSide(tradeSide,complete);
          PositionRow rows[];
-         if(direction!=0 && CollectManagedPositionsForSide(rows,direction)>0)
+         int count=direction==0?0:CollectManagedPositionsForSide(rows,direction);
+         if(!complete || count<0)csmPanelStatus="TP: alcance sin verificar";
+         else if(count>0)
          {
             double level=CalculateBreakEvenPrice(rows,direction);
             if(MathIsValidNumber(level) && level>0 && level!=EMPTY_VALUE)

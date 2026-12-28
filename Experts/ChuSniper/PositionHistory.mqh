@@ -97,6 +97,8 @@ bool OpeningCostFromSelection(const ulong identifier,const bool buy,const double
 bool OpeningCostForRemainder(const ulong identifier,const bool buy,const double live,double &cost,
                              const OpeningFeePolicy policy=NET_OPENING_FEES,const int maxDeals=INT_MAX)
 {
-   return identifier && HistorySelectByPosition(identifier) && OpeningCostFromSelection(identifier,buy,live,cost,policy,maxDeals);
+   ResetLastError();
+   return identifier && HistorySelectByPosition(identifier) && GetLastError()==0 &&
+      OpeningCostFromSelection(identifier,buy,live,cost,policy,maxDeals);
 }
 #endif

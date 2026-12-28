@@ -18,7 +18,9 @@ Other EAs, manual trades or local tampering are outside preventive control. Dire
 
 For entries in the second a grant starts, Manager checks the precise UTC issue time against the broker timestamp. A grant issued at 12:00:00.500001 first qualifies a deal at 12:00:00.501. If the exact issue time is missing or inconsistent, Manager still records the manual activity but skips assigning a rule violation during that second. The expiry second stays excluded. Authorization and heartbeat timeouts are unchanged.
 
-After an uncertain manual stop retreat, a stronger stop can still be the original one. Guardian waits for the requested level on the same position or proof of its closure. If the level changes again before confirmation, the reservation can remain unresolved. Never move a stop to force reconciliation. Entry recovery still accepts tighter protection.
+Guardian checks each live position ticket and stable identifier once per position, and each pending ticket once per order. Ambiguous or unreadable inventory blocks increases and leaves observed totals unknown. The final group check must still support the reserved idea. Consumption and excess reports use the same verified charges, swaps and quotes.
+
+After an uncertain manual stop retreat, a stronger stop can still be the original one. Guardian waits for the requested level on the same position or proof of its closure. If the level changes again before confirmation, the reservation can remain unresolved. A balanced history can prove closure only if the open volume reached at least the saved size. Older partial exits can make the original opening volume larger. Never move a stop to force reconciliation. Entry recovery still accepts tighter protection.
 
 For a new entry or replacement, the broker order must have been set up in the reservation start second or later, even with an explicit order or deal ID. Manager uses the last broker quote time, since the local server-time estimate can run ahead of execution. A missing quote time, or one outside the same ten-second freshness window used for Guardian quotes, blocks a new protected entry. Immediately before sending, Manager checks the last quote again, including after cancellation of the original order. If the second advanced, Manager saves the new lower bound and rechecks authorization. A further change during that write stops the unsent attempt. The immediate receipt and recovery use the same saved second. A missing reservation start time leaves the reservation open. An edit can target an existing older order.
 
@@ -106,7 +108,7 @@ As of 0.20.1, the fingerprint represents a successfully read empty account as we
 
 ## Verification
 
-Run [Chu_Guardian_Recovery_Tests.mq5](../Scripts/Chu_Guardian_Recovery_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. Expect 227 passes and zero failures. This no-order script simulates history and positions, using a unique `SJ007_T02_Recovery_*` folder under MQL5 Files for reservation and audit records. Check actual broker recovery separately.
+Run [Chu_Guardian_Recovery_Tests.mq5](../Scripts/Chu_Guardian_Recovery_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. Expect 249 passes and zero failures. This no-order script simulates history and positions, using a unique `SJ007_T02_Recovery_*` folder under MQL5 Files for reservation and audit records. Check actual broker recovery separately.
 
 For the consumption regression, start with an empty audit queue and a freshly refreshed protected lease in a demo sandbox. Call `GuardianPublishConsumption` during the UTC second of issue, then again at least one second later under the same valid lease. The first call should defer the sample. Flush the next event and check that Journal shows the new consumption with its actual observation time. After 120 seconds without new samples the view should return to unknown.
 

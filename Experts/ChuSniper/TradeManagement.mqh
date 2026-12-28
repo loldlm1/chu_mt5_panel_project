@@ -1,10 +1,12 @@
 // Fresh broker snapshot and current position state for every ticket.
 bool SelectManagedTicket(const ulong ticket)
 {
+   ResetLastError();
    return PositionSelectByTicket(ticket) && SelectedManagedSide()!=0;
 }
 bool ReadManagedProtection(const ulong ticket,const int direction,PositionRow &row)
 {
+   ResetLastError();
    if(!PositionSelectByTicket(ticket) || SelectedManagedSide()!=direction || !direction)return false;
    ResetLastError();
    row.id=ticket;row.identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
@@ -37,11 +39,12 @@ int ResolveManualBE(const int direction,const MqlTick &q,const BrokerRules &b,
 }
 // Outcome 5: requested manual BE has not been crossed.
 int ApplyResolvedStop(const ulong ticket,const double wanted,const bool allowExactRetreat,
-                      const int expectedDirection,const bool requireCrossedBE=false)
+                      const int expectedDirection,const bool requireCrossedBE=false,const ulong expectedIdentifier=0)
 {
    PositionRow initial;
    int dir=expectedDirection;
    if(!TradePermissionsAllowed() || !ReadManagedProtection(ticket,dir,initial))return -1;
+   if(expectedIdentifier && expectedIdentifier!=initial.identifier)return -1;
    double oldSL=initial.stop,oldTP=initial.target;
    BrokerRules b;MqlTick q;
    if(!ReadBrokerRules(b) || !SymbolInfoTick(_Symbol,q) || !ValidBrokerQuote(q)) return -1;
@@ -54,6 +57,7 @@ int ApplyResolvedStop(const ulong ticket,const double wanted,const bool allowExa
    if(!ChuRequireProtectiveStop(dir,oldSL,level)) return 0;
    bool guardianNeeded=!GuardianStopReduces(dir,oldSL,level);
    GuardianAttempt guard;
+   if(guardianNeeded && !allowExactRetreat)return 0;
    if(guardianNeeded)
    {
       MqlTradeRequest candidate={};candidate.action=TRADE_ACTION_SLTP;candidate.position=ticket;
@@ -87,17 +91,21 @@ void ApplyBreakEvenStops()
 {
    if(!breakEvenShown || breakEvenPrice<=0){csmPanelStatus="Selecciona un nivel BE valido";return;}
    if(!TradePermissionsAllowed()){csmPanelStatus="BE: trading no permitido";return;}
+   string scope=CurrentPanelScope();
    PositionRow rows[];
    int n=CollectManagedPositionsForSide(rows,breakEvenSide),exact=0,adapted=0,same=0,unchanged=0,frozen=0,failed=0,notCrossed=0;
-   if(n==0){csmPanelStatus="BE: no hay posiciones elegibles";return;}
+   bool complete=n>=0;
+   n=ArraySize(rows);
+   if(n==0){csmPanelStatus=complete?"BE: no hay posiciones elegibles":"BE: alcance sin verificar";return;}
    int blocked=0;
    string firstBlock="";
    for(int i=0;i<n;i++)
    {
+      if(CurrentPanelScope()!=scope){complete=false;failed+=n-i;break;}
       // Only a refusal from this ticket belongs to this Apply. An allowed
       // tightening on a later ticket must not erase the first refusal.
       csmPanelStatus="";
-      int outcome=ApplyResolvedStop(rows[i].id,breakEvenPrice,true,breakEvenSide,true);
+      int outcome=ApplyResolvedStop(rows[i].id,breakEvenPrice,complete,breakEvenSide,true,rows[i].identifier);
       if(outcome<=0 && StringFind(csmPanelStatus,"Guardian: ")==0)
       {
          if(blocked==0)firstBlock=csmPanelStatus;
@@ -117,11 +125,11 @@ void ApplyBreakEvenStops()
    else if(notCrossed==n) csmPanelStatus=StringFormat("BE %s no superado: %d sin cambios",BESideCaption(),n);
    else csmPanelStatus=StringFormat("BE %s: %d ex / %d ad / %d ig / %d no sup / %d fr / %d otros",
                                   BESideCaption(),exact,adapted,same,notCrossed,frozen,unchanged+failed);
+   if(!complete)csmPanelStatus+=" | alcance sin verificar";
    PrintFormat("CSM BE %s: exactos=%d adaptados=%d iguales=%d no superado=%d sin mejora=%d freeze=%d rechazados/no verificados=%d",
                BESideCaption(),exact,adapted,same,notCrossed,unchanged,frozen,failed);
 }
-// The per-ticket snapshot is refreshed before each modification; the initial
-// fee allocation belongs to the same position, volume and entry.
+// Keep the outcome attached to the original ticket throughout this Apply.
 struct TPApplyPlan
 {
    int decision,state; // state: 0 candidate, 1 verified, 2 excluded
@@ -163,10 +171,17 @@ bool RevalidateTPBasket(PositionRow &rows[],TPApplyPlan &plans[],const int direc
                         double &total,int &blocked,int &skipped,int &unknown)
 {
    if(!TradePermissionsAllowed())return false;
-   for(int i=0;i<ArraySize(rows);i++)
+   // Even excluded rows contribute to the requested net. Rebuild the
+   // complete selection and opening fees before relying on either total.
+   PositionRow current[];
+   int count=CollectManagedPositionsForSide(current,direction);
+   if(count!=ArraySize(rows))return false;
+   for(int i=0;i<count;i++)
    {
-      if(plans[i].state==2)continue;
-      if(!RefreshTPRow(rows[i],direction)){ExcludeTPPlan(plans[i],-1,blocked,skipped,unknown);return false;}
+      if(current[i].id!=rows[i].id || current[i].identifier!=rows[i].identifier ||
+         !SameBrokerVolume(current[i].vol,rows[i].vol) || MathAbs(current[i].open-rows[i].open)>_Point*1e-6)return false;
+      rows[i]=current[i];
+      if(!RefreshTPRow(rows[i],direction))return false;
       if(plans[i].state==1 && MathAbs(rows[i].target-plans[i].level)>_Point*1e-6)return false;
    }
    BrokerRules b;MqlTick q;
@@ -186,6 +201,13 @@ bool RevalidateTPBasket(PositionRow &rows[],TPApplyPlan &plans[],const int direc
    }
    total=profit.Net();
    return MathIsValidNumber(total) && total>0;
+}
+int NextTPTicket(const TPApplyPlan &plans[])
+{
+   int best=-1;
+   for(int i=0;i<ArraySize(plans);i++)
+      if(plans[i].state==0 && (best<0 || plans[i].net>plans[best].net))best=i;
+   return best;
 }
 // Read-only view of the current scope. Exact coverage is distinct from
 // broker-valid participation (an equal but frozen ticket cannot fund a TP plan).
@@ -247,8 +269,10 @@ void ApplyTakeProfitTargets()
 {
    if(!takeProfitShown || takeProfitPrice<=0){csmPanelStatus="Selecciona TP valido";return;}
    if(!TradePermissionsAllowed()){csmPanelStatus="TP: trading no permitido";return;}
+   string scope=CurrentPanelScope();
    PositionRow rows[];
    int n=CollectManagedPositionsForSide(rows,takeProfitSide);
+   if(n<0){csmPanelStatus="TP: alcance sin verificar";return;}
    if(n==0){csmPanelStatus="TP: no hay posiciones elegibles";return;}
    double wanted=takeProfitPrice;
    int direction=takeProfitSide;
@@ -270,13 +294,13 @@ void ApplyTakeProfitTargets()
    // of applying a loss target before the profitable part is verified.
    for(int step=0;step<n;step++)
    {
-      if(!RevalidateTPBasket(rows,plans,direction,wanted,total,blocked,skipped,unknown)) break;
-      int i=-1;
-      for(int j=0;j<n;j++)
-         if(plans[j].state==0 && (i<0 || plans[j].net>plans[i].net)) i=j;
-      if(i<0) break;
       if(!RevalidateTPBasket(rows,plans,direction,wanted,total,blocked,skipped,unknown))break;
-      if(plans[i].state==2)continue;
+      int candidate=NextTPTicket(plans);
+      if(candidate<0 || !UnchangedProtection(rows[candidate],direction))break;
+      if(!RevalidateTPBasket(rows,plans,direction,wanted,total,blocked,skipped,unknown))break;
+      // Ranking can change along with costs. Use the last verified nets.
+      int i=NextTPTicket(plans);
+      if(i<0 || scope!=CurrentPanelScope())break;
       int decision=plans[i].decision;
       if(decision==3){plans[i].state=1;same++;continue;}
       // Never replace a counterpart protection changed after the last snapshot.
@@ -338,14 +362,20 @@ bool CaptureSelectedCloses(PriorClose &prior[])
 // ResultDeal identifies only one fill. A profit target needs the complete
 // order before the next ticket can be sized against the realized net.
 bool VerifiedCloseNet(const PositionRow &row,const PriorClose &prior[],const long brokerStart,
-                      const double requested,ProfitTotal &total)
+                      const double requested,ProfitTotal &total,BrokerTickets &paidOrders,BrokerTickets &paidDeals)
 {
    ulong order=trade.ResultOrder(),result=trade.ResultDeal(),identifier=row.identifier;
    if(!identifier || !row.costKnown || row.vol<=0 || brokerStart<=0 || trade.ResultRetcode()!=TRADE_RETCODE_DONE)return false;
-   if(!order && result && HistoryDealSelect(result))order=(ulong)HistoryDealGetInteger(result,DEAL_ORDER);
+   if(!order && result)
+   {
+      ResetLastError();
+      if(!HistoryDealSelect(result))return false;
+      order=(ulong)HistoryDealGetInteger(result,DEAL_ORDER);
+      if(GetLastError()!=0)return false;
+   }
    for(int j=0;j<ArraySize(prior);j++)if(prior[j].order==order)return false;
-   if(!order || !HistorySelectByPosition(identifier))return false;
    ResetLastError();
+   if(!paidOrders.Add(order) || !paidOrders.Distinct() || !HistorySelectByPosition(identifier) || GetLastError()!=0)return false;
    long setup=HistoryOrderGetInteger(order,ORDER_TIME_SETUP_MSC);
    if(setup/1000<brokerStart || HistoryOrderGetInteger(order,ORDER_STATE)!=ORDER_STATE_FILLED)return false;
    int count=HistoryDealsTotal();
@@ -358,6 +388,7 @@ bool VerifiedCloseNet(const PositionRow &row,const PriorClose &prior[],const lon
       long linked=0,type=0;
       if(!received.Add(deal) || !HistoryDealGetInteger(deal,DEAL_ORDER,linked))return false;
       if((ulong)linked!=order)continue;
+      if(!paidDeals.Add(deal))return false;
       for(int j=0;j<ArraySize(prior);j++)if(prior[j].deal==deal)return false;
       if(HistoryDealGetInteger(deal,DEAL_TIME_MSC)<setup || (ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID)!=identifier ||
          HistoryDealGetString(deal,DEAL_SYMBOL)!=_Symbol || HistoryDealGetInteger(deal,DEAL_ENTRY)!=DEAL_ENTRY_OUT ||
@@ -370,7 +401,7 @@ bool VerifiedCloseNet(const PositionRow &row,const PriorClose &prior[],const lon
       total.Add(profit);total.Add(swap);total.Add(commission);total.Add(fee);
       if(deal==result)found=true;
    }
-   if(HistoryDealsTotal()!=count || GetLastError()!=0 || !received.Distinct() || !found || !SameBrokerVolume(filled,requested))return false;
+   if(HistoryDealsTotal()!=count || GetLastError()!=0 || !received.Distinct() || !paidDeals.Distinct() || !found || !SameBrokerVolume(filled,requested))return false;
    total.Add(row.cost*(filled/row.vol));
    return MathIsValidNumber(total.Net()) && MathIsValidNumber(total.magnitude);
 }
@@ -402,6 +433,7 @@ bool KnownCloseProjection(const PositionRow &row)
 }
 bool SelectClosePosition(const PositionRow &row)
 {
+   ResetLastError();
    return PositionSelectByTicket(row.id) && SelectedManagedSide()==tradeSide &&
       row.identifier!=0 && (ulong)PositionGetInteger(POSITION_IDENTIFIER)==row.identifier && GetLastError()==0;
 }
@@ -409,7 +441,8 @@ bool RefreshCloseProjection(PositionRow &row,PriorClose &prior[],const bool capt
 {
    // Remember exactly the history that supported this projection. A
    // second selection could already omit a previously counted exit.
-   if(!KnownCloseProjection(row) || !row.identifier || !HistorySelectByPosition(row.identifier) ||
+   ResetLastError();
+   if(!KnownCloseProjection(row) || !row.identifier || !HistorySelectByPosition(row.identifier) || GetLastError()!=0 ||
       !OpeningCostFromSelection(row.identifier,tradeSide>0,row.vol,row.cost) ||
       (capture && !CaptureSelectedCloses(prior)) || !SelectClosePosition(row) ||
       !SameBrokerVolume(PositionGetDouble(POSITION_VOLUME),row.vol) || GetLastError()!=0)return false;
@@ -479,12 +512,36 @@ bool ConfirmCloseScope(const PositionRow &rows[],const string scope)
    closeConfirmationDeadline=GetTickCount64()+4000;
    return false;
 }
+// A percentage is set from the original selection, including contributors
+// that may never need an exit. Match the outstanding holdings after each
+// receipt. Quotes may move, but a different basis requires a new decision.
+bool RefreshCloseScope(PositionRow &rows[],const int start)
+{
+   PositionRow current[];
+   int count=CollectManagedPositions(current);
+   if(count<0)return false;
+   int remaining=0;
+   for(int i=0;i<ArraySize(rows);i++)
+   {
+      if(rows[i].vol==0)continue;
+      int j=0;
+      while(j<count && current[j].id!=rows[i].id)j++;
+      if(j==count || current[j].identifier!=rows[i].identifier || !SameBrokerVolume(current[j].vol,rows[i].vol))return false;
+      if(percentTargetMode && (!KnownCloseProjection(current[j]) || current[j].open!=rows[i].open ||
+         current[j].cost!=rows[i].cost || current[j].swap!=rows[i].swap))return false;
+      if(i>=start)rows[i]=current[j];
+      remaining++;
+   }
+   return remaining==count;
+}
 void CloseManagedPositions(bool all)
 {
    if(!TradePermissionsAllowed()){closeConfirmationDeadline=0;csmPanelStatus="Cierre: trading no permitido";return;}
    PositionRow rows[];
    string scope=CurrentPanelScope();
    int n=CollectManagedPositions(rows);
+   if(n<0 && !all){csmPanelStatus="Flotante sin verificar: revisa posiciones";return;}
+   if(all)n=ArraySize(rows);
    if(all && !ConfirmCloseScope(rows,scope))return;
    ProfitTotal executed={};
    double min=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN),target=0;
@@ -509,6 +566,7 @@ void CloseManagedPositions(bool all)
       {csmPanelStatus="Sin ganancia verificable: revisa monto, lote y costes";return;}
    }
    int changes=0, failures=0;
+   BrokerTickets paidOrders,paidDeals;
    bool incomplete=false;
    for(int i=0;i<n;i++)
    {
@@ -517,8 +575,12 @@ void CloseManagedPositions(bool all)
       // stopped. Check the new participant before sizing any further exit.
       // A target needs verifiable proceeds. Explicit closes remain
       // available even if the broker cannot supply a history boundary.
+      if(!all && (i>0 || percentTargetMode) && !RefreshCloseScope(rows,i))
+      {csmPanelStatus=StringFormat("Neto %.2f | objetivo pendiente | revisa posiciones y costes",executed.Net());return;}
       PriorClose prior[];
+      double cost=rows[i].cost,swap=rows[i].swap;
       bool known=RefreshCloseProjection(rows[i],prior,true);
+      if(!all && percentTargetMode && (cost!=rows[i].cost || swap!=rows[i].swap))known=false;
       if(!all && (!known || (rows[i].floatPL<=0 && !CanRealizeProfit(rows,target,min,i,executed,true))))
       {csmPanelStatus=StringFormat("Neto %.2f | objetivo pendiente | revisa posiciones y costes",executed.Net());return;}
       // Checking contributors may have selected another position.
@@ -541,11 +603,16 @@ void CloseManagedPositions(bool all)
       long brokerStart=(long)TimeCurrent();
       bool sent=full?trade.PositionClose(rows[i].id):trade.PositionClosePartial(rows[i].id,amount);
       ProfitTotal net={};
-      if(!sent || !known || !VerifiedCloseNet(rows[i],prior,brokerStart,amount,net))
+      if(!sent || !known || !VerifiedCloseNet(rows[i],prior,brokerStart,amount,net,paidOrders,paidDeals))
       {
          incomplete=true;
          if(!all) break;
          continue;
+      }
+      if(!all)
+      {
+         rows[i].vol=full?0:NormalizeDouble(vol-amount,8);
+         if(!full)rows[i].cost*=rows[i].vol/vol;
       }
       executed.Merge(net);
       changes++;
@@ -554,6 +621,7 @@ void CloseManagedPositions(bool all)
    int remaining=CollectManagedPositions(rows);
    if(!all && CompareCloseTarget(executed,target)<0)
    {csmPanelStatus=StringFormat("Neto %.2f | objetivo pendiente | revisa monto y lote",executed.Net());return;}
+   if(remaining<0){csmPanelStatus=StringFormat("Neto %.2f | abiertas sin verificar",executed.Net());return;}
    csmPanelStatus=StringFormat("Neto %.2f | cierres %d | abiertas %d | incidencias %d",executed.Net(),changes,remaining,failures);
 }
 // Read opening deals from the stable position identifier, not from today's SL.
@@ -563,7 +631,8 @@ int RecoverInitialRisk(const ulong identifier,const int direction,const double c
                        const double currentEntry,double &entry,double &distance)
 {
    entry=0;distance=0;
-   if(!identifier || !HistorySelectByPosition(identifier)) return -1;
+   ResetLastError();
+   if(!identifier || !HistorySelectByPosition(identifier) || GetLastError()!=0) return -1;
    long orderState=0;
    if(!HistoryOrderGetInteger(identifier,ORDER_STATE,orderState) ||
       (orderState!=ORDER_STATE_FILLED && orderState!=ORDER_STATE_CANCELED && orderState!=ORDER_STATE_EXPIRED)) return -1;
@@ -661,6 +730,7 @@ void UpdateTrailingStops()
    // Trailing applies to every eligible ticket independently of groupMode or tradeSide.
    for(int i=0;i<PositionsTotal();i++)
    {
+      ResetLastError();
       ulong ticket=PositionGetTicket(i);
       int direction=ticket?SelectedManagedSide():0;
       if(!direction)continue;
@@ -697,7 +767,7 @@ void UpdateTrailingStops()
          for(int j=previous;j<ArraySize(trailingRetryAfter);j++) trailingRetryAfter[j]=0;
       }
       if(GetTickCount64()<trailingRetryAfter[key]) continue;
-      int outcome=ApplyResolvedStop(ticket,level,false,direction);
+      int outcome=ApplyResolvedStop(ticket,level,false,direction,false,identifier);
       if(outcome<0 || outcome==4) trailingRetryAfter[key]=GetTickCount64()+3000;
    }
 }

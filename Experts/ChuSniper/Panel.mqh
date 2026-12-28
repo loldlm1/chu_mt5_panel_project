@@ -229,8 +229,9 @@ void RefreshManagementApply(const bool isTP,PositionRow &rows[])
    else {ReadManagementPreview(rows,false,bePreview);DrawManagementApply(false,120,y,bePreview);}
 }
 bool ManagementApplyEnabled(const bool isTP){return isTP?tpPreview.canApply:bePreview.canApply;}
-string ScopeCaption(const PositionRow &rows[])
+string ScopeCaption(const PositionRow &rows[],const bool complete)
 {
+   if(!complete)return _Symbol+" "+(tradeSide>0?"Compras":"Ventas")+" | Alcance y flotante sin verificar";
    double floating=FloatingProfit(rows);
    string net=floating==EMPTY_VALUE?"sin verificar":StringFormat("%+.2f",floating);
    return StringFormat("%s %s | %d posiciones | Flotante %s",_Symbol,tradeSide>0?"Compras":"Ventas",ArraySize(rows),net);
@@ -259,8 +260,8 @@ void RenderManagementProjection(PositionRow &rows[],const bool isTP)
 void RefreshProjectionSide(const int direction)
 {
    PositionRow rows[];
-   CollectManagedPositionsForSide(rows,direction,true);
-   if(direction==tradeSide)DrawPanelButton("scopeinfo",8,268+CSM_QUICK_EXTRA,444,ScopeCaption(rows));
+   int count=CollectManagedPositionsForSide(rows,direction,true);
+   if(direction==tradeSide)DrawPanelButton("scopeinfo",8,268+CSM_QUICK_EXTRA,444,ScopeCaption(rows,count>=0));
    if(breakEvenShown && breakEvenSide==direction)
    {
       RenderManagementProjection(rows,false);
@@ -563,7 +564,7 @@ void RenderPanel()
    if(panelTimerSlow)trailCaption="Timer 1 s | "+trailCaption;
    DrawPanelButton("trail",x,y,444,trailCaption,trailingMode?highlightColor:CSM_PANEL_NAVY);
    y+=29;
-   DrawPanelButton("scopeinfo",x,y,444,ScopeCaption(rows));
+   DrawPanelButton("scopeinfo",x,y,444,ScopeCaption(rows,count>=0));
    y+=29;
    ReadManagementPreview(beRows,false,bePreview);
    ReadManagementPreview(tpRows,true,tpPreview);

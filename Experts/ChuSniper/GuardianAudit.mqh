@@ -336,7 +336,8 @@ bool GuardianObserveHistory(const GuardianLease &lease,int &budget,const bool un
    for(int i=0;i<count;i++)
    {
       if(budget<=0)return true;
-      ulong t=HistoryDealGetTicket(i);if(!selected.Add(t))return false;
+      ResetLastError();
+      ulong t=HistoryDealGetTicket(i);if(GetLastError()!=0 || !selected.Add(t))return false;
       long type=0,reason=0;
       if(!HistoryDealGetInteger(t,DEAL_TYPE,type))return false;
       if(type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL)continue;
@@ -383,8 +384,8 @@ void GuardianObserveExternal(const ulong now)
    bool complete=true;
    for(int i=0;ok && i<np && budget>0;i++)
    {
-      ulong t=PositionGetTicket(i);if(t==0){ok=false;break;}
       ResetLastError();
+      ulong t=PositionGetTicket(i);if(t==0 || GetLastError()!=0){ok=false;break;}
       ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
       long reason=PositionGetInteger(POSITION_REASON);
       if(GetLastError()!=0 || !identifier){complete=false;continue;}
@@ -400,8 +401,8 @@ void GuardianObserveExternal(const ulong now)
    }
    for(int i=0;ok && i<no && budget>0;i++)
    {
-      ulong t=OrderGetTicket(i);if(t==0){ok=false;break;}
       ResetLastError();
+      ulong t=OrderGetTicket(i);if(t==0 || GetLastError()!=0){ok=false;break;}
       long reason=OrderGetInteger(ORDER_REASON);
       if(GetLastError()!=0){complete=false;continue;}
       double sl=OrderGetDouble(ORDER_SL);

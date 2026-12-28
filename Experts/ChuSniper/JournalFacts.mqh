@@ -1,6 +1,7 @@
 #ifndef CSM_JOURNAL_FACTS
 #define CSM_JOURNAL_FACTS
 #include "JournalStorage.mqh"
+#include "LiveInventory.mqh"
 // User settings are independent of trade permissions and licensing.
 input group "SNIPER JOURNAL (optional)"
 input bool JournalEnabled=false;
@@ -64,34 +65,41 @@ void JournalAcceptedEntry(const MqlTradeRequest &request,const MqlTradeResult &r
       bool buy=JournalBuyOrder(request.type);
       ResetLastError();
       int positions=PositionsTotal(),orders=OrdersTotal();
-      if(GetLastError()!=0 || positions<0 || orders<0)return;
+      LiveInventory live;
+      if(!live.Start(positions,orders))return;
       for(int i=positions-1;i>=0;i--)
       {
          ResetLastError();
-         if(!PositionGetTicket(i))return;
+         ulong ticket=PositionGetTicket(i);
+         if(!ticket || !live.Position(i,ticket,(ulong)PositionGetInteger(POSITION_IDENTIFIER)))return;
          string symbol=PositionGetString(POSITION_SYMBOL);
          ulong magic=(ulong)PositionGetInteger(POSITION_MAGIC);
          long side=PositionGetInteger(POSITION_TYPE);
-         if(GetLastError()!=0)return;
+         if(GetLastError()!=0 || symbol=="" || (side!=POSITION_TYPE_BUY && side!=POSITION_TYPE_SELL))return;
          if(symbol!=request.symbol || magic!=request.magic || side!=(buy?POSITION_TYPE_BUY:POSITION_TYPE_SELL))continue;
-         ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
-         if(GetLastError()!=0 || !identifier)return;
-         JournalConsiderIdea(JournalPositionIdea(identifier),idea,ambiguous);
+         JournalConsiderIdea(JournalPositionIdea(live.identifiers[i]),idea,ambiguous);
       }
       for(int i=orders-1;i>=0;i--)
       {
          ResetLastError();
          ulong t=OrderGetTicket(i);
-         if(!t)return;
+         if(!live.Order(i,t))return;
          if(t==result.order)continue;
          string symbol=OrderGetString(ORDER_SYMBOL);
          ulong magic=(ulong)OrderGetInteger(ORDER_MAGIC);
          ENUM_ORDER_TYPE type=(ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
-         if(GetLastError()!=0)return;
+         if(GetLastError()!=0 || symbol=="" ||
+            (type!=ORDER_TYPE_BUY && type!=ORDER_TYPE_BUY_LIMIT && type!=ORDER_TYPE_BUY_STOP && type!=ORDER_TYPE_BUY_STOP_LIMIT &&
+             type!=ORDER_TYPE_SELL && type!=ORDER_TYPE_SELL_LIMIT && type!=ORDER_TYPE_SELL_STOP && type!=ORDER_TYPE_SELL_STOP_LIMIT))return;
          if(symbol!=request.symbol || magic!=request.magic || JournalBuyOrder(type)!=buy)continue;
          JournalConsiderIdea(JournalIdeaGet("o",t),idea,ambiguous);
       }
       ResetLastError();
+      if(!live.Complete(PositionsTotal(),OrdersTotal()))return;
+      for(int i=0;i<positions;i++)
+         if(PositionGetTicket(i)!=live.positions[i] ||
+            (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=live.identifiers[i])return;
+      for(int i=0;i<orders;i++)if(OrderGetTicket(i)!=live.orders[i])return;
       if(PositionsTotal()!=positions || OrdersTotal()!=orders || GetLastError()!=0)return;
    }
    if(idea=="" || ambiguous) idea="idea-"+JournalUInt(result.order>0?result.order:result.deal);
@@ -146,8 +154,8 @@ bool JournalDeal(const ulong ticket,string &data,long &ms)
 }
 bool JournalOrder(const ulong ticket,const bool active,string &data,long &ms)
 {
-   if(active && !OrderSelect(ticket)) return false;
    ResetLastError();
+   if(active && (!OrderSelect(ticket) || GetLastError()!=0)) return false;
    if(!active && (ulong)HistoryOrderGetInteger(ticket,ORDER_TICKET)!=ticket) return false;
    ms=active?OrderGetInteger(ORDER_TIME_SETUP_MSC):HistoryOrderGetInteger(ticket,ORDER_TIME_SETUP_MSC);
    ulong pos=(ulong)(active?OrderGetInteger(ORDER_POSITION_ID):HistoryOrderGetInteger(ticket,ORDER_POSITION_ID));
@@ -173,8 +181,8 @@ bool JournalOrder(const ulong ticket,const bool active,string &data,long &ms)
 }
 bool JournalPosition(const ulong ticket,ulong &identifier,string &data,long &ms)
 {
-   if(!PositionSelectByTicket(ticket)) return false;
    ResetLastError();
+   if(!PositionSelectByTicket(ticket) || GetLastError()!=0) return false;
    identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);ms=PositionGetInteger(POSITION_TIME_UPDATE_MSC);
    string symbol=PositionGetString(POSITION_SYMBOL),comment=PositionGetString(POSITION_COMMENT);
    bool buy=PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY;
