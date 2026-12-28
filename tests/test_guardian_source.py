@@ -15,8 +15,8 @@ class GuardianSourceTests(unittest.TestCase):
             self.assertIn('"' + name + '"', source)
         self.assertIn('if(!reliable) return "unknown";', source)
         self.assertIn('if(!stopValid) return "stop";', source)
-        self.assertIn('actual>=limit', source)
-        self.assertIn('projected>limit', source)
+        self.assertIn('facts[f].actual.Compare(limit)>=0', source)
+        self.assertIn('facts[f].projected.Compare(limit)>0', source)
         self.assertNotIn('OrderSend(', source)
         self.assertNotIn('WebRequest(', source)
 
@@ -161,7 +161,7 @@ class GuardianSourceTests(unittest.TestCase):
     def test_numeric_block_retains_limit_and_observed_evidence(self):
         rules=(MOD / 'GuardianRules.mqh').read_text()
         self.assertIn('GuardianEvaluateDetailed(',rules)
-        self.assertIn('observedLimit=limit;observedValue=projected;',rules)
+        self.assertIn('observedLimit=limit.Wire();observedValue=facts[f].projected.Wire();',rules)
         source=(MOD / 'GuardianOrders.mqh').read_text()
         self.assertIn('GuardianEvaluateDetailed(',source)
         self.assertIn('risk,limit,observed)',source)

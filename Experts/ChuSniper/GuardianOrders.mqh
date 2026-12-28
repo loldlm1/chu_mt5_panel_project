@@ -19,6 +19,9 @@ struct GuardianAttempt
    bool protectedMode,linked;
    GuardianLease lease;
    GuardianReservation reservation;
+   // Final checks use the exact reserved amount in this attempt. Persisted
+   // records are for reconciliation only and never authorize another send.
+   GuardianAmount reservedRisk;
 };
 string GuardianReservationPath()
 {
@@ -555,7 +558,7 @@ void GuardianRelease(GuardianAttempt &a)
 {
    if(a.lock!=INVALID_HANDLE){FileClose(a.lock);a.lock=INVALID_HANDLE;}
 }
-bool GuardianBlock(GuardianAttempt &a,const string reason,const double risk=-1,const double limit=-1,const double observed=-1)
+bool GuardianBlock(GuardianAttempt &a,const string reason,const double risk=-1,const string limit="null",const string observed="null")
 {
    string device=a.lease.device;
    // A refusal can precede lease loading, leaving a zeroed device member.
@@ -564,9 +567,9 @@ bool GuardianBlock(GuardianAttempt &a,const string reason,const double risk=-1,c
       GuardianDeferAudit(reason,device,a.lease.policy,"blocked",risk,limit,observed);
    csmPanelStatus="Guardian: "+reason;panelDirty=true;GuardianRelease(a);return false;
 }
-bool GuardianNewRisk(const MqlTradeRequest &request,double &risk,double &realized,double &equity)
+bool GuardianNewRisk(const MqlTradeRequest &request,GuardianRisk &candidate)
 {
-   risk=0;realized=0;equity=0;
+   double realized=0,equity=0;
    if(request.action==TRADE_ACTION_SLTP)
    {
       ResetLastError();
@@ -576,7 +579,7 @@ bool GuardianNewRisk(const MqlTradeRequest &request,double &risk,double &realize
       ResetLastError();
       bool buy=request.type==ORDER_TYPE_BUY;
       ulong identifier=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
-      double swap=PositionGetDouble(POSITION_SWAP),cost=0;
+      double swap=PositionGetDouble(POSITION_SWAP);
       if(!identifier || PositionGetString(POSITION_SYMBOL)!=request.symbol ||
          (ulong)PositionGetInteger(POSITION_MAGIC)!=request.magic ||
          PositionGetInteger(POSITION_TYPE)!=(buy?POSITION_TYPE_BUY:POSITION_TYPE_SELL) ||
@@ -586,12 +589,10 @@ bool GuardianNewRisk(const MqlTradeRequest &request,double &risk,double &realize
       MqlTick quote;
       if(!GuardianQuote(request.symbol,quote) || (buy?request.sl>=quote.bid:request.sl<=quote.ask) ||
          !GuardianMoneyRisk(request.symbol,buy,request.volume,request.price,request.sl,realized) ||
-         !GuardianMoneyRisk(request.symbol,buy,request.volume,buy?quote.bid:quote.ask,request.sl,equity) ||
-         !GuardianPositionFees(identifier,buy,request.volume,cost))return false;
-      realized+=MathMax(0,-swap);risk=MathMax(realized,equity)+cost;return MathIsValidNumber(risk);
+         !GuardianMoneyRisk(request.symbol,buy,request.volume,buy?quote.bid:quote.ask,request.sl,equity))return false;
+      return candidate.Set(realized,equity,swap) && GuardianPositionFees(identifier,buy,request.volume,candidate);
    }
-   if(!GuardianEntryRisk(request,risk))return false;
-   realized=risk;equity=risk;return true;
+   return GuardianEntryRisk(request,realized) && candidate.Set(realized,realized);
 }
 string GuardianRequestKey(const MqlTradeRequest &r)
 {
@@ -630,27 +631,30 @@ bool GuardianBegin(const MqlTradeRequest &request,GuardianAttempt &a,const ulong
    if(GuardianReadRecord(root+"last-request",last) && StringSplit(last,10,parts)==2 && parts[0]==key &&
       JournalParseUInt(parts[1],old) && now>=old && now-old<750)return GuardianBlock(a,"concurrent");
    GuardianExposure rows[],checkRows[];string first,second,idea;
-   double risk=0,realized=0,equity=0;
-   if(!GuardianNewRisk(request,risk,realized,equity))return GuardianBlock(a,"unknown");
+   GuardianRisk candidate={};
+   if(!GuardianNewRisk(request,candidate))return GuardianBlock(a,"unknown");
+   double risk=candidate.total.Value();
    if(!GuardianInventory(rows,first))return GuardianBlock(a,"unknown",risk);
    string id="g-"+JournalHash(a.lease.device+"|"+JournalUInt(a.lease.sequence)+"|"+JournalUInt(now)+"|"+key);
    if(StringLen(id)!=66 || !GuardianCandidateIdea(request,rows,id,replacement,idea))return GuardianBlock(a,"unknown",risk);
    ulong replaceOrder=request.action==TRADE_ACTION_MODIFY?request.order:replacement,replacePosition=request.action==TRADE_ACTION_SLTP?request.position:0;
    GuardianFact facts[];
-   if(!GuardianProject(a.lease,request,rows,idea,replaceOrder,replacePosition,risk,realized,equity,facts))return GuardianBlock(a,"unknown",risk);
-   double limit=-1,observed=-1;
+   if(!GuardianProject(a.lease,request,rows,idea,replaceOrder,replacePosition,candidate,facts))return GuardianBlock(a,"unknown",risk);
+   string limit="null",observed="null";
    string decision=GuardianEvaluateDetailed(a.lease.rules,facts,true,true,request.symbol,limit,observed);
    if(decision!="allowed")return GuardianBlock(a,decision,risk,limit,observed);
    // Fresh broker inventory and quote projection immediately before reserving.
    // A concurrent external broker action is not covered by the local mutex.
-   double freshRisk=0,freshRealized=0,freshEquity=0;
-   if(!GuardianInventory(checkRows,second) || first!=second || !GuardianNewRisk(request,freshRisk,freshRealized,freshEquity) ||
-      !GuardianProject(a.lease,request,checkRows,idea,replaceOrder,replacePosition,freshRisk,freshRealized,freshEquity,facts) ||
+   GuardianRisk fresh={};
+   if(!GuardianInventory(checkRows,second) || first!=second || !GuardianNewRisk(request,fresh) ||
+      !GuardianProject(a.lease,request,checkRows,idea,replaceOrder,replacePosition,fresh,facts) ||
       !GuardianLeaseFresh(a.lease,GetTickCount64(),(ulong)TimeGMT()))return GuardianBlock(a,"unknown",risk);
+   double freshRisk=fresh.total.Value();
    decision=GuardianEvaluateDetailed(a.lease.rules,facts,true,true,request.symbol,limit,observed);
    if(decision!="allowed")return GuardianBlock(a,decision,freshRisk,limit,observed);
    if(JournalDecimal(freshRisk)=="null" || JournalDecimal(request.volume)=="null" || JournalDecimal(request.price)=="null" ||
       JournalDecimal(request.sl)=="null" || JournalDecimal(request.tp)=="null")return GuardianBlock(a,"unknown");
+   a.reservedRisk=fresh.total;
    a.reservation.id=id;a.reservation.idea=idea;a.reservation.device=a.lease.device;a.reservation.policy=a.lease.policy;
    a.reservation.symbol=request.symbol;a.reservation.magic=request.magic;a.reservation.order=request.order;a.reservation.position=request.position;
    a.reservation.action=(int)request.action;a.reservation.type=(int)request.type;a.reservation.volume=request.volume;
@@ -750,10 +754,10 @@ bool GuardianReadyToSend(const MqlTradeRequest &request,GuardianAttempt &a,const
    // Leave the original record for recovery under the original identity.
    if(GuardianAccountRoot()=="")
    {csmPanelStatus="Guardian: bloqueado";panelDirty=true;GuardianRelease(a);return false;}
-   GuardianExposure rows[];string fingerprint;GuardianFact facts[];double risk=0,realized=0,equity=0;
+   GuardianExposure rows[];string fingerprint;GuardianFact facts[];GuardianRisk candidate={};
    bool valid=GuardianLeaseFresh(a.lease,GetTickCount64(),(ulong)TimeGMT()) &&
       TerminalInfoInteger(TERMINAL_CONNECTED) && GuardianInventory(rows,fingerprint) &&
-      GuardianNewRisk(request,risk,realized,equity) && risk<=a.reservation.risk;
+      GuardianNewRisk(request,candidate) && candidate.total.Compare(a.reservedRisk)<=0;
    ulong replaceOrder=request.action==TRADE_ACTION_MODIFY?request.order:(afterCancellation?0:replacement),replacePosition=request.action==TRADE_ACTION_SLTP?request.position:0;
    if(valid && replacement==0 && (request.action==TRADE_ACTION_DEAL || request.action==TRADE_ACTION_PENDING))
    {
@@ -770,8 +774,8 @@ bool GuardianReadyToSend(const MqlTradeRequest &request,GuardianAttempt &a,const
           (!rows[i].position || rows[i].identifier==a.reservation.positionIdentifier) && rows[i].idea==a.reservation.idea;break;}
       valid=found;
    }
-   string reason="unknown";double limit=-1,observed=-1;
-   if(valid && GuardianProject(a.lease,request,rows,a.reservation.idea,replaceOrder,replacePosition,risk,realized,equity,facts))
+   string reason="unknown",limit="null",observed="null";
+   if(valid && GuardianProject(a.lease,request,rows,a.reservation.idea,replaceOrder,replacePosition,candidate,facts))
       reason=GuardianEvaluateDetailed(a.lease.rules,facts,true,true,request.symbol,limit,observed);
    if(reason=="allowed" && GuardianLeaseFresh(a.lease,GetTickCount64(),(ulong)TimeGMT()))
    {
@@ -791,7 +795,7 @@ bool GuardianReadyToSend(const MqlTradeRequest &request,GuardianAttempt &a,const
       GuardianFinalizeReservation(a.reservation,"cancelled",reason);GuardianRelease(a);return false;
    }
    GuardianFinalizeReservation(a.reservation,"cancelled","reconciliation");
-   return GuardianBlock(a,reason=="allowed"?"expired":reason,risk,limit,observed);
+   return GuardianBlock(a,reason=="allowed"?"expired":reason,candidate.total.Value(),limit,observed);
 }
 bool GuardianPendingReduces(const string symbol,const bool buy,const double volume,const double oldEntry,const double oldSL,
                             const double newEntry,const double newSL)
@@ -853,10 +857,10 @@ void GuardianRecoverOnTimer(const ulong now)
 // Periodic, account-wide observations are distinct from projected entry facts.
 // A pending/uncertain reservation makes aggregate consumption unknown rather
 // than counting the same exposure twice. No trading or HTTP is performed here.
-string GuardianMetric(const string id,const string code,const string unit,const double value,const double limit)
+string GuardianMetric(const string id,const string code,const string unit,const string value,const string limit)
 {
    return "{\"id\":"+JournalQuote(id)+",\"code\":"+JournalQuote(code)+",\"unit\":"+JournalQuote(unit)+
-      ",\"observed\":"+(value<0?"null":JournalDecimal(value))+",\"limit\":"+(limit<0?"null":JournalDecimal(limit))+"}";
+      ",\"observed\":"+value+",\"limit\":"+limit+"}";
 }
 ulong guardianConsumptionAt=0;
 void GuardianPublishConsumption(const ulong now)
@@ -879,25 +883,32 @@ void GuardianPublishConsumption(const ulong now)
    GuardianExposure first[];string fingerprint;
    GuardianExposure rows[];string confirm;GuardianFact facts[];string rules[];
    MqlTradeRequest probe={};probe.action=TRADE_ACTION_SLTP;
+   GuardianRisk unchanged={};
    string path=GuardianReservationPath();
    bool reliable=path!="" && !FileIsExist(path) && !FileIsExist(path+".tmp") &&
       GuardianInventory(first,fingerprint) && GuardianArray(lease.rules,rules) &&
       GuardianInventory(rows,confirm) && fingerprint==confirm &&
-      GuardianProject(lease,probe,rows,"",0,0,0,0,0,facts);
-   double total=0,maxIdea=0,maxLots=0;bool groupsKnown=reliable;
-   if(reliable)
+      GuardianProject(lease,probe,rows,"",0,0,unchanged,facts);
+   GuardianAmount exposure={},largestRisk={},largestLots={};
+   GuardianGroup groups[];
+   bool groupsKnown=reliable;
+   for(int i=0;reliable && i<ArraySize(rows);i++)
    {
-      for(int i=0;i<ArraySize(rows);i++)
+      if(!exposure.AddAmount(rows[i].risk.total)){reliable=false;break;}
+      if(rows[i].idea==""){groupsKnown=false;continue;}
+      int j=0;
+      while(j<ArraySize(groups) && groups[j].idea!=rows[i].idea)j++;
+      if(j==ArraySize(groups))
       {
-         total+=rows[i].risk;
-         if(rows[i].idea==""){groupsKnown=false;continue;}
-         double risk=0,lots=0;
-         for(int j=0;j<ArraySize(rows);j++)if(rows[j].idea==rows[i].idea){risk+=rows[j].risk;lots+=rows[j].volume;}
-         maxIdea=MathMax(maxIdea,risk);maxLots=MathMax(maxLots,lots);
+         if(ArrayResize(groups,j+1,32)!=j+1){reliable=false;break;}
+         ZeroMemory(groups[j]);groups[j].idea=rows[i].idea;
       }
+      if(!groups[j].Add(rows[i].risk.total,rows[i].volume)){reliable=false;break;}
+      largestRisk.Raise(groups[j].risk);largestLots.Raise(groups[j].lots);
    }
-   bool unknown=!reliable || JournalDecimal(total)=="null";
-   string metrics="["+GuardianMetric("account-exposure","account_risk","account_currency",unknown?-1:total,-1);
+   string total=reliable?exposure.Wire():"null";
+   bool unknown=total=="null";
+   string metrics="["+GuardianMetric("account-exposure","account_risk","account_currency",total,"null");
    if(reliable && ArraySize(rules)<=127)
    {
       for(int i=0;i<ArraySize(rules);i++)
@@ -905,30 +916,28 @@ void GuardianPublishConsumption(const ulong now)
          string rule=rules[i],code=JournalPlain(JournalField(rule,"code")),id=facts[i].id;
          bool counts=code=="ideas" || code=="stops",lots=code=="idea_lots";
          if(code!="idea_risk" && code!="account_risk" && code!="daily_loss" && code!="total_loss" && !counts && !lots)continue;
-         double value=-1,limit=-1,raw=0,reference=0;
-         if(code=="account_risk")value=total;
-         else if(code=="idea_risk" && groupsKnown)value=maxIdea;
-         else if(lots && groupsKnown)value=maxLots;
+         GuardianAmount value={},limit={};
+         bool known=true;
+         if(code=="account_risk")value=exposure;
+         else if(code=="idea_risk" && groupsKnown)value=largestRisk;
+         else if(lots && groupsKnown)value=largestLots;
          else if(code=="ideas" && facts[i].projectedKnown)value=facts[i].projected;
          else if(facts[i].actualKnown)value=facts[i].actual;
-         if(GuardianDecimal(JournalField(rule,"limit"),raw) && raw>0)
-         {
-            if(JournalPlain(JournalField(rule,"unit"))!="percent")limit=raw;
-            else if(JournalPlain(JournalField(rule,"reference"))=="fixed" && GuardianDecimal(JournalField(rule,"reference_amount"),reference))limit=raw*reference/100;
-            else if(JournalPlain(JournalField(rule,"reference"))=="day_balance" && facts[i].referenceKnown)limit=raw*facts[i].reference/100;
-         }
-         if(value<0 || limit<0 || JournalDecimal(value)=="null" || JournalDecimal(limit)=="null")unknown=true;
-         metrics+=","+GuardianMetric(id,code,counts?"count":lots?"lots":"account_currency",value,limit);
+         else known=false;
+         string measured=known?value.Wire():"null";
+         string cap=GuardianLimit(rule,facts[i],limit)?limit.Wire():"null";
+         if(measured=="null" || cap=="null")unknown=true;
+         metrics+=","+GuardianMetric(id,code,counts?"count":lots?"lots":"account_currency",measured,cap);
          // Report observed aggregate excess, not an attribution to a specific external trade.
-         if(value>=0 && limit>0 && value>limit && JournalDecimal(value)!="null" && JournalDecimal(limit)!="null")
-            if(!GuardianAppend(lease.device,lease.policy,"violation",code,"","","",0,-1,limit,value))
+         if(measured!="null" && cap!="null" && value.Compare(limit)>0)
+            if(!GuardianAppend(lease.device,lease.policy,"violation",code,"","","",0,-1,cap,measured))
             {GuardianDeferAudit("storage",lease.device,lease.policy);FileClose(lock);return;}
       }
    }
    else unknown=true;
    metrics+="]";
    if(GuardianLeaseFresh(lease,GetTickCount64(),(ulong)TimeGMT()) &&
-      !GuardianAppend(lease.device,lease.policy,"observation",unknown?"unknown":"allowed","","","",0,-1,-1,-1,lease.sequence,metrics))
+      !GuardianAppend(lease.device,lease.policy,"observation",unknown?"unknown":"allowed","","","",0,-1,"null","null",lease.sequence,metrics))
       GuardianDeferAudit("storage",lease.device,lease.policy);
    FileClose(lock);
 }

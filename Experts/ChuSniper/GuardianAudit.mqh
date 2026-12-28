@@ -132,7 +132,7 @@ bool GuardianAnchorHistory(const string root,const ulong now)
 int GuardianResumeExternal(const string root,const string &names[]);
 bool GuardianStoreEvent(const string device,const ulong policy,const string kind,const string reason,
                         const string reservation,const string state,const string idea,const ulong ticket,
-                        const double risk,const double limit,const double observed,const ulong leaseSequence,
+                        const double risk,const string limit,const string observed,const ulong leaseSequence,
                         const string metrics,const string occurred,const string observationKey,int &budget)
 {
    string root=GuardianDeviceRoot(device),names[];
@@ -178,7 +178,7 @@ bool GuardianStoreEvent(const string device,const ulong policy,const string kind
       ",\"policy_version\":"+(policy>0?JournalUInt(policy):"null")+",\"kind\":"+JournalQuote(kind)+",\"reason\":"+JournalQuote(reason)+
       ",\"reservation_id\":"+(reservation==""?"null":JournalQuote(reservation))+",\"reservation_state\":"+(state==""?"null":JournalQuote(state))+
       ",\"idea_id\":"+(idea==""?"null":JournalQuote(idea))+",\"ticket\":"+JournalTicket(ticket)+",\"risk\":"+(risk<0?"null":JournalDecimal(risk))+
-      ",\"limit\":"+(limit<0?"null":JournalDecimal(limit))+",\"observed\":"+(observed<0?"null":JournalDecimal(observed));
+      ",\"limit\":"+limit+",\"observed\":"+observed;
    if(kind=="observation")event+=",\"lease_sequence\":"+JournalUInt(leaseSequence)+",\"metrics\":"+metrics;
    event+="}";
    string body="{\"protocol\":1,\"events\":["+event+"]}";
@@ -204,7 +204,7 @@ bool GuardianStoreEvent(const string device,const ulong policy,const string kind
 }
 bool GuardianAppend(const string device,const ulong policy,const string kind,const string reason,
                     const string reservation="",const string state="",const string idea="",const ulong ticket=0,const double risk=-1,
-                    const double limit=-1,const double observed=-1,const ulong leaseSequence=0,const string metrics="",const string occurred="")
+                    const string limit="null",const string observed="null",const ulong leaseSequence=0,const string metrics="",const string occurred="")
 {
    int unused=0;
    return GuardianStoreEvent(device,policy,kind,reason,reservation,state,idea,ticket,risk,limit,observed,
@@ -218,11 +218,12 @@ struct GuardianDeferredAudit
 {
    string device,account,kind,reason,occurred;
    ulong policy;
-   double risk,limit,observed;
+   double risk;
+   string limit,observed;
 };
 GuardianDeferredAudit guardianDeferred[];
 void GuardianDeferAudit(const string reason,const string device,const ulong policy,const string kind="discrepancy",
-                        const double risk=-1,const double limit=-1,const double observed=-1)
+                        const double risk=-1,const string limit="null",const string observed="null")
 {
    Print("Guardian: audit pending: ",kind," / ",reason);
    string identity=GuardianIdentity(),occurred=JournalIso((long)TimeGMT()*1000);
@@ -267,7 +268,7 @@ bool GuardianObservationStorageFailure(const GuardianLease &lease)
    GuardianInvalidate();return false;
 }
 bool GuardianObserveOnce(const GuardianLease &lease,const string key,const string kind,const string reason,
-                         const ulong ticket,int &budget,const double limit=-1,const double observed=-1)
+                         const ulong ticket,int &budget,const string limit="null",const string observed="null")
 {
    string root=GuardianDeviceRoot(lease.device),marker=root+"seen-"+JournalHash(key);
    if(root=="" || StringLen(marker)<65)return GuardianObservationStorageFailure(lease);
@@ -319,10 +320,14 @@ bool GuardianObserveEntryRules(const GuardianLease &lease,const ulong ticket,con
       }
       if(code=="window" && JournalField(rule,"satisfied")=="false")
          if(!GuardianObserveOnce(lease,key+"-"+id,"violation","window",ticket,budget))return false;
-      double limit=0;
-      if(code=="lotage" && !volumeKnown)complete=false;
-      if(code=="lotage" && volumeKnown && GuardianDecimal(JournalField(rule,"limit"),limit) && limit>0 && volume>limit)
-         if(!GuardianObserveOnce(lease,key+"-"+id,"violation","lotage",ticket,budget,limit,volume))return false;
+      if(code=="lotage")
+      {
+         GuardianAmount limit={},lots={};
+         if(!volumeKnown || !lots.Add(volume) || !GuardianExact(JournalField(rule,"limit"),limit) || !limit.Positive())
+            complete=false;
+         else if(lots.Compare(limit)>0 &&
+            !GuardianObserveOnce(lease,key+"-"+id,"violation","lotage",ticket,budget,limit.Wire(),lots.Wire()))return false;
+      }
    }
    return complete;
 }

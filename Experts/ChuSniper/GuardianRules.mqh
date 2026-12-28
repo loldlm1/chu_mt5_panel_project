@@ -1,12 +1,13 @@
 #ifndef CSM_GUARDIAN_RULES
 #define CSM_GUARDIAN_RULES
 #include "JournalWire.mqh"
+#include "GuardianAmount.mqh"
 // Pure v1 decision over observed projections. This module never executes or queries the broker.
 struct GuardianFact
 {
    string id;
    bool actualKnown,projectedKnown,referenceKnown,reviewKnown,reviewSatisfied;
-   double actual,projected,reference;
+   GuardianAmount actual,projected,reference;
 };
 // Split complete JSON array elements, retaining nested arrays/objects and strings.
 // A malformed array is not an empty rule set.
@@ -55,8 +56,39 @@ bool GuardianDecimal(const string json,double &value)
    if(whole<1 || whole>12 || frac>8 || (dot && frac==0)) return false;
    value=StringToDouble(s);return MathIsValidNumber(value) && value>=0;
 }
-bool GuardianKnown(const bool known,const double number)
-{return known && MathIsValidNumber(number) && number>=0;}
+// Keep all 12 + 8 digits of a validated v1 limit even when two adjacent
+// decimal values would map to the same double.
+bool GuardianExact(const string json,GuardianAmount &amount)
+{
+   double checked=0;
+   if(!GuardianDecimal(json,checked))return false;
+   ZeroMemory(amount);
+   string text=JournalPlain(json);
+   int point=StringFind(text,".");
+   amount.whole=StringToInteger(point<0?text:StringSubstr(text,0,point));
+   amount.fraction=point<0?0:StringToInteger(StringSubstr(StringSubstr(text,point+1)+"00000000",0,8))*10000000000;
+   return true;
+}
+bool GuardianLimit(const string rule,const GuardianFact &fact,GuardianAmount &limit)
+{
+   if(!GuardianExact(JournalField(rule,"limit"),limit) || !limit.Positive())return false;
+   if(JournalPlain(JournalField(rule,"unit"))!="percent")return true;
+   if(limit.whole>100 || (limit.whole==100 && limit.fraction>0))return false;
+   GuardianAmount reference={};
+   string basis=JournalPlain(JournalField(rule,"reference"));
+   if(basis=="fixed")
+   {
+      if(!GuardianExact(JournalField(rule,"reference_amount"),reference))return false;
+   }
+   else if(basis=="day_balance" && fact.referenceKnown)reference=fact.reference;
+   else return false;
+   if(!reference.Positive() || reference.whole>=1000000000000)return false;
+
+   // One hundred percent in the grant's eight-place units is 10^10.
+   long rate=limit.whole*100000000+limit.fraction/10000000000;
+   limit=reference;
+   return limit.Scale(rate,10000000000);
+}
 int GuardianFindFact(const string id,const GuardianFact &facts[])
 {
    int found=-1;
@@ -64,9 +96,9 @@ int GuardianFindFact(const string id,const GuardianFact &facts[])
    return found;
 }
 string GuardianEvaluateDetailed(const string json,const GuardianFact &facts[],const bool reliable,const bool stopValid,const string symbol,
-                               double &observedLimit,double &observedValue)
+                               string &observedLimit,string &observedValue)
 {
-   observedLimit=-1;observedValue=-1;
+   observedLimit="null";observedValue="null";
    if(!reliable) return "unknown";
    if(!stopValid) return "stop";
    string rules[],seen="|";
@@ -100,21 +132,11 @@ string GuardianEvaluateDetailed(const string json,const GuardianFact &facts[],co
       if(code!="idea_risk" && code!="account_risk" && code!="daily_loss" && code!="total_loss" && code!="ideas" &&
          code!="stops" && code!="lotage" && code!="idea_lots")return "unknown";
       if(f<0)return "unknown";
-      double limit=0,reference=0,actual=facts[f].actual,projected=facts[f].projected;
-      if(!GuardianDecimal(JournalField(rule,"limit"),limit) || limit<=0)return "unknown";
+      GuardianAmount limit={};
+      if(!GuardianLimit(rule,facts[f],limit))return "unknown";
       string unit=JournalPlain(JournalField(rule,"unit"));
       bool count=code=="ideas" || code=="stops",lots=code=="lotage" || code=="idea_lots";
       if(count ? unit!="count" : lots ? unit!="lots" : (unit!="percent" && unit!="account_currency"))return "unknown";
-      if(unit=="percent")
-      {
-         string basis=JournalPlain(JournalField(rule,"reference"));
-         if(basis=="fixed") {if(!GuardianDecimal(JournalField(rule,"reference_amount"),reference))return "unknown";}
-         else if(basis=="day_balance" && GuardianKnown(facts[f].referenceKnown,facts[f].reference))reference=facts[f].reference;
-         else return "unknown";
-         if(reference<=0 || limit>100)return "unknown";
-         limit=limit*reference/100;
-      }
-      if(!MathIsValidNumber(limit) || limit<=0)return "unknown";
       bool loss=code=="daily_loss" || code=="total_loss";
       if(loss)
       {
@@ -123,18 +145,20 @@ string GuardianEvaluateDetailed(const string json,const GuardianFact &facts[],co
       }
       if(loss || code=="stops")
       {
-         if(!GuardianKnown(facts[f].actualKnown,actual))return "unknown";
-         if(actual>=limit){observedLimit=limit;observedValue=actual;return code;}
+         if(!facts[f].actualKnown || facts[f].actual.whole<0)return "unknown";
+         if(facts[f].actual.Compare(limit)>=0)
+         {observedLimit=limit.Wire();observedValue=facts[f].actual.Wire();return code;}
       }
       if(code=="stops")continue;
-      if(!GuardianKnown(facts[f].projectedKnown,projected))return "unknown";
-      if(projected>limit){observedLimit=limit;observedValue=projected;return code;}
+      if(!facts[f].projectedKnown || facts[f].projected.whole<0)return "unknown";
+      if(facts[f].projected.Compare(limit)>0)
+      {observedLimit=limit.Wire();observedValue=facts[f].projected.Wire();return code;}
    }
    return "allowed";
 }
 string GuardianEvaluate(const string json,const GuardianFact &facts[],const bool reliable,const bool stopValid,const string symbol)
 {
-   double limit=-1,observed=-1;
+   string limit,observed;
    return GuardianEvaluateDetailed(json,facts,reliable,stopValid,symbol,limit,observed);
 }
 #endif

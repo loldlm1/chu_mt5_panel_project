@@ -710,7 +710,7 @@ void CheckLiveInventory(const int direction)
       GuardianExposure rows[];string fingerprint;
       bool known=GuardianInventory(rows,fingerprint);
       bool ok=i==0?known && ArraySize(rows)==4 && rows[0].ticket==rows[2].ticket &&
-         MathAbs(rows[3].risk-1.20)<1e-10:!known;
+         MathAbs(rows[3].risk.total.Value()-1.20)<1e-10:!known;
       if(!ok)exitFailures++;
       Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ","account inventory case ",i);
    }
@@ -975,7 +975,7 @@ void CheckReducedPosition(const int direction)
    GuardianExposure inventory[];string fingerprint;
    bool unknown=!GuardianInventory(inventory,fingerprint);
    lateEntry=false;
-   ok=unknown && GuardianInventory(inventory,fingerprint) && ArraySize(inventory)==1 && inventory[0].risk==5;
+   ok=unknown && GuardianInventory(inventory,fingerprint) && ArraySize(inventory)==1 && inventory[0].risk.total.Value()==5;
    if(!ok)exitFailures++;
    Print(ok?"PASS ":"FAIL ",direction>0?"BUY ":"SELL ","Guardian waits for complete opening charges after exit");
    for(int missing=0;missing<2;missing++)

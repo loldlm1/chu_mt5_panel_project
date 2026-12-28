@@ -24,9 +24,10 @@ This is a single-context MQL5 project. Follow the [domain guide](docs/agents/dom
 
 ## Work and verification
 
-- Use a review branch and PR. For an approved Story, use one integration branch and one draft PR through QA corrections. Keep it in draft until required checks and independent Standards and Spec reviews pass on the same revision.
+- Use a review branch and PR. For an approved Story, use one integration branch and one draft PR through QA corrections. Keep it in draft until required checks pass, required reviews are complete and all actionable findings are resolved.
+- For new work, use the installed Codex workflow at `$CODEX_HOME/workflow/execute.md` (default `$HOME/.codex/workflow/execute.md`). “Review and one PR” and “Verification ownership and cadence” are the sole authority for independent Standards and Spec reviews, corrections, evidence-based reassessment and the final suite.
 - Check prose directly. For behavior changes, use Matt TDD and record RED and GREEN. Follow the [local checks](README.md#local-checks) and [QA handoff](docs/ROADMAP.md).
-- EA acceptance requires a zero-error MetaEditor build and manual behavior checks. Record warnings and mark missing evidence **NOT RUN**. If MetaEditor is unavailable, report the exact blocker and request the user's compilation log. Static checks cannot establish runtime behavior.
+- EA acceptance requires a zero-error MetaEditor build and the manual behavior checks required by the approved scope. Record warnings and mark missing evidence **NOT RUN**. If MetaEditor is unavailable, report the exact blocker and request the user's compilation log. Static checks cannot establish runtime behavior.
 - Require user acceptance and explicit authorization to squash into `main`. Verify the approved revision before merging and the result afterward. Release, Market publication and deployment each require separate approval.
 
 ## Versioning

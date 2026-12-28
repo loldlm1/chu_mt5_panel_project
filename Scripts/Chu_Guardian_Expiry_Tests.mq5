@@ -357,6 +357,7 @@ void CheckGate(const string label,const bool protect,const ulong expiry,
    a.lease.issuedTick=GetTickCount64();a.lease.issuedWall=(ulong)FixtureNow();
    a.reservation.state="prepared";a.reservation.device=testDevice;a.reservation.policy=1;
    a.reservation.id="synthetic-reservation";
+   a.reservedRisk.whole=1000000;
    a.reservation.risk=1000000;a.reservation.symbol=_Symbol;a.reservation.stop=candidate.sl;
    a.reservation.price=candidate.price;a.reservation.volume=candidate.volume;
    // On a flat account a new entry gets the reservation ID as its idea.

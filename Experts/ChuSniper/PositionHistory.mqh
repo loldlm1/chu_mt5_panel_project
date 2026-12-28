@@ -1,5 +1,6 @@
 #ifndef CSM_POSITION_HISTORY
 #define CSM_POSITION_HISTORY
+#include "GuardianAmount.mqh"
 // Keep low bits through split fills, including credits offsetting charges.
 struct CompensatedSum
 {
@@ -61,9 +62,10 @@ struct PositionVolumeBalance
 enum OpeningFeePolicy { NET_OPENING_FEES, OPENING_CHARGES_ONLY };
 // In a hedging account an opening fill can be missing even if the
 // visible entries cover the current volume. Account for every exit first.
-bool OpeningCostFromSelection(const ulong identifier,const bool buy,const double live,double &cost,
-                             const OpeningFeePolicy policy=NET_OPENING_FEES,const int maxDeals=INT_MAX)
+bool ReadOpeningCosts(const ulong identifier,const bool buy,const double live,double &cost,GuardianAmount &charges,
+                      const OpeningFeePolicy policy,const int maxDeals)
 {
+   ZeroMemory(charges);
    if(!identifier || !MathIsValidNumber(live) || live<=0)return false;
    ResetLastError();
    int count=HistoryDealsTotal();
@@ -71,6 +73,7 @@ bool OpeningCostFromSelection(const ulong identifier,const bool buy,const double
    BrokerTickets selected;
    PositionVolumeBalance balance={};
    CompensatedSum fees={};
+   GuardianAmount openingLots={};
    for(int i=0;i<count;i++)
    {
       ulong deal=HistoryDealGetTicket(i);
@@ -87,18 +90,40 @@ bool OpeningCostFromSelection(const ulong identifier,const bool buy,const double
          !HistoryDealGetDouble(deal,DEAL_FEE,fee) || !MathIsValidNumber(commission) || !MathIsValidNumber(fee))return false;
       // Credits offset charges in net profit, never in the risk budget.
       if(policy==OPENING_CHARGES_ONLY)
-      {fees.Add(MathMax(0,-commission));fees.Add(MathMax(0,-fee));}
+      {
+         if(!openingLots.Add(volume) || !charges.Add(MathMax(0,-commission)) || !charges.Add(MathMax(0,-fee)))return false;
+      }
       else{fees.Add(commission);fees.Add(fee);}
    }
    if(HistoryDealsTotal()!=count || GetLastError()!=0 || !selected.Distinct() || !balance.Matches(live))return false;
+   if(policy==OPENING_CHARGES_ONLY)
+   {
+      GuardianAmount remaining={};
+      if(!remaining.Add(live))return false;
+      if(remaining.Compare(openingLots)==0 || !charges.Positive())return true;
+      if(remaining.Compare(openingLots)>0)return false;
+      // Use the shortest common decimal scale of the verified volumes.
+      long scale=1,divisor=GUARDIAN_SCALE;
+      while(openingLots.fraction%divisor!=0 || remaining.fraction%divisor!=0)
+      {scale*=10;divisor/=10;}
+      if(openingLots.whole>(LONG_MAX-openingLots.fraction/divisor)/scale)return false;
+      long part=remaining.whole*scale+remaining.fraction/divisor;
+      long basis=openingLots.whole*scale+openingLots.fraction/divisor;
+      long common=GuardianCommonFactor(part,basis);
+      return common>0 && charges.Scale(part/common,basis/common);
+   }
    cost=fees.Value()*(live/balance.entered.Value());
    return MathIsValidNumber(cost);
 }
-bool OpeningCostForRemainder(const ulong identifier,const bool buy,const double live,double &cost,
-                             const OpeningFeePolicy policy=NET_OPENING_FEES,const int maxDeals=INT_MAX)
+bool OpeningCostFromSelection(const ulong identifier,const bool buy,const double live,double &cost)
+{
+   GuardianAmount unused={};
+   return ReadOpeningCosts(identifier,buy,live,cost,unused,NET_OPENING_FEES,INT_MAX);
+}
+bool OpeningCostForRemainder(const ulong identifier,const bool buy,const double live,double &cost)
 {
    ResetLastError();
    return identifier && HistorySelectByPosition(identifier) && GetLastError()==0 &&
-      OpeningCostFromSelection(identifier,buy,live,cost,policy,maxDeals);
+      OpeningCostFromSelection(identifier,buy,live,cost);
 }
 #endif
