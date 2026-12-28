@@ -57,8 +57,13 @@ bool FixtureTick(const string symbol,MqlTick &quote)
 // One synthetic holding keeps the projection active during a header drag.
 // The real flat-account guard runs outside these aliases.
 bool fixtureHolding=false;
+long fixtureIdentifier=501;
+ulong fixtureHistoryIdentifier=0;
 int FixturePositions(){return fixtureHolding?1:0;}
-ulong FixtureTicket(const int index){return index==0?1:0;}
+ulong FixtureTicket(const int index){return fixtureHolding && index==0?1:0;}
+bool FixtureSelectHolding(const ulong ticket){return fixtureHolding && ticket==1;}
+// Never consult terminal history for the synthetic identifier.
+bool FixturePositionHistory(const ulong identifier){fixtureHistoryIdentifier=identifier;return false;}
 string FixtureSymbol(const ENUM_POSITION_PROPERTY_STRING key){return key==POSITION_SYMBOL?_Symbol:"";}
 double FixtureAmount(const ENUM_POSITION_PROPERTY_DOUBLE key)
 {return key==POSITION_VOLUME?0.01:key==POSITION_PRICE_OPEN?100:0;}
@@ -94,6 +99,8 @@ bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const
 #define _Digits fixtureDigits
 #define PositionsTotal FixturePositions
 #define PositionGetTicket FixtureTicket
+#define PositionSelectByTicket FixtureSelectHolding
+#define HistorySelectByPosition FixturePositionHistory
 #define PositionGetString FixtureSymbol
 #define PositionGetInteger FixturePositionValue
 #define PositionGetDouble FixtureAmount
@@ -115,6 +122,8 @@ bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const
 #undef SymbolInfoTick
 #undef PositionsTotal
 #undef PositionGetTicket
+#undef PositionSelectByTicket
+#undef HistorySelectByPosition
 #undef PositionGetString
 #undef PositionGetInteger
 #undef PositionGetDouble
@@ -127,7 +136,10 @@ bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const
 #undef GuardianAccountRoot
 
 long FixturePositionValue(const ENUM_POSITION_PROPERTY_INTEGER key)
-{return key==POSITION_MAGIC?(long)Magic:POSITION_TYPE_BUY;}
+{
+   if(key==POSITION_IDENTIFIER)return fixtureIdentifier;
+   return key==POSITION_MAGIC?(long)Magic:POSITION_TYPE_BUY;
+}
 int statusFailures=0;
 void Check(const bool matched,const string label)
 {
@@ -442,8 +454,16 @@ void CheckProjectionDrag()
    ResetPanelOperationalState();fixtureWidth=1000;fixtureHeight=472;
    RenderPanel();DragControl("title",62,4);
    fixtureHolding=true;breakEvenShown=true;breakEvenPrice=100;
+   fixtureIdentifier=0;fixtureHistoryIdentifier=0;
    RenderPanel();
-   Check(StringFind(PanelInputText("scopeinfo"),"Flotante sin verificar")>=0 &&
+   Check(breakEvenShown && fixtureHistoryIdentifier==0 &&
+         StringFind(PanelInputText("scopeinfo"),"Alcance y flotante sin verificar")>=0 &&
+         StringFind(PanelInputText("beinfo"),"estimacion no disponible")>=0,
+         "unidentified holding keeps manual BE without a verified scope");
+   fixtureIdentifier=501;
+   RenderPanel();
+   Check(breakEvenShown && fixtureHistoryIdentifier==501 &&
+         StringFind(PanelInputText("scopeinfo"),"1 posiciones | Flotante sin verificar")>=0 &&
          StringFind(PanelInputText("beinfo"),"estimacion no disponible")>=0,
          "unavailable opening costs suppress floating and restored BE estimates");
    chartLineDragging=true;chartDragKey="BE";
