@@ -239,8 +239,15 @@ bool ReadPanelDecimal(const string key,double &value)
    string caption=PanelInputText(key),raw=PanelInputRaw(key);
    double precise=0;
    if(raw!="" && ParseNonnegativePanelDecimal(raw,precise) && caption==PanelDecimalText(precise))
-   {value=precise;return true;}
-   return ParseNonnegativePanelDecimal(caption,value);
+      value=precise;
+   else if(!ParseNonnegativePanelDecimal(caption,value)) return false;
+   if(key!="riskval" || riskMode!=2) return true;
+   // ENDEDIT commits 16 fractional places before either sizing path runs.
+   double saved=StringToDouble(DoubleToString(value,16));
+   // Compare the caption to the original too. Two successive roundings can
+   // each be within tolerance yet together turn an off-step lot into a valid one.
+   return SameBrokerVolume(value,saved) &&
+          SameBrokerVolume(value,StringToDouble(PanelDecimalText(saved)));
 }
 double PanelInputNumber(string k)
 {

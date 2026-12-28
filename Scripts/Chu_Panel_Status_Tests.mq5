@@ -211,10 +211,28 @@ void EditField(const string key,const string text)
    long x=0;double y=0;
    PanelFixtureEvent(CHARTEVENT_OBJECT_ENDEDIT,x,y,name);
 }
+void CheckRejectedLot(const string text)
+{
+   string field=PanelObjectName("riskval");
+   EditField("riskval","0.015");
+   EditField("riskval",text);
+   Check(PanelInputText("riskval")=="0.015" && PanelInputNumber("riskval")==0.015 &&
+         ObjectGetInteger(0,field,OBJPROP_BORDER_COLOR)==highlightColor &&
+         StringFind(ObjectGetString(0,field,OBJPROP_TOOLTIP),"invalido")>=0,
+         "unrepresentable fixed lot rejected "+text);
+   EditField("riskval","0.01");
+   Check(PanelInputText("riskval")=="0.01" && PanelInputNumber("riskval")==0.01 &&
+         ObjectGetInteger(0,field,OBJPROP_BORDER_COLOR)==PanelAccent(CSM_PANEL_NAVY) &&
+         StringFind(ObjectGetString(0,field,OBJPROP_TOOLTIP),"invalido")<0,
+         "valid fixed lot corrects "+text);
+}
 void CheckNumericFields()
 {
    csmPanelStatus="";
    riskMode=2;
+   CheckRejectedLot("0.00999999999999996");
+   CheckRejectedLot("0,01000000000000004");
+   CheckRejectedLot("0.11000000000000014");
    EditField("riskval","0.015");
    Check(PanelInputText("riskval")=="0.015" && PanelInputNumber("riskval")==0.015,
          "off-step lot is never shown as a different lot");
