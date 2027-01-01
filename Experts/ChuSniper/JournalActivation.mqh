@@ -10,6 +10,14 @@
 #define JOURNAL_DEVICE_REVOKED "dispositivo revocado"
 #define JOURNAL_FULL "5/5 | desconecta en Journal > MT5"
 #define JOURNAL_PAUSED "pausa | reconecta en Journal > MT5"
+#define JOURNAL_RECONNECT "reconectando"
+#define JOURNAL_UPDATE "actualiza Manager"
+#define JOURNAL_IDENTITY "revisa cuenta y moneda"
+#define JOURNAL_NEW_CODE "genera otro codigo"
+#define JOURNAL_MISSING_CODE "falta codigo"
+#define JOURNAL_PAIRING "vinculando"
+#define JOURNAL_WAITING "esperando conexion"
+#define JOURNAL_LICENSE "revisa licencia"
 string journalPending="",journalPendingHash="",journalPendingAccount="";
 string journalAccount="",journalAccessHint="";
 bool journalResumePending=false,journalActivated=false;
@@ -103,7 +111,7 @@ string JournalRefusalHint(const int code,const string reply)
    if(code==401 && detail=="account_archived")return JOURNAL_ARCHIVED;
    if(code==401 && detail=="device_revoked")return JOURNAL_DEVICE_REVOKED;
    if(code==409 && detail=="invalid_history_start")return JOURNAL_HISTORY_DATE;
-   return code==403?"revisa licencia":"";
+   return code==403?JOURNAL_LICENSE:"";
 }
 bool JournalCredentialRefused(const int code,const ulong now,const string reply)
 {
@@ -113,11 +121,11 @@ bool JournalCredentialRefused(const int code,const ulong now,const string reply)
    if(code==412 || code==423 || code==429)
    {
       // Keep immutable sync and audit packets. Resume via the existing bearer.
-      journalAccessHint=code==429?JOURNAL_FULL:code==423?JOURNAL_PAUSED:"reconectando";
+      journalAccessHint=code==429?JOURNAL_FULL:code==423?JOURNAL_PAUSED:JOURNAL_RECONNECT;
       journalNextHttp=now+(code==412?1000:15000);
       return true;
    }
-   journalAccessHint=code==426?"actualiza Manager":JournalRefusalHint(code,reply);
+   journalAccessHint=code==426?JOURNAL_UPDATE:JournalRefusalHint(code,reply);
    JournalFailure(now,"transport");
    return true;
 }
@@ -130,14 +138,14 @@ bool JournalActivationFailure(const int status,const ulong now,const string repl
 {
    string hint=JournalRefusalHint(status,reply);
    if(pairing && hint==JOURNAL_ARCHIVED)hint=JOURNAL_ARCHIVED_PAIR;
-   journalAccessHint=hint!=""?hint:status==426?"actualiza Manager":
-      status==409?"revisa cuenta y moneda":status==401 || status==422?"genera otro codigo":"revisa WebRequest";
+   journalAccessHint=hint!=""?hint:status==426?JOURNAL_UPDATE:
+      status==409?JOURNAL_IDENTITY:status==401 || status==422?JOURNAL_NEW_CODE:"revisa WebRequest";
    JournalFailure(now,"transport");return false;
 }
 bool JournalStartActivation(const ulong now)
 {
    if(!JournalTokenValid(JournalPairingCode))
-   {if(!journalRevoked)journalAccessHint="falta codigo";return false;}
+   {if(!journalRevoked)journalAccessHint=JOURNAL_MISSING_CODE;return false;}
    string hash=JournalHash(JournalPairingCode);
    if(hash=="" || hash==journalCodeHash)return false;
    string body=JournalTerminalBody(JournalPairingCode),reply;
@@ -152,7 +160,7 @@ bool JournalStartActivation(const ulong now)
    if(digest=="" || !JournalWriteText(journalRoot+"activation",digest+"\n"+record))
    {journalStorageFailed=true;return false;}
    journalPending=token;journalPendingHash=hash;journalPendingAccount=account;
-   journalResumePending=false;journalAccessHint="vinculando";JournalSuccess(now);return true;
+   journalResumePending=false;journalAccessHint=JOURNAL_PAIRING;JournalSuccess(now);return true;
 }
 bool JournalPair(const ulong now)
 {
@@ -185,7 +193,7 @@ bool JournalPair(const ulong now)
    journalPending=journalPendingHash=journalPendingAccount="";
    journalRevoked=false;journalRejected=false;journalAuditIncomplete=false;journalError="";journalWindowStart=0;journalLivePhase=0;
    journalHeartbeatAt=0;journalSnapshotAt=0;journalLiveAt=0;journalAuditAt=0;
-   journalSession=session;journalActivated=true;journalAccessHint="esperando conexion";
+   journalSession=session;journalActivated=true;journalAccessHint=JOURNAL_WAITING;
    JournalSuccess(now);Print("Journal: device paired; clear pairing code from EA inputs");return true;
 }
 bool JournalResume(const ulong now)
@@ -198,7 +206,7 @@ bool JournalResume(const ulong now)
       JournalPlain(JournalField(reply,"device_id"))!=journalDevice)
       return JournalActivationFailure(status,now,reply);
    journalAccount=JournalPlain(JournalField(reply,"account_id"));
-   journalSession=session;journalActivated=true;journalHeartbeatAt=0;journalAccessHint="esperando conexion";
+   journalSession=session;journalActivated=true;journalHeartbeatAt=0;journalAccessHint=JOURNAL_WAITING;
    JournalSuccess(now);return true;
 }
 #endif

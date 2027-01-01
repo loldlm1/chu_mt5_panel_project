@@ -623,16 +623,19 @@ void CheckHeartbeatRecovery()
    journalActivated=true;heartbeatReply=200;
    ArrayResize(journalQueueFiles,1);journalQueueFiles[0]="synthetic.packet";
    JournalHeartbeat(0);RenderPanel();
-   Check(StringFind(PanelInputText("journal"),"historial pendiente")>=0 && StatusFits("journal"),
+   Check(StringFind(PanelInputText("journal"),"historial pendiente")>=0 && StatusFits("journal") &&
+         StringFind(JournalHelp(),"History pending")>=0,
          "admission does not confirm an outstanding import");
    heartbeatReply=-1;JournalHeartbeat(30000);RenderPanel();
    Check(StringFind(PanelInputText("journal"),"sin contacto")>=0 && StringFind(JournalHelp(),"120")>=0 &&
+         StringFind(JournalHelp(),"Retrying")>=0 && StringFind(JournalHelp(),"red")>=0 &&
          ArraySize(journalQueueFiles)==1 && journalQueueFiles[0]=="synthetic.packet" && !JournalOnlineFresh(),
          "a missed reply withdraws permission and retains evidence for retry");
    heartbeatReply=200;JournalHeartbeat(35000);
    journalCursor=(long)TimeCurrent();ArrayResize(journalQueueFiles,0);
    JournalHeartbeat(65000);RenderPanel();
-   Check(StringFind(PanelInputText("journal"),"contacto reciente")>=0 && JournalOnlineFresh(),
+   Check(StringFind(PanelInputText("journal"),"contacto reciente")>=0 && JournalOnlineFresh() &&
+         StringFind(JournalHelp(),"Recent heartbeat")>=0,
          "a matching heartbeat restores recent contact");
    heartbeatReply=429;JournalHeartbeat(95000);RenderPanel();
    Check(StringFind(PanelInputText("journal"),"5/5")>=0 && StringFind(JournalHelp(),"Choose one")>=0 &&
@@ -690,8 +693,38 @@ void CheckPendingRecovery()
          "pending device can retry after date correction");
    refusalBody="{\"detail\":\"Account identity or currency mismatch\"}";
    JournalPair(0);RenderPanel();
-   Check(StringFind(PanelInputText("journal"),"cuenta y moneda")>=0,
-         "unrelated identity conflict retains its own guidance");
+   Check(StringFind(PanelInputText("journal"),"cuenta y moneda")>=0 &&
+         StringFind(JournalHelp(),"broker, server, login and currency")>=0,
+         "identity conflict explains what to check in both languages");
+   heartbeatReply=403;refusalBody="{\"detail\":\"license_revoked\"}";
+   journalPending="";
+   JournalStartActivation(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"licencia revocada")>=0 &&
+         StringFind(JournalHelp(),"Renew")>=0 && StringFind(JournalHelp(),"new code")>=0 && !journalActivated,
+         "revocation before activation requires renewal before a fresh code");
+   journalPending="pending";
+   JournalPair(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"licencia revocada")>=0 &&
+         StringFind(JournalHelp(),"Renueva")>=0 && StringFind(JournalHelp(),"codigo nuevo")>=0 &&
+         !journalResumePending && !journalActivated,"revocation during pairing keeps the renewal remedy");
+   refusalBody="{\"detail\":\"license_expired\"}";
+   JournalPair(0);RenderPanel();
+   Check(StringFind(JournalHelp(),"License expired")>=0 && StringFind(JournalHelp(),"codigo nuevo")>=0,
+         "an expired license requires renewal before replacing the unfinished code");
+   refusalBody="{\"detail\":\"private-value\"}";
+   JournalPair(0);RenderPanel();
+   Check(StringFind(JournalHelp(),"online license")>=0 && StringFind(JournalHelp(),"private-value")<0 &&
+         StringFind(PanelInputText("journal"),"private-value")<0,"an unknown refusal never displays the server reply");
+   heartbeatReply=426;refusalBody="";
+   JournalPair(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"actualiza Manager")>=0 &&
+         StringFind(JournalHelp(),"Install")>=0 && StringFind(JournalHelp(),"Journal > MT5")>=0,
+         "unsupported build directs both languages to the approved download");
+   heartbeatReply=401;refusalBody="{\"detail\":\"Generate a new pairing code\"}";
+   JournalPair(0);JournalPair(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"genera otro codigo")>=0 &&
+         StringFind(JournalHelp(),"new code")>=0 && StringFind(JournalHelp(),"JournalPairingCode")>=0,
+         "expired attempt offers a new code in both languages after checking for a lost reply");
    fixtureCode=refusalBody="";
 }
 void CheckSecondary()
@@ -700,7 +733,8 @@ void CheckSecondary()
    Check(!PanelControlVisible("journal") && lockOpens==0,"tester never claims an account sender");
    testerMode=false;
    fixtureOrigin="http://example.invalid";JournalInit();RenderPanel();
-   Check(StringFind(PanelInputText("journal"),"origen")>=0 && lockOpens==0 && deviceReads==0,
+   Check(StringFind(PanelInputText("journal"),"origen")>=0 && StringFind(JournalHelp(),"Check account")>=0 &&
+         lockOpens==0 && deviceReads==0,
          "invalid origin never implies a live sender");
    fixtureOrigin="https://earlier.invalid";JournalInit();RenderPanel();
    Check(StringFind(PanelInputText("journal"),"origen")>=0 && StringFind(JournalHelp(),"No cambies")>=0 &&

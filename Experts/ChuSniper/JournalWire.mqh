@@ -211,13 +211,17 @@ bool JournalPermissionFresh(const ulong ttl,const ulong started,const ulong utc,
 {
    return ttl>0 && ttl<=120 && utc>0 && tick>=started && wall>=utc && tick-started<ttl*1000 && wall-utc<ttl;
 }
+bool JournalLicenseSeconds(const string reply,ulong &seconds)
+{
+   return JournalParseUInt(JournalField(reply,"license_seconds"),seconds) && seconds>0 && seconds<=120;
+}
 bool JournalActivationMatches(const string reply,const string instance,const string identity)
 {
    ulong seconds=0;
    return JournalField(reply,"protocol")=="1" && JournalPlain(JournalField(reply,"manager"))==JOURNAL_MANAGER_VERSION &&
           StringLen(instance)==64 && JournalPlain(JournalField(reply,"instance_id"))==instance &&
           JournalUuidValid(JournalPlain(JournalField(reply,"account_id"))) &&
-          JournalParseUInt(JournalField(reply,"license_seconds"),seconds) && seconds>0 && seconds<=120 &&
+          JournalLicenseSeconds(reply,seconds) &&
           JournalLabelMatches(JournalField(reply,"broker"),JournalField(identity,"broker")) &&
           JournalLabelMatches(JournalField(reply,"server"),JournalField(identity,"server")) &&
           JournalField(reply,"login")==JournalField(identity,"login") &&
@@ -233,7 +237,7 @@ bool JournalHeartbeatMatches(const string reply,const string session,ulong &seco
 {
    return JournalUuidValid(session) && JournalField(reply,"protocol")=="1" && JournalField(reply,"ok")=="true" &&
       JournalPlain(JournalField(reply,"session_id"))==session &&
-      JournalParseUInt(JournalField(reply,"license_seconds"),seconds) && seconds>0 && seconds<=120;
+      JournalLicenseSeconds(reply,seconds);
 }
 string journalInstance="",journalSession="";
 int JournalHttp(const string origin,const string endpoint,const string token,const string body,string &response)

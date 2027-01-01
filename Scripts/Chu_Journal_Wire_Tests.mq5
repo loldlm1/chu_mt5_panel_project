@@ -41,6 +41,11 @@ void OnStart()
    Check(id=="{\"broker\":\"Synthetic\",\"server\":\"Demo-1\",\"login\":\"123456\",\"currency\":\"USD\",\"protocol\":1,\"terminal\":\"Chu Sniper Manager\"}","activation body");
    string reply="{\"protocol\":1,\"manager\":\"0.21.0\",\"instance_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"account_id\":\"11111111-1111-1111-1111-111111111111\",\"device_id\":null,\"history_start\":\"2026-01-01\",\"license_seconds\":120,\"broker\":\"Synthetic\",\"server\":\"Demo-1\",\"login\":\"123456\",\"currency\":\"USD\",\"token\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}";
    Check(JournalActivationMatches(reply,instance,id),"licensed terminal");
+   string expired=reply,overlong=reply;
+   StringReplace(expired,"\"license_seconds\":120","\"license_seconds\":0");
+   StringReplace(overlong,"\"license_seconds\":120","\"license_seconds\":121");
+   Check(!JournalActivationMatches(expired,instance,id) && !JournalActivationMatches(overlong,instance,id),
+         "activation requires a positive license lifetime of at most 120 seconds");
    string padded=JournalActivationBody(" Synthetic "," Demo-1 ","123456","USD","");
    Check(padded==id && JournalActivationMatches(reply,instance,padded),"trimmed terminal labels on activation and resume");
    Check(GuardianLabelMatches(JournalQuote("Synthetic")," Synthetic ") &&
@@ -73,6 +78,11 @@ void OnStart()
    string session="22222222-2222-4222-8222-222222222222";
    string beat="{\"protocol\":1,\"ok\":true,\"session_id\":\"22222222-2222-4222-8222-222222222222\",\"license_seconds\":120}";
    Check(JournalHeartbeatMatches(beat,session,value) && value==120,"admitted session");
+   expired=overlong=beat;
+   StringReplace(expired,"\"license_seconds\":120","\"license_seconds\":0");
+   StringReplace(overlong,"\"license_seconds\":120","\"license_seconds\":121");
+   Check(!JournalHeartbeatMatches(expired,session,value) && !JournalHeartbeatMatches(overlong,session,value),
+         "heartbeat requires a positive license lifetime of at most 120 seconds");
    Check(!JournalHeartbeatMatches(beat,"33333333-3333-4333-8333-333333333333",value),"late heartbeat");
    Check(!JournalHeartbeatMatches(beat,"",value),"missing session");
    Check(!JournalHeartbeatMatches(reply,session,value),"activation is not admission");
