@@ -115,7 +115,6 @@ bool JournalCredentialRefused(const int code,const ulong now,const string reply)
       return true;
    }
    journalAccessHint=code==426?"actualiza Manager":JournalRefusalHint(code,reply);
-   if(code==401)journalRevoked=true;
    JournalFailure(now,"transport");
    return true;
 }

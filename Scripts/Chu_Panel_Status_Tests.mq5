@@ -743,6 +743,8 @@ void CheckSecondary()
    JournalShutdown();stateReadable=false;JournalInit();RenderPanel();
    Check(journalStorageFailed && StringFind(PanelInputText("journal"),"archivos")>=0 &&
          StringFind(JournalHelp(),"Conserva")>=0,"storage failure preserves files and clears token notice");
+   Check(!JournalSyncReady(0) && !JournalHeartbeat(0) && httpCalls==2,
+         "unavailable storage stops all heartbeats");
    JournalShutdown();stateReadable=true;JournalInit();journalRejected=true;RenderPanel();
    Check(StringFind(PanelInputText("journal"),"cola")>=0 && StringFind(JournalHelp(),"Conserva")>=0,
          "permanent packet rejection calls for queue recovery");

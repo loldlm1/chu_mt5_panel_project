@@ -1390,6 +1390,11 @@ void CheckAccountMetadata()
    fixtureCase="lease-incomplete-account";fixtureEnabled=false;
    string expected="81ab3c3e6cf658b860dc85844b65b17afc045fa4c0f16a7369a786095fd7ac06";
    Check(JournalIdentity()==expected,"complete account keeps its established identity");
+   missingLabel=ACCOUNT_COMPANY;missingValue=" Example Demo ";
+   Check(JournalIdentity()=="0454acb6c90ec75598632e0dc4ef7cc216b6c2f715dc0d90c12082aa916a979c" &&
+         JournalTerminalBody()==JournalActivationBody("Example Demo","Example-Server","42","USD",""),
+         "padded company keeps the original storage identity and sends the verified label");
+   missingValue="";
    int labels[]={ACCOUNT_COMPANY,ACCOUNT_SERVER,ACCOUNT_CURRENCY,-1};
    string cases[]={"company","server","currency","login"};
    for(int i=0;i<ArraySize(labels);i++)

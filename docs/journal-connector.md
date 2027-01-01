@@ -93,6 +93,11 @@ device and close those charts before retiring the isolated files.
 
 ## Online permission
 
+Manager strips surrounding whitespace from the broker company and server
+labels for online activation, pairing and Guardian. Interior spaces and
+accents remain significant. The original, untrimmed terminal labels still
+identify the same private files, queue and terminal instance.
+
 An approved version and protocol, active account license, matching terminal
 and live heartbeat are required for online use. Manager revalidates the
 saved device after startup. The sender shares a short permission across
@@ -220,7 +225,9 @@ not validated yet. The Strategy Tester does not send anything.
 The account/origin scoped state reserves versions durably before writing a
 checksummed packet. The 64 MiB outbox retries the exact packet, validates ACK
 IDs/checkpoint, commits its cache/cursor, then removes the packet. An interrupted
-write, corrupt checksum or permanent rejection retains files and stops sending.
+write or corrupt checksum retains files and stops sending, including heartbeats.
+A permanent rejection stops packet delivery. Manager keeps the rejected
+packet on disk and reports a transport error while contact is possible.
 Keep the `CSJ` directory private; it contains the device token and broker facts.
 No broker password is requested. Do not copy tokens to another terminal.
 

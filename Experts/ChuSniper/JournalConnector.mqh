@@ -359,8 +359,8 @@ bool JournalSnapshot(const ulong now)
 }
 bool JournalHeartbeat(const ulong now)
 {
-   if(now<journalNextHttp || journalRevoked) return false;
-   string error=journalStorageFailed?"storage":journalRejected?"transport":journalError;
+   if(now<journalNextHttp || journalRevoked || journalStorageFailed) return false;
+   string error=journalRejected?"transport":journalError;
    if(error=="" && (journalGap || journalLostHint)) error="history_unavailable";
    string status=error!=""?"error":JournalBackfilling()?"backfill":"connected";
    string body="{\"protocol\":1,\"status\":"+JournalQuote(status)+",\"pending\":"+IntegerToString(ArraySize(journalQueueFiles)+journalHintCount)+

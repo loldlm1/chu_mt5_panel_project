@@ -137,6 +137,22 @@ bool JournalUuidValid(const string value)
    }
    return true;
 }
+// Journal's Name validator strips Unicode White_Space at the edges.
+// Normalize terminal labels before JSON quoting, never a reply, login,
+// currency or the original account identity used for storage and instance IDs.
+bool JournalLabelSpace(const ushort ch)
+{
+   return (ch>=9 && ch<=13) || ch==32 || ch==0x85 || ch==0xA0 || ch==0x1680 ||
+          (ch>=0x2000 && ch<=0x200A) || ch==0x2028 || ch==0x2029 || ch==0x202F ||
+          ch==0x205F || ch==0x3000;
+}
+string JournalQuotedLabel(const string label)
+{
+   int first=0,end=StringLen(label);
+   while(first<end && JournalLabelSpace(StringGetCharacter(label,first)))first++;
+   while(first<end && JournalLabelSpace(StringGetCharacter(label,end-1)))end--;
+   return JournalQuote(first==end?"":StringSubstr(label,first,end-first));
+}
 // Match verified terminal spelling. Keep ASCII case tolerance for older
 // server replies. Other characters must still agree exactly.
 bool JournalLabelMatches(const string wire,const string expected)
@@ -153,7 +169,7 @@ bool JournalLabelMatches(const string wire,const string expected)
 }
 bool GuardianLabelMatches(const string wire,const string terminal)
 {
-   return JournalLabelMatches(wire,JournalQuote(terminal));
+   return JournalLabelMatches(wire,JournalQuotedLabel(terminal));
 }
 #define JOURNAL_MANAGER_VERSION "0.21.0"
 #ifdef CHU_JOURNAL_QA
@@ -187,7 +203,7 @@ bool JournalOriginValid(const string value)
 }
 string JournalActivationBody(const string company,const string server,const string login,const string currency,const string code)
 {
-   return "{\"broker\":"+JournalQuote(company)+",\"server\":"+JournalQuote(server)+
+   return "{\"broker\":"+JournalQuotedLabel(company)+",\"server\":"+JournalQuotedLabel(server)+
       ",\"login\":"+JournalQuote(login)+",\"currency\":"+JournalQuote(currency)+
       ",\"protocol\":1,\"terminal\":\"Chu Sniper Manager\""+(code!=""?",\"code\":"+JournalQuote(code):"")+"}";
 }

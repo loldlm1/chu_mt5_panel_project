@@ -41,6 +41,16 @@ void OnStart()
    Check(id=="{\"broker\":\"Synthetic\",\"server\":\"Demo-1\",\"login\":\"123456\",\"currency\":\"USD\",\"protocol\":1,\"terminal\":\"Chu Sniper Manager\"}","activation body");
    string reply="{\"protocol\":1,\"manager\":\"0.21.0\",\"instance_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"account_id\":\"11111111-1111-1111-1111-111111111111\",\"device_id\":null,\"history_start\":\"2026-01-01\",\"license_seconds\":120,\"broker\":\"Synthetic\",\"server\":\"Demo-1\",\"login\":\"123456\",\"currency\":\"USD\",\"token\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}";
    Check(JournalActivationMatches(reply,instance,id),"licensed terminal");
+   string padded=JournalActivationBody(" Synthetic "," Demo-1 ","123456","USD","");
+   Check(padded==id && JournalActivationMatches(reply,instance,padded),"trimmed terminal labels on activation and resume");
+   Check(GuardianLabelMatches(JournalQuote("Synthetic")," Synthetic ") &&
+         GuardianLabelMatches(JournalQuote("Demo-1"),"\tDemo-1\x00a0"),"trimmed Guardian labels");
+   Check(!GuardianLabelMatches(JournalQuote("Demo-1 "),"Demo-1") &&
+         !GuardianLabelMatches(JournalQuote("Demo-1"),"Demo -1") &&
+         !GuardianLabelMatches(JournalQuote(""),"   "),"wire labels and interior spaces stay strict");
+   Check(!JournalActivationMatches(reply,instance,JournalActivationBody("Synthetic","Demo-1","123456 ","USD","")) &&
+         !JournalActivationMatches(reply,instance,JournalActivationBody("Synthetic","Demo-1","123456"," USD","")),
+         "login and currency never trim");
    string accented=reply;
    StringReplace(accented,"Demo-1","MÉXICO-1");
    StringReplace(accented,"Synthetic","BRÓKER");

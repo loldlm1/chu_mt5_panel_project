@@ -29,6 +29,10 @@
     "X-SJ-Protocol": "1",
     "X-SJ-Instance": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   },
+  "terminal_labels": {
+    "broker": " Synthetic ",
+    "server": " Demo-1 "
+  },
   "identity": {
     "broker": "Synthetic",
     "server": "Demo-1",
