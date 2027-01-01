@@ -47,5 +47,10 @@ void OnStart()
    Check(!JournalHeartbeatMatches(beat,"33333333-3333-4333-8333-333333333333",value),"late heartbeat");
    Check(!JournalHeartbeatMatches(beat,"",value),"missing session");
    Check(!JournalHeartbeatMatches(reply,session,value),"activation is not admission");
+   string grant="{\"device_id\":\"00000000-0000-0000-0000-000000000001\",\"connection_revision\":\"aeddd6794c38672b14b212ebf4450a1f4ec86d3851b05a9f9d5342d5318b4c47\"}";
+   string device=JournalPlain(JournalField(grant,"device_id"));
+   Check(JournalPolicyMatches(grant,device,session),"Guardian policy in this session");
+   Check(!JournalPolicyMatches(grant,device,"33333333-3333-4333-8333-333333333333"),"late Guardian reply");
+   Check(!JournalPolicyMatches(beat,device,session),"heartbeat is not Guardian confirmation");
    Print("Journal wire fixtures: failures=",failures);
 }

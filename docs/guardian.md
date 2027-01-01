@@ -45,6 +45,21 @@ and block increases. A fresh matching policy response is still required
 to clear a refusal. See [online permission](journal-connector.md#online-permission).
 
 
+Check the Journal contact and Guardian messages separately. A sender or
+peer can report contact while Guardian is still blocked. After contact
+expires, a refusal, or a sender restart, wait for a new policy reply for
+this account, device, instance, sequence and connection. The sender
+checks the [connection revision](https://github.com/loldlm1/sniper_journal/blob/main/docs/GUARDIAN-PROTOCOL.md#connection-changes)
+and shares the confirmed sequence only in temporary terminal memory.
+A continuing heartbeat preserves a valid confirmation. A new admission
+cannot revive either a protected lease or a cached classic configuration.
+
+During a pending replacement, loss of authority before deletion preserves
+the original order. After deletion, Manager can stop the replacement but
+cannot restore the deleted order. Check the broker's orders and history
+before trying again. Reconcile unresolved reservations and keep all queued
+audit files. A license renewal or a heartbeat alone cannot release a hold.
+
 A healthy sender keeps the account's confirmed classic mode when you
 turn off Journal. A real refusal still blocks increases after shutdown.
 If an entry is blocked before the lease loads, Manager checks for a
@@ -114,6 +129,18 @@ remove a denial, reservation or audit record to resume trading.
 As of 0.20.1, the fingerprint represents a successfully read empty account as well as a non-empty one. Unreadable inventory still blocks new exposure. Journal canonicalizes the server name and compares broker names without regard to case at pairing. Manager accepts ASCII case differences in these two labels only. Non-ASCII characters must match exactly. Login, currency, device and instance must match exactly. The first accepted lease binds the Journal account ID to the paired device locally. Later leases must match that stored binding.
 
 ## Verification
+
+On a free chart of an isolated, connected, flat hedging demo, run
+[Expiry](../Scripts/Chu_Guardian_Expiry_Tests.mq5). Check that a peer
+blocks after loss of contact, a late reply stays blocked, and a fresh
+sequence cannot release an older pending replacement. Run the
+[pending](../Scripts/Chu_Pending_Tests.mq5) and
+[exit](../Scripts/Chu_Exit_Tests.mq5) fixtures with the
+[panel prerequisites](panel.md#check-canceled-previews). Check the
+simulated conversion before and after deletion and the tighter stop,
+partial close and full close with online permission unavailable.
+Require zero failures. These scripts simulate the broker and network.
+Record actual connected panel behavior separately.
 
 Run [Chu_Guardian_Recovery_Tests.mq5](../Scripts/Chu_Guardian_Recovery_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. Expect 249 passes and zero failures. This no-order script simulates history and positions, using a unique `SJ007_T02_Recovery_*` folder under MQL5 Files for reservation and audit records. Check actual broker recovery separately.
 

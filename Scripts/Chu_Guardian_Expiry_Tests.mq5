@@ -71,7 +71,8 @@ string FixtureLabel(const ENUM_ACCOUNT_INFO_STRING key)
    return "";
 }
 long FixtureLogin(const ENUM_ACCOUNT_INFO_INTEGER key){return key==ACCOUNT_LOGIN?fixtureLoginNumber:0;}
-string syntheticCode="",pairDevice="";
+const string initialSession="22222222-2222-4222-8222-222222222222";
+string fixtureSession=initialSession,syntheticCode="",pairDevice="";
 int pairStatus=201,heartbeatStatus=401;
 bool fixtureEnabled=true;
 string fixtureOrigin=JOURNAL_TRUSTED_ORIGIN;
@@ -81,7 +82,7 @@ int PairHttp(string origin,string endpoint,string token,string body,string &repl
 {
    if(endpoint=="sync/heartbeat")
    {
-      reply="{\"protocol\":1,\"ok\":true,\"license_seconds\":120}";
+      reply="{\"protocol\":1,\"ok\":true,\"license_seconds\":120,\"session_id\":"+JournalQuote(fixtureSession)+"}";
       return heartbeatStatus;
    }
    if(endpoint!="pair" && endpoint!="activate")return -1;
@@ -89,6 +90,7 @@ int PairHttp(string origin,string endpoint,string token,string body,string &repl
    if(first && pairStatus!=201)return pairStatus;
    string fields="\"manager\":\"0.21.0\",\"instance_id\":"+JournalQuote(journalInstance)+
       ",\"broker\":\"Example Demo\",\"server\":\"example-server\",\"login\":\"42\",\"currency\":\"USD\",\"license_seconds\":120,";
+   if(!first)fields+="\"session_id\":"+JournalQuote(fixtureSession)+",";
    reply="{"+fields+"\"protocol\":1,\"account_id\":\"00000000-0000-0000-0000-000000000002\",\"device_id\":"+
       (first?"null":JournalQuote(pairDevice))+",\"token\":"+JournalQuote(syntheticCode)+",\"history_start\":\"2026-12-01\"}";
    return endpoint=="activate"?200:pairStatus;
@@ -210,7 +212,8 @@ bool FixtureExists(const string path)
 string FixtureLease(const ulong sequence,const bool active)
 {
    ulong now=(ulong)FixtureNow();
-   return "{\"protocol\":1,\"account_id\":"+JournalQuote(foreignAccount?newerDevice:testAccount)+",\"device_id\":"+JournalQuote(journalDevice)+
+   return "{\"connection_revision\":"+JournalQuote(JournalHash(journalDevice+"|"+fixtureSession))+
+      ",\"protocol\":1,\"account_id\":"+JournalQuote(foreignAccount?newerDevice:testAccount)+",\"device_id\":"+JournalQuote(journalDevice)+
       ",\"instance_id\":"+JournalQuote(fixtureInstance)+",\"sequence\":"+JournalUInt(sequence)+",\"policy_version\":"+IntegerToString(fixturePolicy)+","+
       (active?"\"enabled\":true,\"rules\":[],\"ttl_seconds\":60,":"\"enabled\":false,\"rules\":[],\"ttl_seconds\":0,")+
       "\"issued_epoch\":"+JournalQuote(JournalUInt(now))+",\"expires_epoch\":"+(active?JournalQuote(JournalUInt(now+60)):"null")+
@@ -251,6 +254,14 @@ string FixtureTerminal(const ENUM_TERMINAL_INFO_STRING key){return "fixture-term
 // Same queue boundary with a small, isolated file set in this script only.
 #define GUARDIAN_OUTBOX_LIMIT 16
 #include "../Experts/ChuSniper/LicenseRuntime.mqh"
+// The isolated broker, storage and clock scenarios inject an admitted
+// connection. CheckOnlineAccess runs the real shared terminal permission.
+bool FixtureConfirmPolicy(const string device,const ulong sequence)
+{return !chuOnline || JournalConfirmPolicy(device,sequence);}
+bool FixturePolicyCurrent(const string device,const ulong sequence)
+{return !chuOnline || JournalPolicyCurrent(device,sequence);}
+#define JournalConfirmPolicy FixtureConfirmPolicy
+#define JournalPolicyCurrent FixturePolicyCurrent
 datetime gateQuote=0;
 datetime FixtureBrokerQuote(){return gateQuote>0?gateQuote:TimeCurrent();}
 #define TimeCurrent FixtureBrokerQuote
@@ -322,6 +333,8 @@ bool PaperDealProperty(const ulong ticket,const ENUM_DEAL_PROPERTY_INTEGER key,l
 #include "../Experts/ChuSniper/GuardianOrders.mqh"
 #undef TimeCurrent
 #undef TimeGMT
+#undef JournalConfirmPolicy
+#undef JournalPolicyCurrent
 #undef GuardianAccountRoot
 #undef PositionsTotal
 #undef JournalOrigin
@@ -344,7 +357,7 @@ void Check(const bool ok,const string label)
 void CheckGate(const string label,const bool protect,const ulong expiry,
                const ulong replaced,const bool deleted,const bool expected)
 {
-   fixtureCase=label;
+   fixtureCase=label;fixtureEnabled=protect;
    if(FixtureRoot()!=CaseFolder() || !GuardianWriteRecord(CaseFolder()+"mode",protect?"protected":"classic"))
    {Check(false,"isolated mode fixture");return;}
    if(GuardianReservationPath()!=FixtureRoot()+"reservation" || GuardianDeviceRoot(testDevice)!=FixtureRoot()+testDevice+"\\" ||
@@ -484,6 +497,7 @@ void StartSender(const string label)
    journalIdentity=FixtureIdentity();journalIdeaRoot=CaseFolder()+"ideas\\";
    journalRoot=CaseFolder();journalInstance=JournalHash("fixture-terminal|"+journalIdentity);
    guardianRoot=CaseFolder();journalDevice=fixtureDevice=testDevice;
+   journalSession=fixtureSession=initialSession;journalAccount=testAccount;
    journalToken="synthetic";journalRevoked=false;journalRejected=false;journalStorageFailed=false;
    guardianInstance=fixtureInstance=JournalHash("fixture-terminal|"+journalIdentity);
    guardianNextRequest=guardianNextAudit=0;
@@ -534,7 +548,7 @@ void CheckDenial(const int status,const bool audit,const bool active)
    Check(refused && finalBlocked && reduction,fixtureCase+" pending increases blocked, reductions remain");
    journalLock=sender;holdMutex=false;
    // Explicit reinitialization may find a restored or still denied device.
-   guardianNextRequest=0;replyCode=200;
+   journalSession=fixtureSession;guardianNextRequest=0;replyCode=200;
    bool fresh=GuardianRefresh(0) && GuardianLoad(lease)==1;
    Check(fresh==(!audit || status==401),fixtureCase+" fresh authorization respects hard audit failures");
    if(audit && status!=401)
@@ -751,11 +765,12 @@ void CheckFinalMode()
    Check(setup && GuardianSubmissionCurrent(lease) && !GuardianReadyToSend(increase,linked),
          "classic attempt does not inherit a newly protected mode");
    string path=guardianRoot+"mode";
+   fixtureEnabled=false;
    Check(GuardianWriteRecord(path,"classic") && GuardianReadyToSend(increase,linked) &&
          !GuardianSubmissionCurrent(lease),"protected attempt does not inherit a newly classic mode");
    Check(GuardianWriteRecord(path+".tmp","unknown") && !GuardianReadyToSend(increase,linked) &&
          !GuardianSubmissionCurrent(lease),"mode change in progress blocks prepared increases");
-   EndSender();
+   fixtureEnabled=true;EndSender();
    StartSender("lease-damaged");
    Check(JournalWriteText(guardianRoot+"mode","corrupt") && !GuardianReadyToSend(increase,linked) &&
          !GuardianSubmissionCurrent(lease),"damaged mode blocks prepared increases");
@@ -1141,11 +1156,37 @@ void CheckOnlineAccess()
    Check(resumed && !ChuRequireEntryLicense(),"resumed activation still waits for connection");
    heartbeatStatus=200;journalNextHttp=0;
    Check(JournalHeartbeat(0) && ChuRequireEntryLicense(),"matching online heartbeat activates this terminal");
+   GuardianLease lease={};
+   Check(GuardianLoad(lease)<0 && GuardianRefresh(0) && GuardianLoad(lease)==1 &&
+      GuardianSubmissionCurrent(lease),"admission needs a matching protected confirmation");
    int lock=journalLock;journalLock=INVALID_HANDLE;
-   Check(ChuRequireEntryLicense(),"a peer on this account shares current permission");
+   Check(ChuRequireEntryLicense() && GuardianSubmissionCurrent(lease),"a peer on this account shares current permission");
    fixtureDevice=newerDevice;
    Check(!ChuRequireEntryLicense(),"a different device cannot borrow the heartbeat");
    fixtureDevice=testDevice;journalLock=lock;
+   JournalWithdraw();journalNextHttp=0;
+   Check(!GuardianSubmissionCurrent(lease) && GuardianStatusCaption()=="Guardian: bloqueado",
+      "contact loss withdraws the cached grant and caption");
+   fixtureSession="33333333-3333-4333-8333-333333333333";
+   bool readmitted=JournalResume(0);journalNextHttp=0;
+   readmitted=readmitted && JournalHeartbeat(0) && ChuRequireEntryLicense();
+   journalLock=INVALID_HANDLE;
+   Check(readmitted && !GuardianSubmissionCurrent(lease) && GuardianStatusCaption()=="Guardian: bloqueado",
+      "peer heartbeat alone cannot revive the protected lease");
+   journalLock=lock;guardianNextRequest=0;
+   fixtureSession=initialSession;
+   Check(GuardianRefresh(0) && !GuardianSubmissionCurrent(lease),"delayed prior-session response denied");
+   fixtureSession=journalSession;guardianNextRequest=0;
+   GuardianLease renewed={};
+   Check(GuardianRefresh(0) && GuardianLoad(renewed)==1 && renewed.sequence>lease.sequence &&
+      !GuardianSubmissionCurrent(lease) && GuardianSubmissionCurrent(renewed),
+      "fresh policy cannot reauthorize an interrupted pending replacement");
+   offerClassic=true;guardianNextRequest=0;
+   Check(GuardianRefresh(0) && GuardianLoad(renewed)==0,"current classic configuration confirmed");
+   JournalWithdraw();journalNextHttp=0;
+   Check(JournalHeartbeat(0) && ChuRequireEntryLicense() && GuardianLoad(renewed)<0 &&
+      !GuardianAccessCurrent(false),"cached classic mode cannot authorize a reconnect");
+   offerClassic=false;
    heartbeatStatus=403;journalNextHttp=0;
    Check(JournalHeartbeat(0) && !ChuRequireEntryLicense() && ChuRequireProtectiveStop(1,100,101) &&
          !ChuRequireProtectiveStop(1,100,99),"refusal blocks increases and preserves stop improvements");
@@ -1293,7 +1334,7 @@ void CheckStartupIdentity(const bool switchAccount)
    Check(GuardianLoad(lease)<0 && GuardianStatusCaption()=="Guardian: bloqueado",
          "startup lookup loss cannot hide a denial from the sender");
    Check(PeerClassic(false),"startup lookup loss cannot hide a denial from a peer");
-   journalRevoked=false;replyCode=200;guardianNextRequest=0;
+   journalRevoked=false;replyCode=200;guardianNextRequest=0;journalSession=fixtureSession;
    Check(GuardianRefresh(0) && GuardianLoad(lease)==1,"startup identity recovery accepts a fresh policy");
    EndSender();fakeIdentity="fixture-account";
 }

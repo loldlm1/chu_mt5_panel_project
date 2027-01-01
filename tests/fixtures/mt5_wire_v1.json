@@ -68,5 +68,9 @@
     "ok": true,
     "session_id": "22222222-2222-4222-8222-222222222222",
     "license_seconds": 120
+  },
+  "guardian_session": {
+    "device_id": "00000000-0000-0000-0000-000000000001",
+    "connection_revision": "aeddd6794c38672b14b212ebf4450a1f4ec86d3851b05a9f9d5342d5318b4c47"
   }
 }

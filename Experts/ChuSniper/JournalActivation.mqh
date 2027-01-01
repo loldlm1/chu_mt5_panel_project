@@ -25,11 +25,12 @@ string JournalPermissionKey(const string device)
    string hash=JournalHash(journalRoot+"|"+journalInstance+"|"+JOURNAL_MANAGER_VERSION+"|"+device);
    return hash==""?"":"CSJ."+StringSubstr(hash,0,54);
 }
-void JournalWithdraw()
+void JournalWithdraw(const bool renewing=false)
 {
    if(journalLock==INVALID_HANDLE)return;
    string key=JournalPermissionKey(journalDevice);
    if(key=="")return;
+   if(!renewing)GlobalVariableDel(key+".rule");
    GlobalVariableDel(key+".ttl");GlobalVariableDel(key+".tick");GlobalVariableDel(key+".utc");
 }
 bool JournalPublish(const ulong ttl,const ulong tick,const ulong wall)
@@ -38,24 +39,43 @@ bool JournalPublish(const ulong ttl,const ulong tick,const ulong wall)
    if(key=="" || journalLock==INVALID_HANDLE || !journalActivated || journalIdentity!=JournalIdentity() ||
       !JournalPermissionFresh(ttl,tick,wall,GetTickCount64(),(ulong)TimeGMT()))return false;
    // Publish lifetime last. An interrupted update cannot refresh a prior grant.
-   JournalWithdraw();
+   // A continuous heartbeat can retain its separate Guardian confirmation.
+   // Admission after a gap must first obtain a fresh policy, even for classic.
+   JournalWithdraw(JournalOnlineFresh());
    return GlobalVariableTemp(key+".tick") && GlobalVariableTemp(key+".utc") && GlobalVariableTemp(key+".ttl") &&
       GlobalVariableSetOnCondition(key+".tick",(double)tick,0) &&
       GlobalVariableSetOnCondition(key+".utc",(double)wall,0) &&
       GlobalVariableSetOnCondition(key+".ttl",(double)ttl,0);
 }
-bool JournalOnlineFresh()
+bool JournalOnlineFresh(const string expectedDevice="")
 {
    if(!JournalEnabled || journalIdentity=="" || journalStorageFailed || journalRejected || journalRevoked ||
       journalIdentity!=JournalIdentity())return false;
    string device;
-   if(!GuardianCurrentDevice(device))return false;
+   if(!GuardianCurrentDevice(device) || (expectedDevice!="" && device!=expectedDevice))return false;
    if(journalLock!=INVALID_HANDLE && (!journalActivated || journalDevice!=device))return false;
    string key=JournalPermissionKey(device);
    double ttl=0,tick=0,utc=0,check=0;
    return key!="" && GlobalVariableGet(key+".ttl",ttl) && ttl>0 && GlobalVariableGet(key+".tick",tick) &&
       GlobalVariableGet(key+".utc",utc) && GlobalVariableGet(key+".ttl",check) && check==ttl &&
       JournalPermissionFresh((ulong)ttl,(ulong)tick,(ulong)utc,GetTickCount64(),(ulong)TimeGMT());
+}
+// Scoped to the same sender and device as the heartbeat. A sequence must be
+// exactly representable in a terminal global. Never round a grant into another.
+bool JournalConfirmPolicy(const string device,const ulong sequence)
+{
+   string key=JournalPermissionKey(device);
+   if(key=="" || journalLock==INVALID_HANDLE || device!=journalDevice || !JournalOnlineFresh() ||
+      sequence==0 || sequence>9007199254740991)return false;
+   GlobalVariableDel(key+".rule");
+   return GlobalVariableTemp(key+".rule") && GlobalVariableSetOnCondition(key+".rule",(double)sequence,0);
+}
+bool JournalPolicyCurrent(const string device,const ulong sequence)
+{
+   string key=JournalPermissionKey(device);
+   double confirmed=0;
+   return key!="" && sequence>0 && sequence<=9007199254740991 && JournalOnlineFresh(device) &&
+      GlobalVariableGet(key+".rule",confirmed) && confirmed==(double)sequence;
 }
 bool JournalLoadPending()
 {

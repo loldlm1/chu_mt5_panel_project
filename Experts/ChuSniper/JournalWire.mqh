@@ -187,6 +187,12 @@ bool JournalActivationMatches(const string reply,const string instance,const str
           JournalField(reply,"login")==JournalField(identity,"login") &&
           JournalField(reply,"currency")==JournalField(identity,"currency");
 }
+bool JournalPolicyMatches(const string reply,const string device,const string session)
+{
+   if(!JournalUuidValid(device) || !JournalUuidValid(session))return false;
+   string revision=JournalHash(device+"|"+session);
+   return revision!="" && JournalPlain(JournalField(reply,"connection_revision"))==revision;
+}
 bool JournalHeartbeatMatches(const string reply,const string session,ulong &seconds)
 {
    return JournalUuidValid(session) && JournalField(reply,"protocol")=="1" && JournalField(reply,"ok")=="true" &&

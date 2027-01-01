@@ -1042,14 +1042,16 @@ void OnStart()
    // adapter must still receive a tighter stop and explicit closes.
    // Give the paper getters a nonempty scenario to search without
    // contaminating the read error. The account folder stays unavailable.
+   ChuInitializeLicense(true);
    scenario="tighten";
    exitFolder="";tradeSide=1;requests=0;
    ApplyResolvedStop(1,102,true,1,true);
-   bool improved=requests==1 && lastModified==1;
+   bool improved=chuLicenseStatus==CHU_LICENSE_ONLINE_WAIT && requests==1 && lastModified==1;
    if(!improved)exitFailures++;
    Print(improved?"PASS ":"FAIL ","missing account identity permits a tighter stop");
    CheckMixed("single","60",true,2,"Neto 130.00");
    CheckExit("single",true);
+   chuOnline=false;
    CheckProtection("stable",false);
    CheckProtection("changed TP",true);
    CheckProtection("changed SL",true);
