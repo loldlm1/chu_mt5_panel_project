@@ -137,16 +137,57 @@ bool JournalUuidValid(const string value)
    }
    return true;
 }
-bool JournalOriginValid(const string value)
+// Journal folds the server name and accepts case variants of the broker at
+// pairing. Match ASCII case only. Other characters must still agree exactly.
+bool JournalLabelMatches(const string wire,const string expected)
 {
-   if(StringFind(value,"https://")!=0 || StringLen(value)<=8 || StringLen(value)>200) return false;
-   for(int i=8;i<StringLen(value);i++)
+   if(StringLen(expected)<=2 || expected=="null" || StringLen(wire)!=StringLen(expected))return false;
+   for(int i=0;i<StringLen(expected);i++)
    {
-      ushort ch=StringGetCharacter(value,i);
-      if(!((ch>=65 && ch<=90)||(ch>=97 && ch<=122)||(ch>=48 && ch<=57)||ch==45||ch==46||ch==58)) return false;
+      ushort a=StringGetCharacter(expected,i),b=StringGetCharacter(wire,i);
+      if(a>='A' && a<='Z')a+=32;
+      if(b>='A' && b<='Z')b+=32;
+      if(a!=b)return false;
    }
    return true;
 }
+bool GuardianLabelMatches(const string wire,const string terminal)
+{
+   return JournalLabelMatches(wire,JournalQuote(terminal));
+}
+#define JOURNAL_MANAGER_VERSION "0.21.0"
+#ifdef CHU_JOURNAL_QA
+#define JOURNAL_TRUSTED_ORIGIN "https://127.0.0.1:18443"
+#else
+#define JOURNAL_TRUSTED_ORIGIN "https://sniperjournal.duckdns.org"
+#endif
+bool JournalOriginValid(const string value)
+{
+   return value==JOURNAL_TRUSTED_ORIGIN;
+}
+string JournalActivationBody(const string company,const string server,const string login,const string currency,const string code)
+{
+   return "{\"broker\":"+JournalQuote(company)+",\"server\":"+JournalQuote(server)+
+      ",\"login\":"+JournalQuote(login)+",\"currency\":"+JournalQuote(currency)+
+      ",\"protocol\":1,\"terminal\":\"Chu Sniper Manager\""+(code!=""?",\"code\":"+JournalQuote(code):"")+"}";
+}
+bool JournalPermissionFresh(const ulong ttl,const ulong started,const ulong utc,const ulong tick,const ulong wall)
+{
+   return ttl>0 && ttl<=120 && utc>0 && tick>=started && wall>=utc && tick-started<ttl*1000 && wall-utc<ttl;
+}
+bool JournalActivationMatches(const string reply,const string instance,const string identity)
+{
+   ulong seconds=0;
+   return JournalField(reply,"protocol")=="1" && JournalPlain(JournalField(reply,"manager"))==JOURNAL_MANAGER_VERSION &&
+          StringLen(instance)==64 && JournalPlain(JournalField(reply,"instance_id"))==instance &&
+          JournalUuidValid(JournalPlain(JournalField(reply,"account_id"))) &&
+          JournalParseUInt(JournalField(reply,"license_seconds"),seconds) && seconds>0 && seconds<=120 &&
+          JournalLabelMatches(JournalField(reply,"broker"),JournalField(identity,"broker")) &&
+          JournalLabelMatches(JournalField(reply,"server"),JournalField(identity,"server")) &&
+          JournalField(reply,"login")==JournalField(identity,"login") &&
+          JournalField(reply,"currency")==JournalField(identity,"currency");
+}
+string journalInstance="";
 int JournalHttp(const string origin,const string endpoint,const string token,const string body,string &response)
 {
    uchar bytes[];char payload[],reply[];string headers;
@@ -155,6 +196,8 @@ int JournalHttp(const string origin,const string endpoint,const string token,con
    ArrayResize(payload,n);
    for(int i=0;i<n;i++) payload[i]=(char)bytes[i];
    string requestHeaders="Content-Type: application/json\r\nAccept: application/json\r\n";
+   if(StringLen(journalInstance)!=64 || (token!="" && !JournalTokenValid(token)))return -1;
+   requestHeaders+="X-SJ-Manager: "+JOURNAL_MANAGER_VERSION+"\r\nX-SJ-Protocol: 1\r\nX-SJ-Instance: "+journalInstance+"\r\n";
    if(token!="") requestHeaders+="Authorization: Bearer "+token+"\r\n";
    ResetLastError();
    int code=WebRequest("POST",origin+"/api/mt5/"+endpoint,requestHeaders,1000,payload,reply,headers);

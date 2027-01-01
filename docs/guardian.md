@@ -38,6 +38,13 @@ Older versions could save an inferred order ID before confirming the fills. For 
 
 ## Identity and inventory
 
+On Manager 0.21.0, Journal activation and a fresh heartbeat precede
+Guardian network requests. Online permission and Guardian authorization
+expire independently. Build and license refusals retain queued evidence
+and block increases. A fresh matching policy response is still required
+to clear a refusal. See [online permission](journal-connector.md#online-permission).
+
+
 A healthy sender keeps the account's confirmed classic mode when you
 turn off Journal. A real refusal still blocks increases after shutdown.
 If an entry is blocked before the lease loads, Manager checks for a

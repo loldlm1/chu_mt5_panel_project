@@ -1,27 +1,55 @@
 # Sniper Journal connector (SJ-004, protocol 1)
 
-Optional read-only reporting integrated in Chu Sniper Manager. Trading and
-licensing behavior are unchanged. No order execution is exposed by Journal.
+Manager 0.21.0 can report account activity to Journal 0.7.0. Journal
+never submits orders. When Journal is off, [standalone licensing](licensing.md)
+remains independent. A standalone key cannot authorize Journal.
 
 ## Setup
 
-1. In Journal, select the account with exact broker company and currency and
-   generate a single-use pairing code. Use a demo account for validation.
-2. Add the Journal HTTPS origin to the terminal's WebRequest allowlist. Set
-   `JournalEnabled=true`, `JournalOrigin` (no trailing slash/path) and
-   `JournalPairingCode`. Do not share the EA settings or logs containing secrets.
-3. The sender pairs and stores its device token in the terminal's private MQL5
-   Files sandbox. Clear the consumed code from inputs. Only one chart per
-   terminal/account owns the sender lock; enabled Manager charts can record
-   accepted idea IDs. Other charts and manual trades are captured account-wide.
+1. Sign in to Journal, open MT5 and install a supported Manager EX5. Use
+   a demo account for validation. Select the matching Journal account.
+   Check the broker company, server, decimal login and currency against
+   MT5. Issue a 30-day online license. Correct any mistake before pairing.
+2. Allow `https://sniperjournal.duckdns.org` in the MT5 WebRequest list.
+   Set `JournalEnabled=true` and `JournalOrigin` to that exact origin
+   in F7. A different origin, path or trailing slash stops the connector.
+   A private build compiled with `CHU_JOURNAL_QA` accepts **only**
+   `https://127.0.0.1:18443`. Never distribute a QA build to clients.
+3. Generate a single-use code in Journal. Paste it into `JournalPairingCode`
+   within ten minutes. Keep inputs private. Never save a preset with
+   credentials. Manager verifies the account and version, stores a pending
+   bearer in the terminal's private Files sandbox and finishes pairing.
+   Clear the code after pairing. Check the first heartbeat in Journal.
+   Even an account with no trades can confirm contact and send history.
 4. Confirm historical broker offset only for a verified broker-wall interval
    (`JournalBrokerOffsetMinutes`, `JournalOffsetFrom`, `JournalOffsetTo`). The
    default is unknown. Never apply today's offset to older records. Resolve
    remaining unknowns in Journal. UTC for equity snapshots comes from the
-   terminal host clock; ensure it is synchronized.
-5. Revoke a device in Journal before replacing it. The old device's packets
-   stay with that device. If pairing succeeded but its response was lost,
-   verify the linked device in Journal, revoke it and pair again.
+   terminal host clock. Ensure it is synchronized.
+5. After interruption restart the same terminal with its private files.
+   An unfinished attempt can complete without re-entering the code. A lost
+   pairing reply is recovered through the saved bearer. If the code expired
+   before pairing, generate another one. Revoke a device in Journal before
+   replacing it. The original packets stay with their device.
+
+## Online permission
+
+An approved version and protocol, active account license, matching terminal
+and live heartbeat are required for online use. Manager revalidates the
+saved device after startup. The sender shares a short permission across
+enabled charts using temporary terminal variables scoped to its version,
+origin, terminal, account and device. It expires on either clock at the
+earlier of 120 seconds from sending the heartbeat or the remaining whole
+license seconds. A refusal or sender shutdown clears permission. A terminal
+restart requires a new exchange. A revocation made on the web becomes
+known locally on the next refused request or expiry, whichever comes first.
+
+**Actualiza Manager** calls for the supported EX5 from Journal. **Revisa
+licencia** means to check the selected account's online license. **Revisa
+cuenta y moneda** calls for the original broker, server, login and currency.
+Keep the queue and credentials intact while resolving a refusal. New
+exposure requires separate Guardian checks. Protective improvements,
+reductions and closes remain subject to normal broker checks.
 
 ## Identify the sender
 

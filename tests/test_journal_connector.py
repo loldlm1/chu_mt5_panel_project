@@ -124,6 +124,8 @@ class ConnectorSourceTests(unittest.TestCase):
         cleanup = '   GuardianClientShutdown();\n   JournalShutdown();'
         self.assertEqual(ea.count(cleanup), 1)
         ea = ea.replace(cleanup, '   JournalShutdown();')
+        ea = ea.replace('   ChuInitializeLicense(JournalEnabled);', '   ChuInitializeLicense();')
+        ea = ea.replace('   if(!JournalSyncReady(now)){GuardianKnownConnectorFailure();return;}\n', '')
         ea = ea.replace(start, '').replace(stop, '   EventKillTimer();')
         ea = ea.replace('   GuardianClientInit();\n', '   GuardianClientInit();\n   EventSetMillisecondTimer(250);\n')
         for hook in ('#include "ChuSniper/GuardianOrders.mqh"\n', '   GuardianClientInit();\n', '   GuardianKnownConnectorFailure();\n   GuardianRecoverOnTimer(now);\n   GuardianFlushDeferredAudit();\n   GuardianObserveExternal(now);\n   GuardianPublishConsumption(now);\n   if(GuardianRefresh(now)) return;\n   if(GuardianFlushAudit(now)) return;\n', '   JournalTimer();\n   GuardianKnownConnectorFailure();\n'):
@@ -133,7 +135,7 @@ class ConnectorSourceTests(unittest.TestCase):
                      '   JournalShutdown();', '   JournalTimer();', '   JournalCapture(trans);'):
             self.assertEqual(ea.count(line + '\n'), 1)
             ea = ea.replace(line + '\n', '')
-        ea = ea.replace('#property version "0.202"', '#property version "0.180"')
+        ea = ea.replace('#property version "0.210"', '#property version "0.180"')
         previous = '      string previousStatus=csmPanelStatus;\n'
         repaint = 'RenderAfterPanelEdit(previousStatus);return;'
         self.assertEqual(ea.count(previous), 1)
@@ -419,7 +421,7 @@ class ConnectorSourceTests(unittest.TestCase):
     def test_shared_wire_fixture_matches_native_test_literals(self):
         fixture = json.loads((ROOT / 'tests/fixtures/mt5_wire_v1.json').read_text())
         native = (ROOT / 'Scripts/Chu_Journal_Wire_Tests.mq5').read_text()
-        for key in ('unknown', 'confirmed', 'event_ack', 'snapshot_ack'):
+        for key in ('unknown', 'confirmed', 'event_ack', 'snapshot_ack', 'activation', 'identity'):
             literal = json.dumps(json.dumps(fixture[key], separators=(',', ':')))
             self.assertIn(literal, native)
         self.assertIn(fixture['ticket'], native)

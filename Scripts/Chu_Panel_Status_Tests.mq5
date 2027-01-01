@@ -4,7 +4,7 @@
 // pairing, device files, sender lock, account changes or HTTP in this test.
 #include "../Experts/ChuSniper/JournalFacts.mqh"
 bool reporting=false,lockAvailable=false,stateReadable=true,testerMode=false;
-string fixtureOrigin="https://example.invalid";
+string fixtureOrigin=JOURNAL_TRUSTED_ORIGIN;
 int lockOpens=0,lockCloses=0,deviceReads=0,httpCalls=0;
 int FixtureOpen(string path,int flags){lockOpens++;return lockAvailable?71:INVALID_HANDLE;}
 void FixtureClose(int handle){if(handle==71)lockCloses++;}
@@ -603,7 +603,7 @@ void CheckSecondary()
    fixtureOrigin="http://example.invalid";JournalInit();RenderPanel();
    Check(StringFind(PanelInputText("journal"),"origen")>=0 && lockOpens==0 && deviceReads==0,
          "invalid origin never implies a live sender");
-   fixtureOrigin="https://example.invalid";
+   fixtureOrigin=JOURNAL_TRUSTED_ORIGIN;
    JournalInit();JournalTimer();
    chuLicenseStatus=CHU_LICENSE_MISSING;csmPanelStatus="License Required";RenderPanel();
    Check(lockOpens==1 && deviceReads==0 && httpCalls==0,"secondary never loads credentials or sends");

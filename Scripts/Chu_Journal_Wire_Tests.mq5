@@ -23,5 +23,23 @@ void OnStart()
    Check(!JournalAckMatches("{\"protocol\":1,\"ack\":[\"e-1\"]}","[\"e-1\"]","null",false),"missing checkpoint");
    Check(JournalAckMatches("{\"ack\":[\"e-1\"],\"protocol\":1}","[\"e-1\"]","null",true),"snapshot ACK");
    Check(!JournalOriginValid("http://example.invalid") && !JournalOriginValid("https://user@example.invalid"),"HTTPS only");
+   Check(!JournalOriginValid("https://example.invalid") && JournalOriginValid(JOURNAL_TRUSTED_ORIGIN),"compiled origin");
+   string instance;StringInit(instance,64,'a');
+   string id=JournalActivationBody("Synthetic","Demo-1","123456","USD","");
+   Check(id=="{\"broker\":\"Synthetic\",\"server\":\"Demo-1\",\"login\":\"123456\",\"currency\":\"USD\",\"protocol\":1,\"terminal\":\"Chu Sniper Manager\"}","activation body");
+   string reply="{\"protocol\":1,\"manager\":\"0.21.0\",\"instance_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"account_id\":\"11111111-1111-1111-1111-111111111111\",\"device_id\":null,\"history_start\":\"2026-01-01\",\"license_seconds\":120,\"broker\":\"Synthetic\",\"server\":\"demo-1\",\"login\":\"123456\",\"currency\":\"USD\",\"token\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}";
+   Check(JournalActivationMatches(reply,instance,id),"licensed terminal");
+   Check(!JournalActivationMatches(reply,instance,JournalActivationBody("Synthetic","Demo-2","123456","USD","")),
+         "wrong server");
+   Check(!JournalActivationMatches(reply,instance,JournalActivationBody("Other","Demo-1","123456","USD","")),
+         "wrong broker");
+   Check(!JournalActivationMatches(reply,instance,JournalActivationBody("Synthetic","Demo-1","123456","EUR","")),
+         "wrong currency");
+   Check(!JournalActivationMatches(reply,"other",id),"wrong terminal");
+   StringReplace(reply,"0.21.0","0.20.2");
+   Check(!JournalActivationMatches(reply,instance,id),"wrong version");
+   Check(JournalPermissionFresh(120,100,100,120099,219) &&
+         !JournalPermissionFresh(120,100,100,120100,219) && !JournalPermissionFresh(120,100,100,120099,220) &&
+         !JournalPermissionFresh(120,100,100,99,101),"exclusive lifetime from request start");
    Print("Journal wire fixtures: failures=",failures);
 }

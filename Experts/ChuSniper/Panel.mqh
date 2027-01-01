@@ -470,7 +470,7 @@ void RefreshProjectionStatus()
 }
 void DrawPanelTitle(const int x,const int y)
 {
-   string title="Chu Sniper | v0.20.2 | "+AccountModeCaption()+" | "+ChuLicenseCaption(chuLicenseStatus)+(SupportedTradingAccount()?"":" (solo vista)");
+   string title="Chu Sniper | v0.21.0 | "+AccountModeCaption()+" | "+ChuLicenseCaption(chuLicenseStatus)+(SupportedTradingAccount()?"":" (solo vista)");
    // The six-point font floor stops shrinking before the chart does.
    if(panelDrawScale<0.55)StringReplace(title," | "," ");
    DrawPanelButton("title",x,y,407,title);

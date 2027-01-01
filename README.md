@@ -1,6 +1,6 @@
 # Chu Sniper Manager
 
-MetaTrader 5 Expert Advisor for preparing orders and managing positions from a chart. **v0.20.2** (MQL5 `0.202`) · [Changelog](CHANGELOG.md) · [Roadmap and QA](docs/ROADMAP.md)
+MetaTrader 5 Expert Advisor for preparing orders and managing positions from a chart. **v0.21.0** (MQL5 `0.210`) · [Changelog](CHANGELOG.md) · [Roadmap and QA](docs/ROADMAP.md)
 
 **Use an isolated demo hedging account for setup and testing.** The EA supports operator-directed trading on Demo and Real retail hedging accounts. Netting and contest accounts are view-only. Never use live accounts for verification.
 
@@ -8,7 +8,7 @@ MetaTrader 5 Expert Advisor for preparing orders and managing positions from a c
 
 1. Copy the contents of `Experts/` and `Scripts/` into the matching folders in the demo terminal's `MQL5/` directory. Preserve the header paths.
 2. Follow the [license setup](docs/licensing.md) to check the public key. Open [Chu_Sniper_Manager.mq5](Experts/Chu_Sniper_Manager.mq5) in MetaEditor and press **F7**.
-3. Check the compiler log for zero errors and record any warnings. Attach the EA to a demo chart and enter your **License Key**. Keep chart settings and presets private.
+3. Check the compiler log for zero errors and record any warnings. Attach the EA to a demo chart. For Journal 0.7.0, use the [online activation steps](docs/journal-connector.md#setup). For standalone use, leave Journal off and enter your **License Key**. Keep chart settings and presets private.
 
 For command-line builds on Windows, run `MetaEditor64.exe /compile:"<full path>/Chu_Sniper_Manager.mq5" /log`.
 

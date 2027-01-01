@@ -1,6 +1,10 @@
 # Manager and Journal QA handoff
 
-**Manager 0.20.2 · Joint QA open.** Follow [SJ-007 · loldlm1/sniper_journal#94](https://github.com/loldlm1/sniper_journal/issues/94) for the acceptance criteria, [T02 · loldlm1/sniper_journal#96](https://github.com/loldlm1/sniper_journal/issues/96) for the Manager panel checklist and [draft PR loldlm1/sniper_journal#103](https://github.com/loldlm1/sniper_journal/pull/103) for integration progress. The Journal 0.6.0 redesign merged in [loldlm1/sniper_journal#93](https://github.com/loldlm1/sniper_journal/pull/93).
+**Manager 0.21.0 and Journal 0.7.0 · In progress.** [SJ-008](https://github.com/loldlm1/sniper_journal/issues/104) covers the compatible panel, online activation and five simultaneous connections per user. Follow [Journal draft #132](https://github.com/loldlm1/sniper_journal/pull/132) and the [joint verification ticket](https://github.com/loldlm1/sniper_journal/issues/115). Native runtime verification on the candidate remains **NOT RUN**. Only isolated hedging demos or Strategy Tester are eligible for verification.
+
+## Previous campaign
+
+[Manager 0.20.2 #59](https://github.com/loldlm1/chu_mt5_panel_project/pull/59) and [Journal 0.6.0 #103](https://github.com/loldlm1/sniper_journal/pull/103) closed [SJ-007](https://github.com/loldlm1/sniper_journal/issues/94). The owner amendment below applies only to that campaign.
 
 **Owner amendment · 28 December 2026.** For loldlm1/sniper_journal#94 and its tickets, verify confirmed corrections with focused automated checks. Follow [AGENTS.md](../AGENTS.md) for independent Standards and Spec reviews and for deciding when corrections warrant a fresh pair. After resolving the findings and completing any required reassessment, run the full automated suite separately on the final integrated Journal and Manager revisions. Keep both PRs in draft until required checks pass and all actionable findings are resolved. Record failures and retests. Product behavior, protection, privacy and performance requirements still apply.
 

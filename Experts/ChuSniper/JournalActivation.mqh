@@ -1,0 +1,154 @@
+#ifndef CSM_JOURNAL_ACTIVATION
+#define CSM_JOURNAL_ACTIVATION
+// A saved credential can request activation. Only a fresh server heartbeat
+// permits online use. Temporary globals are scoped to this terminal session.
+string journalPending="",journalPendingHash="",journalPendingAccount="";
+string journalAccount="",journalAccessHint="";
+bool journalResumePending=false,journalActivated=false;
+
+void JournalResetActivation()
+{
+   journalPending=journalPendingHash=journalPendingAccount="";
+   journalAccount=journalAccessHint="";
+   journalResumePending=journalActivated=false;
+}
+string JournalPermissionKey(const string device)
+{
+   if(journalRoot=="" || !JournalUuidValid(device) || StringLen(journalInstance)!=64 ||
+      !JournalOriginValid(JournalOrigin))return "";
+   string hash=JournalHash(journalRoot+"|"+journalInstance+"|"+JOURNAL_MANAGER_VERSION+"|"+device);
+   return hash==""?"":"CSJ."+StringSubstr(hash,0,54);
+}
+void JournalWithdraw()
+{
+   if(journalLock==INVALID_HANDLE)return;
+   string key=JournalPermissionKey(journalDevice);
+   if(key=="")return;
+   GlobalVariableDel(key+".ttl");GlobalVariableDel(key+".tick");GlobalVariableDel(key+".utc");
+}
+bool JournalPublish(const ulong ttl,const ulong tick,const ulong wall)
+{
+   string key=JournalPermissionKey(journalDevice);
+   if(key=="" || journalLock==INVALID_HANDLE || !journalActivated || journalIdentity!=JournalIdentity() ||
+      !JournalPermissionFresh(ttl,tick,wall,GetTickCount64(),(ulong)TimeGMT()))return false;
+   // Publish lifetime last. An interrupted update cannot refresh a prior grant.
+   JournalWithdraw();
+   return GlobalVariableTemp(key+".tick") && GlobalVariableTemp(key+".utc") && GlobalVariableTemp(key+".ttl") &&
+      GlobalVariableSetOnCondition(key+".tick",(double)tick,0) &&
+      GlobalVariableSetOnCondition(key+".utc",(double)wall,0) &&
+      GlobalVariableSetOnCondition(key+".ttl",(double)ttl,0);
+}
+bool JournalOnlineFresh()
+{
+   if(!JournalEnabled || journalIdentity=="" || journalStorageFailed || journalRejected || journalRevoked ||
+      journalIdentity!=JournalIdentity())return false;
+   string device;
+   if(!GuardianCurrentDevice(device))return false;
+   if(journalLock!=INVALID_HANDLE && (!journalActivated || journalDevice!=device))return false;
+   string key=JournalPermissionKey(device);
+   double ttl=0,tick=0,utc=0,check=0;
+   return key!="" && GlobalVariableGet(key+".ttl",ttl) && ttl>0 && GlobalVariableGet(key+".tick",tick) &&
+      GlobalVariableGet(key+".utc",utc) && GlobalVariableGet(key+".ttl",check) && check==ttl &&
+      JournalPermissionFresh((ulong)ttl,(ulong)tick,(ulong)utc,GetTickCount64(),(ulong)TimeGMT());
+}
+bool JournalLoadPending()
+{
+   string path=journalRoot+"activation";
+   if(FileIsExist(path+".tmp"))return false;
+   if(!FileIsExist(path))return true;
+   string value,fields[];
+   if(!JournalReadText(path,value,512) || StringSplit(value,10,fields)!=4 ||
+      fields[0]!=JournalHash(StringSubstr(value,65)) || !JournalTokenValid(fields[1]) ||
+      StringLen(fields[2])!=64 || !JournalUuidValid(fields[3]))return false;
+   // A crash after saving the active device and before removing the pending
+   // file must never reset the cursor or the generation.
+   if(journalToken==fields[1])return FileDelete(path);
+   journalPending=fields[1];journalPendingHash=fields[2];journalPendingAccount=fields[3];
+   return true;
+}
+bool JournalCredentialRefused(const int code,const ulong now)
+{
+   if(code!=401 && code!=403 && code!=426)return false;
+   JournalWithdraw();journalActivated=false;
+   GuardianPublishDenial(code);
+   journalAccessHint=code==426?"actualiza Manager":code==403?"revisa licencia":"";
+   if(code==401)journalRevoked=true;
+   JournalFailure(now,"transport");
+   return true;
+}
+string JournalTerminalBody(const string code="")
+{
+   return JournalActivationBody(AccountInfoString(ACCOUNT_COMPANY),AccountInfoString(ACCOUNT_SERVER),
+      JournalUInt((ulong)AccountInfoInteger(ACCOUNT_LOGIN)),AccountInfoString(ACCOUNT_CURRENCY),code);
+}
+bool JournalActivationFailure(const int status,const ulong now)
+{
+   journalAccessHint=status==426?"actualiza Manager":status==403?"revisa licencia":
+      status==409?"revisa cuenta y moneda":status==401 || status==422?"genera otro codigo":"revisa WebRequest";
+   JournalFailure(now,"transport");return false;
+}
+bool JournalStartActivation(const ulong now)
+{
+   if(!JournalTokenValid(JournalPairingCode))
+   {if(!journalRevoked)journalAccessHint="falta codigo";return false;}
+   string hash=JournalHash(JournalPairingCode);
+   if(hash=="" || hash==journalCodeHash)return false;
+   string body=JournalTerminalBody(JournalPairingCode),reply;
+   int status=JournalHttp(JournalOrigin,"activate","",body,reply);
+   if(status!=200 || !JournalActivationMatches(reply,journalInstance,body) || JournalField(reply,"device_id")!="null")
+      return JournalActivationFailure(status,now);
+   string token=JournalPlain(JournalField(reply,"token")),account=JournalPlain(JournalField(reply,"account_id"));
+   if(!JournalTokenValid(token))return JournalActivationFailure(0,now);
+   // Save the bearer *before* consuming the code. A restart can finish with
+   // this file alone, whether the server already promoted the bearer or not.
+   string record=token+"\n"+hash+"\n"+account,digest=JournalHash(record);
+   if(digest=="" || !JournalWriteText(journalRoot+"activation",digest+"\n"+record))
+   {journalStorageFailed=true;return false;}
+   journalPending=token;journalPendingHash=hash;journalPendingAccount=account;
+   journalResumePending=false;journalAccessHint="vinculando";JournalSuccess(now);return true;
+}
+bool JournalPair(const ulong now)
+{
+   string body=JournalTerminalBody(),reply;
+   bool recover=journalResumePending;
+   int status=JournalHttp(JournalOrigin,recover?"activate":"pair",journalPending,body,reply);
+   if(status==401 && !recover)
+   {
+      // The reply may have been lost after commit. Check the same bearer on
+      // the active-device route before ever requesting a replacement code.
+      journalResumePending=true;JournalSuccess(now);return false;
+   }
+   if(status!=(recover?200:201))return JournalActivationFailure(status,now);
+   string device=JournalPlain(JournalField(reply,"device_id")),start=JournalPlain(JournalField(reply,"history_start"));
+   if(!JournalActivationMatches(reply,journalInstance,body) || !JournalUuidValid(device) ||
+      JournalPlain(JournalField(reply,"account_id"))!=journalPendingAccount || StringLen(start)!=10)
+      return JournalActivationFailure(0,now);
+   StringReplace(start,"-",".");long basis=(long)StringToTime(start+" 00:00:00");
+   if(basis<=86400)return JournalActivationFailure(0,now);
+   JournalWithdraw();
+   journalAccount=journalPendingAccount;journalDevice=device;journalToken=journalPending;
+   journalCodeHash=journalPendingHash;journalVersion=0;
+   // Neither a new link nor a new device inherits a classic confirmation.
+   GuardianPublishDenial(0);
+   journalHistoryStart=basis-86400;journalCursor=journalHistoryStart;journalAuditCursor=journalHistoryStart;
+   if(!JournalSaveState() || !JournalLoadQueue() || !FileDelete(journalRoot+"activation"))
+   {journalStorageFailed=true;return false;}
+   journalPending=journalPendingHash=journalPendingAccount="";
+   journalRevoked=false;journalRejected=false;journalAuditIncomplete=false;journalError="";journalWindowStart=0;journalLivePhase=0;
+   journalHeartbeatAt=0;journalSnapshotAt=0;journalLiveAt=0;journalAuditAt=0;
+   journalActivated=true;journalAccessHint="esperando conexion";
+   JournalSuccess(now);Print("Journal: device paired; clear pairing code from EA inputs");return true;
+}
+bool JournalResume(const ulong now)
+{
+   string body=JournalTerminalBody(),reply;
+   int status=JournalHttp(JournalOrigin,"activate",journalToken,body,reply);
+   if(JournalCredentialRefused(status,now))return false;
+   if(status!=200 || !JournalActivationMatches(reply,journalInstance,body) ||
+      JournalPlain(JournalField(reply,"device_id"))!=journalDevice)
+      return JournalActivationFailure(status,now);
+   journalAccount=JournalPlain(JournalField(reply,"account_id"));
+   journalActivated=true;journalHeartbeatAt=0;journalAccessHint="esperando conexion";
+   JournalSuccess(now);return true;
+}
+#endif
