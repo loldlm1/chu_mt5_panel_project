@@ -23,12 +23,31 @@ void OnStart()
    Check(!JournalAckMatches("{\"protocol\":1,\"ack\":[\"e-1\"]}","[\"e-1\"]","null",false),"missing checkpoint");
    Check(JournalAckMatches("{\"ack\":[\"e-1\"],\"protocol\":1}","[\"e-1\"]","null",true),"snapshot ACK");
    Check(!JournalOriginValid("http://example.invalid") && !JournalOriginValid("https://user@example.invalid"),"HTTPS only");
-   Check(!JournalOriginValid("https://example.invalid") && JournalOriginValid(JOURNAL_TRUSTED_ORIGIN),"compiled origin");
+   Check(!JournalOriginValid("https://unrelated.invalid") && JournalOriginValid(JOURNAL_TRUSTED_ORIGIN),"compiled origin");
+#ifdef CHU_JOURNAL_QA
+   Check(JournalOriginValid("https://127.0.0.1:18443") && !JournalOriginValid("https://sniperjournal.duckdns.org"),
+         "QA profile allows loopback only");
+#else
+#ifdef CHU_JOURNAL_DEPLOYMENT_ORIGIN
+   Check(JournalOriginValid(CHU_JOURNAL_DEPLOYMENT_ORIGIN) && !JournalOriginValid("https://127.0.0.1:18443"),
+         "continuing deployment keeps its original exact HTTPS origin");
+#else
+   Check(JournalOriginValid("https://sniperjournal.duckdns.org") && !JournalOriginValid("https://127.0.0.1:18443"),
+         "standard profile allows production only");
+#endif
+#endif
    string instance;StringInit(instance,64,'a');
    string id=JournalActivationBody("Synthetic","Demo-1","123456","USD","");
    Check(id=="{\"broker\":\"Synthetic\",\"server\":\"Demo-1\",\"login\":\"123456\",\"currency\":\"USD\",\"protocol\":1,\"terminal\":\"Chu Sniper Manager\"}","activation body");
-   string reply="{\"protocol\":1,\"manager\":\"0.21.0\",\"instance_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"account_id\":\"11111111-1111-1111-1111-111111111111\",\"device_id\":null,\"history_start\":\"2026-01-01\",\"license_seconds\":120,\"broker\":\"Synthetic\",\"server\":\"demo-1\",\"login\":\"123456\",\"currency\":\"USD\",\"token\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}";
+   string reply="{\"protocol\":1,\"manager\":\"0.21.0\",\"instance_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"account_id\":\"11111111-1111-1111-1111-111111111111\",\"device_id\":null,\"history_start\":\"2026-01-01\",\"license_seconds\":120,\"broker\":\"Synthetic\",\"server\":\"Demo-1\",\"login\":\"123456\",\"currency\":\"USD\",\"token\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}";
    Check(JournalActivationMatches(reply,instance,id),"licensed terminal");
+   string accented=reply;
+   StringReplace(accented,"Demo-1","MÉXICO-1");
+   StringReplace(accented,"Synthetic","BRÓKER");
+   Check(JournalActivationMatches(accented,instance,JournalActivationBody("BRÓKER","MÉXICO-1","123456","USD","")),
+         "verified terminal spelling");
+   Check(!JournalActivationMatches(accented,instance,JournalActivationBody("BRÓKER","MEXICO-1","123456","USD","")),
+         "server accent is significant");
    Check(!JournalActivationMatches(reply,instance,JournalActivationBody("Synthetic","Demo-2","123456","USD","")),
          "wrong server");
    Check(!JournalActivationMatches(reply,instance,JournalActivationBody("Other","Demo-1","123456","USD","")),

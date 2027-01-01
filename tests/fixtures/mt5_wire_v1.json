@@ -46,7 +46,7 @@
     "history_start": "2026-01-01",
     "license_seconds": 120,
     "broker": "Synthetic",
-    "server": "demo-1",
+    "server": "Demo-1",
     "login": "123456",
     "currency": "USD",
     "token": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"

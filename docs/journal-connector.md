@@ -10,7 +10,10 @@ remains independent. A standalone key cannot authorize Journal.
    a demo account for validation. Select the matching Journal account.
    Check the broker company, server, decimal login and currency against
    MT5. Issue a 30-day online license. Correct any mistake before pairing.
-2. Allow `https://sniperjournal.duckdns.org` in the MT5 WebRequest list.
+2. Allow the exact HTTPS origin shown with the Manager download in the
+   MT5 WebRequest list. The standard build uses
+   `https://sniperjournal.duckdns.org`. If no address is shown, confirm it
+   with the service administrator. The browser address can differ.
    Set `JournalEnabled=true` and `JournalOrigin` to that exact origin
    in F7. A different origin, path or trailing slash stops the connector.
    A private build compiled with `CHU_JOURNAL_QA` accepts **only**
@@ -32,12 +35,43 @@ remains independent. A standalone key cannot authorize Journal.
    before pairing, generate another one. Revoke a device in Journal before
    replacing it. The original packets stay with their device.
 
+### Continuing an earlier HTTPS deployment
+
+Keep the original terminal, account, exact origin, private files and offset
+settings. Leave `JournalPairingCode` blank for an existing pairing. If the
+download lists a different address, stop and request an approved build for
+the original service. Switching the address selects a different queue.
+Never move credentials, rename packets or change the address to try a new
+service. If the original service no longer exists, ask its administrator to
+reconcile outstanding work and Guardian reservations before replacement.
+
+For an existing service at a previously supported HTTPS origin, its operator
+can build a separate EX5 for that one address. Prepend the following line
+to private build copies of the EA and wire script, substituting the verified
+original origin for this **synthetic example**.
+
+```mql5
+#define CHU_JOURNAL_DEPLOYMENT_ORIGIN "https://prior.invalid"
+```
+
+Check the remaining source against the approved revision. Use no QA define.
+Compile, verify the wire script accepts the exact origin and rejects unrelated
+ones, and run the expiry script built for that profile on an isolated demo.
+Check recovery of the original queue, including its cursor and pending packet.
+Confirm the approved release's `origin` metadata and EX5 digest match the
+artifact on that service. Store separate service profiles in separate release
+directories. Verify the same device, fresh admission, Guardian configuration
+and replay acknowledgments before resuming normal operation. Each build has
+one fixed destination. An EA input cannot extend it.
+
 ### Private loopback build
 
 Use an isolated, flat hedging demo and a fresh chart. Keep algorithmic trading
 off. Use a disposable Journal database, private HTTPS certificate and the
 exact loopback WebRequest origin above. Never add a global trust exception.
 Keep the QA EX5 and its approval list out of the public distribution.
+Use `"origin": "https://127.0.0.1:18443"` in the private release entry. Verify
+that the MT5 page shows this address even from a different browser origin.
 
 In a private staging tree, prepend the single line `#define CHU_JOURNAL_QA 1`
 to a copy of `Experts/Chu_Sniper_Manager.mq5` named

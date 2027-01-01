@@ -46,7 +46,7 @@ bool GuardianHasEvidence(const string root)
       // Old installations may have paired before any Guardian exchange.
       // Cache the exact path only. Never read credentials to classify a peer.
       guardianStatePath="";
-      if(JournalOriginValid(JournalOrigin))
+      if(JournalLegacyOrigin(JournalOrigin))
       {
          string identity=GuardianIdentity();
          if(identity=="")return true;
@@ -273,6 +273,15 @@ bool GuardianStoreLease(const GuardianLease &lease,const string response,bool &l
    if(!GuardianWriteRecord(guardianRoot+"lease",record) || !JournalConfirmPolicy(lease.device,lease.sequence))return false;
    return !denied || FileDelete(guardianRoot+"denied");
 }
+// Only a connector-level refusal ends processing here. Guardian must
+// persist its own denial on a 401, including the audit-specific evidence.
+bool GuardianHandleRefusal(const int status,const ulong now,const string reply,bool &denied)
+{
+   if(status==401){JournalWithdraw();journalAccessHint=JournalRefusalHint(status,reply);}
+   else if(JournalCredentialRefused(status,now,reply))return true;
+   denied=status==401 || status==409 || status==413 || status==422;
+   return false;
+}
 bool GuardianRefresh(const ulong now)
 {
    if(journalLock==INVALID_HANDLE || guardianRoot=="" || guardianInstance=="" || journalIdentity!=JournalIdentity() ||
@@ -290,11 +299,10 @@ bool GuardianRefresh(const ulong now)
    string body="{\"protocol\":1,\"instance_id\":"+JournalQuote(guardianInstance)+",\"sequence\":"+JournalUInt(sequence)+"}";
    string reply;ulong sentTick=GetTickCount64(),sentWall=(ulong)TimeGMT();
    int status=JournalHttp(JournalOrigin,"guardian/lease",journalToken,body,reply);
-   if(status!=401 && JournalCredentialRefused(status,now,reply))return true;
-   if(status==401){JournalWithdraw();journalAccessHint=JournalRefusalHint(status,reply);}
+   bool denied=false;
+   if(GuardianHandleRefusal(status,now,reply,denied))return true;
    guardianAuditRecovery="";
    GuardianLease lease;
-   bool denied=status==401 || status==409 || status==413 || status==422;
    // The sender is the sole writer of the Journal device state. Check its
    // generation even if the Guardian mutex will not be available below.
    string current;

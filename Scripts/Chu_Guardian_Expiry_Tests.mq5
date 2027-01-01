@@ -1273,7 +1273,12 @@ void CheckLegacyLink()
    legacyState=path;
    fixtureOrigin="https://other.invalid";
    Check(PeerClassic(true) && stateReads==0,"other origins are never probed for credentials");
-   fixtureOrigin="";
+   legacyState=JournalSyncFolder(JournalHash(fakeIdentity+"|"+fixtureOrigin))+"state";
+   Check(!JournalOriginValid(fixtureOrigin) && PeerClassic(false) && stateReads==0,
+         "saved earlier HTTPS origin holds without authorizing traffic");
+   legacyState+=".tmp";
+   Check(PeerClassic(false) && stateReads==0,"interrupted earlier HTTPS state also holds");
+   legacyState=path;fixtureOrigin="";
    Check(PeerClassic(true) && stateReads==0,"empty origin does not search for a device");
    fixtureOrigin=JOURNAL_TRUSTED_ORIGIN;fakeIdentity="second-account";GuardianClientInit();
    Check(PeerClassic(true) && stateReads==0,"another account does not inherit legacy link evidence");
@@ -1282,6 +1287,29 @@ void CheckLegacyLink()
    Check(guardianRoot==CaseFolder() && GuardianWriteRecord(CaseFolder()+"mode","classic") && PeerClassic(true),
          "confirmed classic remains independent of network availability");
    journalLock=saved;legacyState="";fixtureEnabled=true;EndSender();
+}
+// Rehearse the original device and packet layout in this run's private
+// folder. The connector uses the fixture label, network and lock adapters.
+void CheckQueueContinuity()
+{
+   fixtureOrigin=JOURNAL_TRUSTED_ORIGIN;fixtureEnabled=true;
+   string identity=JournalIdentity(),scope=JournalHash(identity+"|"+fixtureOrigin);
+   string original=CSM_FILES+"CSJ\\sync-"+scope+"\\";
+   journalRoot=runFolder+original;
+   journalDevice=testDevice;StringInit(journalToken,43,'a');StringInit(journalCodeHash,64,'b');
+   journalVersion=7;journalHistoryStart=1000;journalCursor=2000;journalAuditCursor=1000;
+   JournalPacket sent={},saved={};
+   sent.endpoint="sync/events";sent.ids="[]";sent.cursor=3000;sent.audit=1000;
+   sent.checkpoint="{\"start_ms\":\"2000000\",\"end_ms\":\"3000000\"}";
+   sent.body="{\"protocol\":1,\"events\":[],\"checkpoint\":"+sent.checkpoint+"}";
+   journalStorageFailed=false;journalQueueBytes=0;ArrayResize(journalQueueFiles,0);
+   bool seeded=JournalSaveState() && JournalPutPacket(7,sent);
+   JournalInit();
+   bool matched=journalRoot==original && journalLock==INVALID_HANDLE;
+   journalRoot=runFolder+journalRoot;
+   Check(seeded && matched && JournalLoadState() && journalDevice==testDevice && journalVersion==7 &&
+         journalCursor==2000 && JournalLoadQueue() && JournalReadPacket(saved) && saved.body==sent.body &&
+         saved.checkpoint==sent.checkpoint && saved.cursor==3000,"same approved origin resumes the original queue");
 }
 void CheckUnavailableIdentity()
 {
@@ -1685,6 +1713,7 @@ void OnStart()
       CheckLegacyEscalation(statuses[i],false);
    }
    CheckOnlineAccess();
+   CheckQueueContinuity();
    Check(unsafePaths==0,"all native file operations remained inside this fixture");
    Print("Guardian expiry fixture failures: ",failures);
 }

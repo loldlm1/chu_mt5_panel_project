@@ -137,8 +137,8 @@ bool JournalUuidValid(const string value)
    }
    return true;
 }
-// Journal folds the server name and accepts case variants of the broker at
-// pairing. Match ASCII case only. Other characters must still agree exactly.
+// Match verified terminal spelling. Keep ASCII case tolerance for older
+// server replies. Other characters must still agree exactly.
 bool JournalLabelMatches(const string wire,const string expected)
 {
    if(StringLen(expected)<=2 || expected=="null" || StringLen(wire)!=StringLen(expected))return false;
@@ -159,11 +159,31 @@ bool GuardianLabelMatches(const string wire,const string terminal)
 #ifdef CHU_JOURNAL_QA
 #define JOURNAL_TRUSTED_ORIGIN "https://127.0.0.1:18443"
 #else
+// A continuing deployment can build for its original exact HTTPS origin.
+// There is still just one destination, fixed before distribution.
+#ifdef CHU_JOURNAL_DEPLOYMENT_ORIGIN
+#define JOURNAL_TRUSTED_ORIGIN CHU_JOURNAL_DEPLOYMENT_ORIGIN
+#else
 #define JOURNAL_TRUSTED_ORIGIN "https://sniperjournal.duckdns.org"
 #endif
+#endif
+// Only for locating earlier local state. This syntax test never authorizes a request.
+bool JournalLegacyOrigin(const string value)
+{
+   if(StringFind(value,"https://")!=0 || StringLen(value)<=8 || StringLen(value)>200) return false;
+   for(int i=8;i<StringLen(value);i++)
+   {
+      ushort ch=StringGetCharacter(value,i);
+      if(!((ch>=65 && ch<=90)||(ch>=97 && ch<=122)||(ch>=48 && ch<=57)||ch==45||ch==46||ch==58)) return false;
+   }
+   return true;
+}
 bool JournalOriginValid(const string value)
 {
-   return value==JOURNAL_TRUSTED_ORIGIN;
+#ifndef CHU_JOURNAL_QA
+   if(value=="https://127.0.0.1:18443")return false;
+#endif
+   return value==JOURNAL_TRUSTED_ORIGIN && JournalLegacyOrigin(value);
 }
 string JournalActivationBody(const string company,const string server,const string login,const string currency,const string code)
 {

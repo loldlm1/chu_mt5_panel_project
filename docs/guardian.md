@@ -104,7 +104,11 @@ survives, treat the account as unconfirmed. Restore and reconcile the
 complete profile. A genuinely unused account with only an initial invalid
 lease stays unlinked. For older profiles, even a chart with reporting off
 can detect that device state exists for its exact account and configured
-origin. It does not search other origins. Manager cannot detect a lost link
+origin. This includes earlier HTTPS deployments, even when the current build
+cannot send to that address. The local check tests for the state file or
+its interrupted publication without opening credentials. It does not search
+other origins. For a continuing deployment follow the
+[original-service upgrade steps](journal-connector.md#continuing-an-earlier-https-deployment). Manager cannot detect a lost link
 if every local record has been removed.
 
 If the sender cannot persist the denial, it blocks locally and tries to
@@ -126,7 +130,7 @@ the files and reconcile with the server history before proceeding.
 The requirement to retain every event from sequence 1 applies only to the old access refusal marker. Never
 remove a denial, reservation or audit record to resume trading.
 
-As of 0.20.1, the fingerprint represents a successfully read empty account as well as a non-empty one. Unreadable inventory still blocks new exposure. Journal canonicalizes the server name and compares broker names without regard to case at pairing. Manager accepts ASCII case differences in these two labels only. Non-ASCII characters must match exactly. Login, currency, device and instance must match exactly. The first accepted lease binds the Journal account ID to the paired device locally. Later leases must match that stored binding.
+As of 0.20.1, the fingerprint represents a successfully read empty account as well as a non-empty one. Unreadable inventory still blocks new exposure. Journal canonicalizes the server name and compares broker names without regard to case at pairing. Manager accepts ASCII case differences in these two labels only. Non-ASCII characters must match exactly. Journal 0.7.0 returns the verified terminal spelling on activation and in Guardian configuration. Login, currency, device and instance must match exactly. The instance in a lease request must equal the admitted terminal header before either classic or protected mode is confirmed. The first accepted lease binds the Journal account ID to the paired device locally. Later leases must match that stored binding.
 
 ## Verification
 
