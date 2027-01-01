@@ -177,6 +177,9 @@ double RemainingDirectionalVolume(const int dir,const BrokerRules &b)
 bool SupportedTradingAccount()
 {
    long mode=AccountInfoInteger(ACCOUNT_TRADE_MODE);
+#ifdef CHU_JOURNAL_QA
+   if(mode!=ACCOUNT_TRADE_MODE_DEMO || AccountInfoInteger(ACCOUNT_LOGIN)<=0)return false;
+#endif
    return AccountInfoInteger(ACCOUNT_MARGIN_MODE)==ACCOUNT_MARGIN_MODE_RETAIL_HEDGING &&
           (mode==ACCOUNT_TRADE_MODE_DEMO || mode==ACCOUNT_TRADE_MODE_REAL);
 }

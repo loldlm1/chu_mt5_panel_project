@@ -1,5 +1,5 @@
 #property strict
-#property version "0.202"
+#property version "0.210"
 #include <Trade/Trade.mqh>
 #include "ChuSniper/State.mqh"
 #include "ChuSniper/LicenseRuntime.mqh"
@@ -17,13 +17,16 @@
 
 int OnInit()
 {
+#ifdef CHU_JOURNAL_QA
+   if(!SupportedTradingAccount())return INIT_FAILED;
+#endif
    if(!StartPanelTimer())return INIT_FAILED;
    trade.SetExpertMagicNumber(Magic);
    trade.SetTypeFillingBySymbol(_Symbol);
    ApplyPandoraChartStyle(ChartID());
    for(int i=0;i<ArraySize(trailingPositions);i++)trailingPositions[i].retryAfter=0;
    tradeExecutionEnabled=SupportedTradingAccount();
-   ChuInitializeLicense();
+   ChuInitializeLicense(JournalEnabled);
    csmPanelStatus=chuLicenseStatus!=CHU_LICENSE_VALID?ChuLicenseCaption(chuLicenseStatus):
       (tradeExecutionEnabled?AccountModeCaption()+": selecciona Comprar o Vender":"Vista previa: requiere Demo/Real hedging");
    ObjectsDeleteAll(0,panelObjectPrefix);
@@ -83,6 +86,7 @@ void OnTimer()
    GuardianFlushDeferredAudit();
    GuardianObserveExternal(now);
    GuardianPublishConsumption(now);
+   if(!JournalSyncReady(now)){GuardianKnownConnectorFailure();return;}
    if(GuardianRefresh(now)) return;
    if(GuardianFlushAudit(now)) return;
    JournalTimer();

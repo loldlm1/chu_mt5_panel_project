@@ -100,9 +100,11 @@ double InventoryOrderAmount(const ENUM_ORDER_PROPERTY_DOUBLE key)
 #define PositionGetDouble PositionAmount
 #define PositionGetString PositionText
 #define SymbolInfoTick InventoryQuote
+#define HistorySelectByPosition SelectPositionHistory
 #define OrderCalcProfit ProjectedProfit
 #include "../Experts/ChuSniper/GuardianFacts.mqh"
 #undef OrderCalcProfit
+#undef HistorySelectByPosition
 #undef SymbolInfoTick
 #undef OrdersTotal
 #undef OrderGetTicket
@@ -116,7 +118,15 @@ double InventoryOrderAmount(const ENUM_ORDER_PROPERTY_DOUBLE key)
 #undef PositionGetInteger
 #undef PositionGetDouble
 #undef PositionGetString
+// The paper broker's grant belongs to one synthetic device. A changed
+// sequence must still cancel the durable intent before any dispatch.
+const string deviceId="00000000-0000-0000-0000-000000000001";
+ulong confirmedSequence=0;
+bool ExitPolicyCurrent(const string device,const ulong sequence)
+{return device==deviceId && sequence!=0 && sequence==confirmedSequence;}
+#define JournalPolicyCurrent ExitPolicyCurrent
 #include "../Experts/ChuSniper/GuardianOrders.mqh"
+#undef JournalPolicyCurrent
 #undef GuardianAccountRoot
 #include "../Experts/ChuSniper/Orders.mqh"
 
@@ -136,7 +146,6 @@ int targetCount=0;
 bool basketTP=false,moveQuote=false;
 double winnerTarget=0;
 int winnerQuotes=0,freezeQuote=0,afterWinner=0;
-const string deviceId="00000000-0000-0000-0000-000000000001";
 bool TrailPair()
 {
    return scenario=="trailing alias" || scenario=="trailing distinct" ||
@@ -548,7 +557,7 @@ bool Begin(const MqlTradeRequest &request,GuardianAttempt &a)
 {
    if(scenario=="BE denial" || scenario=="BE recovery"){csmPanelStatus="Guardian: account_risk";return false;}
    ZeroMemory(a);a.protectedMode=true;a.lock=INVALID_HANDLE;
-   a.lease.device=deviceId;a.lease.policy=1;a.lease.ttl=600;
+   a.lease.device=deviceId;a.lease.policy=1;a.lease.ttl=600;a.lease.sequence=confirmedSequence;
    a.lease.issuedTick=GetTickCount64();a.lease.issuedWall=(ulong)TimeGMT();
    a.reservation.id="synthetic";a.reservation.idea="idea-42";a.reservation.device=deviceId;
    a.reservation.action=TRADE_ACTION_SLTP;a.reservation.symbol=_Symbol;a.reservation.policy=1;
@@ -561,6 +570,7 @@ bool Prepare(const MqlTradeRequest &request,GuardianAttempt &a)
    if(!GuardianMarkSending(a))return false;
    if(scenario=="changed TP")currentTarget=112;
    if(scenario=="changed SL")currentStop=102;
+   if(scenario=="changed policy")confirmedSequence++;
    return true;
 }
 #define SymbolInfoTick Quote
@@ -644,7 +654,9 @@ void CheckProtection(const string name,const bool changed)
    if(!GuardianWriteRecord(exitFolder+"mode","protected")){exitFailures++;Print("FAIL protection mode");return;}
    chuVerified=CHU_LICENSE_VALID;chuClaims.account=0;chuClaims.issued=1;chuClaims.expires=0;
    ChuRefreshLicense();
+   confirmedSequence=1;
    ApplyResolvedStop(1,100,true,1,true);
+   confirmedSequence=0;
    string event;
    bool ok=requests==(changed?0:1) && !FileIsExist(GuardianReservationPath()) &&
       GuardianReadRecord(GuardianDeviceRoot(deviceId)+(changed?"event-00000000000000000002.json":
@@ -1042,17 +1054,20 @@ void OnStart()
    // adapter must still receive a tighter stop and explicit closes.
    // Give the paper getters a nonempty scenario to search without
    // contaminating the read error. The account folder stays unavailable.
+   ChuInitializeLicense(true);
    scenario="tighten";
    exitFolder="";tradeSide=1;requests=0;
    ApplyResolvedStop(1,102,true,1,true);
-   bool improved=requests==1 && lastModified==1;
+   bool improved=chuLicenseStatus==CHU_LICENSE_ONLINE_WAIT && requests==1 && lastModified==1;
    if(!improved)exitFailures++;
    Print(improved?"PASS ":"FAIL ","missing account identity permits a tighter stop");
    CheckMixed("single","60",true,2,"Neto 130.00");
    CheckExit("single",true);
+   chuOnline=false;
    CheckProtection("stable",false);
    CheckProtection("changed TP",true);
    CheckProtection("changed SL",true);
+   CheckProtection("changed policy",true);
    CheckBEDenial(1);CheckBEDenial(-1);
    CheckTarget(false);CheckTarget(true);
    CheckAbsentStop(false);CheckAbsentStop(true);

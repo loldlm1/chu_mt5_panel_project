@@ -703,7 +703,12 @@ bool GuardianAccessCurrent(const bool protectedMode,const bool linked=true)
    {
       if(!linked && GuardianUnlinked(root))return true;
       string mode;
-      if(root!="" && GuardianReadRecord(root+"mode",mode) && mode==(protectedMode?"protected":"classic"))return true;
+      if(root!="" && GuardianReadRecord(root+"mode",mode) && mode==(protectedMode?"protected":"classic"))
+      {
+         if(protectedMode || !JournalEnabled)return true;
+         GuardianLease confirmed;
+         if(GuardianLoad(confirmed)==0)return true;
+      }
    }
    csmPanelStatus="Guardian: bloqueado";return false;
 }
@@ -712,6 +717,8 @@ bool GuardianAccessCurrent(const bool protectedMode,const bool linked=true)
 bool GuardianSubmissionCurrent(const GuardianLease &lease,string &failure)
 {
    bool access=GuardianAccessCurrent(true);
+   if(access && !JournalPolicyCurrent(lease.device,lease.sequence))
+   {access=false;csmPanelStatus="Guardian: bloqueado";}
    long now=(long)TimeGMT();
    if(!ChuRequireEntryLicenseAt(now) || !access){failure="configuration";return false;}
    if(GuardianLeaseFresh(lease,GetTickCount64(),(ulong)now))return true;

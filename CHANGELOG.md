@@ -2,6 +2,12 @@
 
 All accepted updates are recorded here. Project versions use MAJOR.MINOR.PATCH, with one version per merged update. The MQL5 metadata encodes the minor and patch as three digits (e.g. v0.13.0 = 0.130). Intermediate QA commits are part of the same version.
 
+## [0.21.0] — Unreleased
+
+- Activate an approved Manager build against Journal 0.7.0 and verify the broker, server, login and currency before pairing.
+- Resume interrupted pairing and protect the private queue across restarts. Show recovery guidance for unsupported builds, expired codes and license problems.
+- Keep standalone licensing separate. With Journal enabled, increases require fresh online permission. Preserve stop improvements, reductions and closes.
+
 ## [0.20.2] — Unreleased
 
 - Withhold BE and TP coverage when the selection is incomplete. A BE preview limited to stop improvements keeps that restriction through Apply, even if a missing reading recovers before the click.

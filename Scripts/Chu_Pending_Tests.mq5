@@ -32,9 +32,13 @@ public:
 #undef CTrade
 datetime fixtureUTC=100;
 datetime FixtureTime(){return fixtureUTC;}
+// Paper connection shares the same exclusive clock boundary as the heartbeat.
+bool FixtureOnlineFresh(){return JournalPermissionFresh(100,100000,100,(ulong)fixtureUTC*1000,(ulong)fixtureUTC);}
+#define JournalOnlineFresh FixtureOnlineFresh
 #define TimeGMT FixtureTime
 #include "../Experts/ChuSniper/LicenseRuntime.mqh"
 #undef TimeGMT
+#undef JournalOnlineFresh
 #include "../Experts/ChuSniper/ChartStyle.mqh"
 #include "../Experts/ChuSniper/ChartObjects.mqh"
 #include "../Experts/ChuSniper/Positions.mqh"
@@ -615,6 +619,12 @@ void OnStart()
    CheckLicenseWindow("expiry after delete",199,AT_DELETE,"CD",warning);
    CheckLicenseWindow("expiry during reconciliation",199,AT_HISTORY,"CDH",warning);
    CheckLicenseWindow("expiry during final scope check",199,AT_FINAL_SCOPE,"CDH",warning);
+   chuOnline=true;
+   CheckLicenseWindow("online last second",199,STEADY,"CDHS",success);
+   CheckLicenseWindow("online loss before delete",199,AT_CHECK,"C","Journal: sin conexion");
+   CheckLicenseWindow("online loss after delete",199,AT_DELETE,"CD",warning);
+   CheckLicenseWindow("online loss during final scope",199,AT_FINAL_SCOPE,"CDH",warning);
+   chuOnline=false;ChuRefreshLicense();
    for(int path=0;path<2;path++)
    {
       bool replace=path==1;

@@ -3,7 +3,7 @@
 #include "LicenseEd25519.mqh"
 
 enum ChuLicenseStatus { CHU_LICENSE_VALID, CHU_LICENSE_MISSING, CHU_LICENSE_UNCONFIGURED,
-   CHU_LICENSE_INVALID, CHU_LICENSE_ACCOUNT, CHU_LICENSE_EXPIRED, CHU_LICENSE_NOT_YET };
+   CHU_LICENSE_INVALID, CHU_LICENSE_ACCOUNT, CHU_LICENSE_EXPIRED, CHU_LICENSE_NOT_YET, CHU_LICENSE_ONLINE_WAIT };
 struct ChuLicenseClaims { ulong account; ulong issued; ulong expires; };
 const ulong CHU_MAX_TIME=32535215999;
 const ulong CHU_MAX_ACCOUNT=9223372036854775807;
@@ -105,6 +105,7 @@ string ChuLicenseCaption(const ChuLicenseStatus status)
    switch(status)
    {
       case CHU_LICENSE_VALID:return "Licensed";
+      case CHU_LICENSE_ONLINE_WAIT:return "Journal: sin conexion";
       case CHU_LICENSE_MISSING:return "License Required";
       case CHU_LICENSE_UNCONFIGURED:return "License Key Setup Required";
       case CHU_LICENSE_ACCOUNT:return "Account Mismatch";

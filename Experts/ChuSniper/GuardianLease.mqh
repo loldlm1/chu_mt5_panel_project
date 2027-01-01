@@ -17,22 +17,6 @@ bool GuardianLeaseFresh(const GuardianLease &lease,const ulong tick,const ulong 
    if(tick-issuedTick>=ttl*1000 || wall-issuedWall>=ttl)return false;
    return true;
 }
-// Journal folds the server name and accepts case variants of the broker at
-// pairing. Match ASCII case only. Other characters must still agree exactly.
-bool GuardianLabelMatches(const string wire,const string terminal)
-{
-   if(StringLen(terminal)==0 || StringLen(wire)==0)return false;
-   string expected=JournalQuote(terminal);
-   if(expected=="null" || StringLen(wire)!=StringLen(expected))return false;
-   for(int i=0;i<StringLen(expected);i++)
-   {
-      ushort a=StringGetCharacter(expected,i),b=StringGetCharacter(wire,i);
-      if(a>='A' && a<='Z')a+=32;
-      if(b>='A' && b<='Z')b+=32;
-      if(a!=b)return false;
-   }
-   return true;
-}
 // The issuer writes UTC seconds, adding exactly six digits for nonzero
 // microseconds. A broker deal has only millisecond precision. Round the
 // lower bound up. Without a matching timestamp skip the issue second.
@@ -103,7 +87,7 @@ string GuardianAccountRoot()
 {
    string identity=GuardianIdentity();
    if(identity=="")return "";
-   return "CSJ\\acct-"+identity+"\\guardian\\";
+   return JournalAccountFolder(identity)+"guardian\\";
 }
 // Checksum detects interrupted/corrupted local data, not malicious tampering.
 bool GuardianWriteRecord(const string path,const string value)

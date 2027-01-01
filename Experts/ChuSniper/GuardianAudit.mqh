@@ -559,7 +559,8 @@ bool GuardianFlushAudit(const ulong now)
    {if(!legacy)GuardianWriteRecord(marker,"checksum");GuardianInvalidate();FileClose(lock);return false;}
    FileClose(lock);
    string reply;int status=JournalHttp(JournalOrigin,"guardian/events",journalToken,fields[1],reply);
-   bool denied=status==401 || status==409 || status==422 || status==413;
+   bool denied=false;
+   if(GuardianHandleRefusal(status,now,reply,denied))return true;
    if(denied)GuardianPublishDenial(status,true);
    lock=GuardianLock();if(lock==INVALID_HANDLE)return true;
    string active;

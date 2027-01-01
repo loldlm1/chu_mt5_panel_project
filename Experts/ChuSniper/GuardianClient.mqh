@@ -46,13 +46,13 @@ bool GuardianHasEvidence(const string root)
       // Old installations may have paired before any Guardian exchange.
       // Cache the exact path only. Never read credentials to classify a peer.
       guardianStatePath="";
-      if(JournalOriginValid(JournalOrigin))
+      if(JournalLegacyOrigin(JournalOrigin))
       {
          string identity=GuardianIdentity();
          if(identity=="")return true;
          string scope=JournalHash(identity+"|"+JournalOrigin);
          if(scope=="")return true;
-         guardianStatePath="CSJ\\sync-"+scope+"\\state";
+         guardianStatePath=JournalSyncFolder(scope)+"state";
       }
       guardianInspectedRoot=root;guardianInspectedOrigin=JournalOrigin;
       long find=FileFindFirst(root+"account-*",value);
@@ -270,8 +270,17 @@ bool GuardianStoreLease(const GuardianLease &lease,const string response,bool &l
    if(!GuardianWriteRecord(guardianRoot+"mode",lease.enabled?"protected":"classic"))return false;
    string record=origin+"\n"+JournalUInt(lease.issuedTick)+"\n"+
       JournalUInt(lease.issuedWall)+"\n"+JournalCompact(response);
-   if(!GuardianWriteRecord(guardianRoot+"lease",record))return false;
+   if(!GuardianWriteRecord(guardianRoot+"lease",record) || !JournalConfirmPolicy(lease.device,lease.sequence))return false;
    return !denied || FileDelete(guardianRoot+"denied");
+}
+// Only a connector-level refusal ends processing here. Guardian must
+// persist its own denial on a 401, including the audit-specific evidence.
+bool GuardianHandleRefusal(const int status,const ulong now,const string reply,bool &denied)
+{
+   if(status==401){JournalWithdraw();journalAccessHint=JournalRefusalHint(status,reply);}
+   else if(JournalCredentialRefused(status,now,reply))return true;
+   denied=status==401 || status==409 || status==413 || status==422;
+   return false;
 }
 bool GuardianRefresh(const ulong now)
 {
@@ -290,13 +299,15 @@ bool GuardianRefresh(const ulong now)
    string body="{\"protocol\":1,\"instance_id\":"+JournalQuote(guardianInstance)+",\"sequence\":"+JournalUInt(sequence)+"}";
    string reply;ulong sentTick=GetTickCount64(),sentWall=(ulong)TimeGMT();
    int status=JournalHttp(JournalOrigin,"guardian/lease",journalToken,body,reply);
+   bool denied=false;
+   if(GuardianHandleRefusal(status,now,reply,denied))return true;
    guardianAuditRecovery="";
-   string account=JournalPlain(JournalField(reply,"account_id"));GuardianLease lease;
-   bool denied=status==401 || status==409 || status==413 || status==422;
+   GuardianLease lease;
    // The sender is the sole writer of the Journal device state. Check its
    // generation even if the Guardian mutex will not be available below.
    string current;
-   if(status==200 && (!GuardianParseLease(reply,account,journalDevice,guardianInstance,sequence,sentTick,sentWall,lease) ||
+   if(status==200 && (!JournalPolicyMatches(reply,journalDevice,journalSession) ||
+      !GuardianParseLease(reply,journalAccount,journalDevice,guardianInstance,sequence,sentTick,sentWall,lease) ||
       !GuardianCurrentDevice(current) || current!=journalDevice))
       denied=true;
    if(denied)GuardianPublishDenial(status);
@@ -306,9 +317,9 @@ bool GuardianRefresh(const ulong now)
       // Even a well-formed 200 may supersede classic authority, narrow
       // existing policy or conflict with an account binding. Never keep
       // the older permission while the new response cannot be committed.
-      if(status==200 && !denied)
+      if(status==200)
       {
-         GuardianPublishDenial(status);
+         if(!denied)GuardianPublishDenial(status);
          guardianNextRequest=GetTickCount64()+1000;
       }
       return true;
@@ -339,7 +350,7 @@ bool GuardianCurrentDevice(string &device)
    }
    string origin=JournalHash(identity+"|"+JournalOrigin),record,fields[];
    if(origin=="")return false;
-   string path="CSJ\\sync-"+origin+"\\state";
+   string path=JournalSyncFolder(origin)+"state";
    if(FileIsExist(path+".tmp") || !JournalReadText(path,record) || StringSplit(record,10,fields)!=8 ||
       fields[0]!=JournalHash(StringSubstr(record,65)) || !JournalUuidValid(fields[1]))return false;
    device=fields[1];return true;
@@ -355,8 +366,9 @@ int GuardianLoad(GuardianLease &lease)
    if(root=="" || GuardianSenderBlocked(root) || GuardianDenied(root))return -1;
    if(!GuardianHasMode(root))return GuardianUnlinked(root)?0:-1;
    if(!GuardianReadRecord(root+"mode",mode))return -1;
-   if(mode=="classic")return 0; // confirmed classic does not depend on network availability
-   if(!JournalEnabled)return -1;
+   // A standalone chart can keep a confirmed classic configuration. An
+   // online chart needs the current sender's policy, even when it is off.
+   if(!JournalEnabled)return mode=="classic"?0:-1;
    if(!GuardianReadRecord(root+"lease",record) || StringSplit(record,10,fields)!=4 ||
       fields[0]=="" || fields[0]!=JournalHash(JournalOrigin))return -1;
    ulong tick=0,wall=0,seq=0;
@@ -369,7 +381,7 @@ int GuardianLoad(GuardianLease &lease)
       GuardianAuditWaiting(root+device+"\\") || !GuardianReadRecord(root+"account-"+device,account))return -1;
    string instance=JournalHash(TerminalInfoString(TERMINAL_DATA_PATH)+"|"+JournalIdentity());
    if(!GuardianParseLease(fields[3],account,device,instance,seq,tick,wall,lease))return -1;
-   if(mode!=(lease.enabled?"protected":"classic"))return -1;
+   if(mode!=(lease.enabled?"protected":"classic") || !JournalPolicyCurrent(lease.device,lease.sequence))return -1;
    return lease.enabled?1:0;
 }
 #endif

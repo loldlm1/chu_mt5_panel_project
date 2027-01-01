@@ -2,7 +2,7 @@
 // Scope includes the account, server, symbol, magic and chart instance; never TF.
 string PanelPersistenceIdentity()
 {
-   string marker="ChuSniper_StateIdentity";
+   string marker=CSM_MARKER;
    string identity="";
    if(ObjectFind(0,marker)>=0) identity=ObjectGetString(0,marker,OBJPROP_TEXT);
    if(identity=="")
@@ -33,7 +33,7 @@ string PanelPersistenceIdentity()
    string scope=AccountInfoString(ACCOUNT_SERVER)+"|"+_Symbol;
    uint hash=2166136261;
    for(int i=0;i<StringLen(scope);i++) hash=(hash^(uint)StringGetCharacter(scope,i))*16777619;
-   return StringFormat("CSM_state_%I64d_%I64u_%u_%s.txt",AccountInfoInteger(ACCOUNT_LOGIN),Magic,hash,identity);
+   return CSM_FILES+StringFormat("CSM_state_%I64d_%I64u_%u_%s.txt",AccountInfoInteger(ACCOUNT_LOGIN),Magic,hash,identity);
 }
 bool ValidStateNumber(const double v){return MathIsValidNumber(v) && v>=0;}
 string StateNumber(const double v){return DoubleToString(v,16);}

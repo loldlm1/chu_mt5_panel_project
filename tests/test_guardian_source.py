@@ -48,8 +48,9 @@ class GuardianSourceTests(unittest.TestCase):
         self.assertLess(refresh.index('FileClose(lock);\n   string body'), refresh.index('JournalHttp('))
         self.assertIn('if(status!=200){FileClose(lock);return true;}', refresh)
         load = source.split('int GuardianLoad(', 1)[1]
-        self.assertIn('if(mode=="classic")return 0;', load)
-        self.assertIn('if(!JournalEnabled)return -1;', load)
+        self.assertIn('if(!JournalEnabled)return mode=="classic"?0:-1;', load)
+        self.assertIn('JournalPolicyCurrent(lease.device,lease.sequence)', load)
+        self.assertIn('JournalPolicyMatches(reply,journalDevice,journalSession)', refresh)
         self.assertIn('GuardianParseLease(', load)
         self.assertNotIn('JournalHttp(', load)
         self.assertNotIn('OrderSend(', source)

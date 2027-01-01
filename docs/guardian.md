@@ -38,6 +38,28 @@ Older versions could save an inferred order ID before confirming the fills. For 
 
 ## Identity and inventory
 
+On Manager 0.21.0, Journal activation and a fresh heartbeat precede
+Guardian network requests. Online permission and Guardian authorization
+expire independently. Build and license refusals retain queued evidence
+and block increases. A fresh matching policy response is still required
+to clear a refusal. See [online permission](journal-connector.md#online-permission).
+
+
+Check the Journal contact and Guardian messages separately. A sender or
+peer can report contact while Guardian is still blocked. After contact
+expires, a refusal, or a sender restart, wait for a new policy reply for
+this account, device, instance, sequence and connection. The sender
+checks the [connection revision](https://github.com/loldlm1/sniper_journal/blob/main/docs/GUARDIAN-PROTOCOL.md#connection-changes)
+and shares the confirmed sequence only in temporary terminal memory.
+A continuing heartbeat preserves a valid confirmation. A new admission
+cannot revive either a protected lease or a cached classic configuration.
+
+During a pending replacement, loss of authority before deletion preserves
+the original order. After deletion, Manager can stop the replacement but
+cannot restore the deleted order. Check the broker's orders and history
+before trying again. Reconcile unresolved reservations and keep all queued
+audit files. A license renewal or a heartbeat alone cannot release a hold.
+
 A healthy sender keeps the account's confirmed classic mode when you
 turn off Journal. A real refusal still blocks increases after shutdown.
 If an entry is blocked before the lease loads, Manager checks for a
@@ -82,7 +104,11 @@ survives, treat the account as unconfirmed. Restore and reconcile the
 complete profile. A genuinely unused account with only an initial invalid
 lease stays unlinked. For older profiles, even a chart with reporting off
 can detect that device state exists for its exact account and configured
-origin. It does not search other origins. Manager cannot detect a lost link
+origin. This includes earlier HTTPS deployments, even when the current build
+cannot send to that address. The local check tests for the state file or
+its interrupted publication without opening credentials. It does not search
+other origins. For a continuing deployment follow the
+[original-service upgrade steps](journal-connector.md#continuing-an-earlier-https-deployment). Manager cannot detect a lost link
 if every local record has been removed.
 
 If the sender cannot persist the denial, it blocks locally and tries to
@@ -104,9 +130,21 @@ the files and reconcile with the server history before proceeding.
 The requirement to retain every event from sequence 1 applies only to the old access refusal marker. Never
 remove a denial, reservation or audit record to resume trading.
 
-As of 0.20.1, the fingerprint represents a successfully read empty account as well as a non-empty one. Unreadable inventory still blocks new exposure. Journal canonicalizes the server name and compares broker names without regard to case at pairing. Manager accepts ASCII case differences in these two labels only. Non-ASCII characters must match exactly. Login, currency, device and instance must match exactly. The first accepted lease binds the Journal account ID to the paired device locally. Later leases must match that stored binding.
+As of 0.20.1, the fingerprint represents a successfully read empty account as well as a non-empty one. Unreadable inventory still blocks new exposure. Journal canonicalizes the server name and compares broker names without regard to case at pairing. Manager accepts ASCII case differences in these two labels only. Manager removes surrounding whitespace from the terminal company and server labels before comparing them. Accents and interior spaces must match exactly. Journal 0.7.0 returns the verified terminal spelling on activation and in Guardian configuration. Login, currency, device and instance must match exactly. The instance in a lease request must equal the admitted terminal header before either classic or protected mode is confirmed. The first accepted lease binds the Journal account ID to the paired device locally. Later leases must match that stored binding.
 
 ## Verification
+
+On a free chart of an isolated, connected, flat hedging demo, run
+[Expiry](../Scripts/Chu_Guardian_Expiry_Tests.mq5). Check that a peer
+blocks after loss of contact, a late reply stays blocked, and a fresh
+sequence cannot release an older pending replacement. Run the
+[pending](../Scripts/Chu_Pending_Tests.mq5) and
+[exit](../Scripts/Chu_Exit_Tests.mq5) fixtures with the
+[panel prerequisites](panel.md#check-canceled-previews). Check the
+simulated conversion before and after deletion and the tighter stop,
+partial close and full close with online permission unavailable.
+Require zero failures. These scripts simulate the broker and network.
+Record actual connected panel behavior separately.
 
 Run [Chu_Guardian_Recovery_Tests.mq5](../Scripts/Chu_Guardian_Recovery_Tests.mq5) on an unused chart on a connected, flat hedging demo with Journal off. Expect 249 passes and zero failures. This no-order script simulates history and positions, using a unique `SJ007_T02_Recovery_*` folder under MQL5 Files for reservation and audit records. Check actual broker recovery separately.
 

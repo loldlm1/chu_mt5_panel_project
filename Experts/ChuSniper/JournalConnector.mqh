@@ -39,8 +39,10 @@ string JournalIdentity()
    return JournalHash(JournalQuote(company)+"|"+JournalQuote(server)+"|"+
       JournalUInt((ulong)login)+"|"+JournalQuote(currency));
 }
+#include "JournalActivation.mqh"
 void JournalInit()
 {
+   JournalResetActivation();journalInstance="";
    journalShowRole=false;journalAuditIncomplete=false;
    journalIdentity="";journalIdeaRoot="";journalRoot="";journalDevice="";journalToken="";journalCodeHash="";
    journalVersion=0;journalHistoryStart=0;journalCursor=0;journalAuditCursor=0;journalStorageFailed=false;
@@ -51,11 +53,13 @@ void JournalInit()
    if(!JournalEnabled || MQLInfoInteger(MQL_TESTER) || AccountInfoInteger(ACCOUNT_LOGIN)<=0) return;
    journalShowRole=true;
    journalIdentity=JournalIdentity();if(journalIdentity=="") return;
-   string root="CSJ\\acct-"+journalIdentity+"\\";
+   string root=JournalAccountFolder(journalIdentity);
    journalIdeaRoot=root+"ideas\\";
-   if(!JournalOriginValid(JournalOrigin)){Print("Journal: configure an HTTPS origin");return;}
+   if(!JournalOriginValid(JournalOrigin)){Print("Journal: check the approved HTTPS origin");return;}
+   string terminal=TerminalInfoString(TERMINAL_DATA_PATH);if(terminal=="")return;
+   journalInstance=JournalHash(terminal+"|"+journalIdentity);if(journalInstance=="")return;
    string originHash=JournalHash(journalIdentity+"|"+JournalOrigin);if(originHash=="") return;
-   journalRoot="CSJ\\sync-"+originHash+"\\";
+   journalRoot=JournalSyncFolder(originHash);
    journalLock=FileOpen(root+"sender.lock",FILE_READ|FILE_WRITE|FILE_BIN); // no share flags
    if(journalLock==INVALID_HANDLE)
    {
@@ -64,45 +68,106 @@ void JournalInit()
       Print("Journal: this chart cannot send. Check the sender and file access. If the sender closed, verify settings and reinitialize Journal.");
       return;
    }
-   if(!JournalLoadState() || !JournalLoadQueue() || !JournalLoadHints())
+   if(!JournalLoadState() || !JournalLoadQueue() || !JournalLoadHints() || !JournalLoadPending())
    {journalStorageFailed=true;Print("Journal: storage integrity failure; preserve files for recovery");}
+   JournalWithdraw();
+}
+bool JournalBackfilling()
+{
+   return journalCursor<(long)TimeCurrent()-86400;
 }
 // A local sender lock says nothing about network reachability.
 string JournalRoleCaption(string &hint)
 {
    if(journalRoot=="")
    {
-      hint="Verifica la cuenta y el origen HTTPS de Journal en F7.";
+      if(JournalLegacyOrigin(JournalOrigin) && !JournalOriginValid(JournalOrigin))
+         hint="No cambies el origen. Pide la version para el servicio original.\nStop. Keep the queue and request a build for the original service.";
+      else hint="F7: verifica la cuenta y el origen / Check account and origin.\nJournalOrigin + WebRequest: "+JOURNAL_TRUSTED_ORIGIN;
       return "Journal: revisa cuenta y origen";
    }
    if(journalLock==INVALID_HANDLE)
    {
-      hint="Si se cerro el emisor, verifica cuenta, origen y desfase.\n"
-           "F7: aplica JournalEnabled=false y luego true. Revisa permisos.";
+      hint="Sin emisor: revisa cuenta, origen, desfase y permisos.\n"
+           "No sender? Check account, origin, offset and permissions. F7: JournalEnabled false / true.";
       return "Journal: no envia | revisa emisor";
    }
    if(journalStorageFailed)
    {
-      hint="Conserva los archivos privados. Revisa el almacenamiento y el registro Experts antes de reintentar.";
+      hint="Conserva los archivos. Revisa el almacenamiento y el registro Experts.\nKeep files. Check storage and the Experts log before retrying.";
       return "Journal: revisa archivos";
+   }
+   if(journalAccessHint!="")
+   {
+      if(journalAccessHint==JOURNAL_FULL)
+         hint="Journal > MT5: hay 5 cuentas conectadas. Elige una para desconectarla.\n5 accounts connected. Choose one to disconnect in Journal > MT5.";
+      else if(journalAccessHint==JOURNAL_PAUSED)
+         hint="Journal > MT5: permite la reconexion para volver a sincronizar.\nAllow reconnection in Journal > MT5 to resume sync.";
+      else if(journalAccessHint==JOURNAL_EXPIRED || journalAccessHint==JOURNAL_REVOKED)
+         hint=(journalAccessHint==JOURNAL_EXPIRED?"License expired. ":"License revoked. ")+
+              "Renew in Journal > MT5. Keep queue. If unpaired, get a new code.\nRenueva en Journal > MT5. Conserva la cola. Sin vinculo, codigo nuevo.";
+      else if(journalAccessHint==JOURNAL_UPDATE)
+         hint="Instala la version compatible de Manager desde Journal > MT5.\nInstall the supported Manager build from Journal > MT5.";
+      else if(journalAccessHint==JOURNAL_IDENTITY)
+         hint="Comprueba el broker, servidor, cuenta y moneda en Journal > MT5.\nCheck the broker, server, login and currency in Journal > MT5.";
+      else if(journalAccessHint==JOURNAL_NEW_CODE || journalAccessHint==JOURNAL_MISSING_CODE)
+         hint="Genera otro codigo en Journal > MT5. F7: JournalPairingCode.\nGet a new code in Journal > MT5. Paste it privately in F7 within 10 minutes.";
+      else if(journalAccessHint==JOURNAL_LICENSE)
+         hint="Comprueba la licencia de esta cuenta en Journal > MT5.\nCheck this account's online license in Journal > MT5.";
+      else if(journalAccessHint==JOURNAL_RECONNECT)
+         hint="Reconectando. Conserva la cola y verifica el proximo latido.\nReconnecting. Keep the queue and check the next heartbeat.";
+      else if(journalAccessHint==JOURNAL_PAIRING)
+         hint="Vinculando. Deja abierto este terminal. Borra el codigo al terminar.\nPairing. Keep this terminal open. Clear the code once paired.";
+      else if(journalAccessHint==JOURNAL_WAITING)
+         hint="Esperando conexion. Comprueba el primer latido en Journal > MT5.\nWaiting for contact. Check the first heartbeat in Journal > MT5.";
+      else if(journalAccessHint==JOURNAL_ARCHIVED_PAIR)
+         hint="Restaura la cuenta en Journal. Si sigue sin vincular, genera un codigo nuevo.\nRestore in Journal. If still unpaired, generate a new code.";
+      else if(journalAccessHint==JOURNAL_HISTORY_DATE)
+         hint="Journal: revisa la fecha inicial (1970-01-03 a 3000-12-31). Si esta fija, avisa al admin.\nCheck the initial date in Journal. If locked, ask admin.";
+      else if(journalAccessHint==JOURNAL_ARCHIVED)
+         hint="Cuenta archivada. Restaura en Journal y aplica JournalEnabled false/true sin codigo.\nArchived. Restore and restart without a code.";
+      else if(journalAccessHint==JOURNAL_DEVICE_REVOKED)
+         hint="Dispositivo revocado. Concilia antes de generar otro codigo.\nDevice revoked. Reconcile before pairing again.";
+      else hint="F7: revisa el origen y WebRequest. Conserva la cola.\nCheck JournalOrigin and WebRequest. Keep the queue.";
+      return "Journal: "+journalAccessHint;
    }
    if(journalRevoked)
    {
-      hint="Archivada: restaura y aplica JournalEnabled false/true sin codigo.\n"
-           "Si confirmas revocacion, concilia. F7: codigo nuevo.";
+      hint="Archivada: restaura sin codigo. Tras revocacion, concilia.\n"
+           "Archived? Restore, no code. Revoked? Reconcile, then new code. F7: JournalEnabled false/true.";
       return "Journal: acceso rechazado | ver ayuda";
    }
    if(journalRejected)
    {
-      hint="Conserva la cola. Revisa el registro Experts y el historial de Journal antes de reintentar.";
+      hint="Conserva la cola. Revisa Experts y el historial de Journal.\nQueue rejected. Keep it and check Experts and Journal history.";
       return "Journal: revisa cola rechazada";
    }
    if(journalAuditIncomplete)
    {
-      hint="Conserva CSJ. Faltan eventos o acuses antiguos. Concilia el historial de Guardian antes de operar.";
+      hint="Conserva los archivos. Concilia el historial de Guardian antes de operar.\nIncomplete audit. Keep files and reconcile Guardian history before trading.";
       return "Journal: auditoria incompleta";
    }
-   hint="Este grafico tiene el turno de envio. Verifica la conexion y el historial en Journal.";
+   if(journalActivated)
+   {
+      if(!JournalOnlineFresh())
+      {
+         hint="Reintentando. Revisa red y WebRequest. Conserva la cola. Plaza libre tras 120 s.\nRetrying. Check network and WebRequest. Keep queue. Slot free after 120 s.";
+         return "Journal: sin contacto | reintentando";
+      }
+      if(journalError!="" || journalGap || journalLostHint)
+      {
+         hint="Contacto reciente. Faltan datos. Conserva la cola y revisa Journal > MT5.\nSync incomplete. Keep the queue and check Journal > MT5.";
+         return "Journal: revisa sincronizacion";
+      }
+      if(JournalBackfilling() || ArraySize(journalQueueFiles)>0 || journalHintCount>0)
+      {
+         hint="Historial pendiente. Deja el emisor abierto y revisa los intervalos en Journal.\nHistory pending. Keep sender open. Check imported periods in Journal.";
+         return "Journal: historial pendiente";
+      }
+      hint="Latido cada 30 s. Revisa importaciones y Guardian por separado.\nRecent heartbeat. Check imports and Guardian separately in Journal.";
+      return "Journal: contacto reciente";
+   }
+   hint="Este grafico es el emisor. Verifica conexion e historial en Journal.\nLocal sender. Check connection and history in Journal.";
    return "Journal: emisor local";
 }
 // Save bounded callback references before network work and on orderly shutdown.
@@ -144,6 +209,7 @@ void JournalShutdown()
 {
    // Outbox and sequence are already durable. Never send on deinitialization.
    if(journalLock!=INVALID_HANDLE && !journalStorageFailed && !JournalSaveHints()) Print("Journal: pending references could not be saved; recover broker history");
+   JournalWithdraw();JournalResetActivation();
    if(journalLock!=INVALID_HANDLE){FileClose(journalLock);journalLock=INVALID_HANDLE;}
    journalToken="";
 }
@@ -171,34 +237,6 @@ void JournalSuccess(const ulong now)
 {
    journalNextHttp=now+250;journalBackoff=5;
    if(journalError=="transport") journalError="";
-}
-bool JournalPair(const ulong now)
-{
-   if(!JournalTokenValid(JournalPairingCode)) return false;
-   string hash=JournalHash(JournalPairingCode);
-   if(hash=="" || hash==journalCodeHash) return false;
-   string body="{\"protocol\":1,\"code\":"+JournalQuote(JournalPairingCode)+",\"broker\":"+JournalQuote(AccountInfoString(ACCOUNT_COMPANY))+
-      ",\"server\":"+JournalQuote(AccountInfoString(ACCOUNT_SERVER))+",\"login\":"+JournalQuote(JournalUInt((ulong)AccountInfoInteger(ACCOUNT_LOGIN)))+
-      ",\"currency\":"+JournalQuote(AccountInfoString(ACCOUNT_CURRENCY))+",\"terminal\":\"Chu Sniper Manager\"}";
-   string response;int code=JournalHttp(JournalOrigin,"pair","",body,response);
-   if(code!=201){JournalFailure(now,"transport");return false;}
-   string token=JournalPlain(JournalField(response,"token")),device=JournalPlain(JournalField(response,"device_id"));
-   string start=JournalPlain(JournalField(response,"history_start"));
-   string account=JournalPlain(JournalField(response,"account_id"));
-   if(JournalField(response,"protocol")!="1" || !JournalTokenValid(token) || !JournalUuidValid(device) || !JournalUuidValid(account) || StringLen(start)!=10)
-   {JournalFailure(now,"transport");return false;}
-   StringReplace(start,"-",".");long basis=(long)StringToTime(start+" 00:00:00");
-   if(basis<=86400){JournalFailure(now,"transport");return false;}
-   // Old device packets remain on disk, never relabelled with another token.
-   journalDevice=device;journalToken=token;journalCodeHash=hash;journalVersion=0;
-   // Neither a new link nor a new device inherits a classic confirmation.
-   // Publish the hold before making this device visible to other charts.
-   GuardianPublishDenial(0);
-   journalHistoryStart=basis-86400;journalCursor=journalHistoryStart;journalAuditCursor=journalHistoryStart;
-   if(!JournalSaveState() || !JournalLoadQueue()){journalStorageFailed=true;return false;}
-   journalRevoked=false;journalRejected=false;journalAuditIncomplete=false;journalError="";journalWindowStart=0;journalLivePhase=0;
-   journalHeartbeatAt=0;journalSnapshotAt=0;journalLiveAt=0;journalAuditAt=0;
-   JournalSuccess(now);Print("Journal: device paired; clear pairing code from EA inputs");return true;
 }
 string JournalCacheKey(const string kind,const ulong ticket){return kind+"-"+JournalUInt(ticket);}
 string JournalFactHash(const string data,const long ms){return JournalHash(JournalTime(ms)+"|"+data);}
@@ -233,7 +271,7 @@ bool JournalSendQueued(const ulong now)
    JournalPacket p;
    if(!JournalReadPacket(p)) return false;
    string response;int code=JournalHttp(JournalOrigin,p.endpoint,journalToken,p.body,response);
-   if(code==401){journalRevoked=true;journalError="transport";Print("Journal: access refused. Check archive or revocation before pairing.");return true;}
+   if(JournalCredentialRefused(code,now,response))return true;
    if(code==409 || code==422 || code==413){journalRejected=true;journalError="transport";Print("Journal: server rejected queued packet; retained for recovery, HTTP ",code);return true;}
    if(code!=200 || !JournalAckMatches(response,p.ids,p.checkpoint,p.endpoint=="sync/snapshots"))
    {JournalFailure(now,"transport");return true;}
@@ -341,16 +379,18 @@ bool JournalSnapshot(const ulong now)
 }
 bool JournalHeartbeat(const ulong now)
 {
-   if(now<journalNextHttp || journalRevoked) return false;
-   string error=journalStorageFailed?"storage":journalRejected?"transport":journalError;
+   if(now<journalNextHttp || journalRevoked || journalStorageFailed) return false;
+   string error=journalRejected?"transport":journalError;
    if(error=="" && (journalGap || journalLostHint)) error="history_unavailable";
-   string status=error!=""?"error":journalCursor<(long)TimeCurrent()-86400?"backfill":"connected";
+   string status=error!=""?"error":JournalBackfilling()?"backfill":"connected";
    string body="{\"protocol\":1,\"status\":"+JournalQuote(status)+",\"pending\":"+IntegerToString(ArraySize(journalQueueFiles)+journalHintCount)+
       ",\"error\":"+(error==""?"null":JournalQuote(error))+"}";
+   ulong tick=GetTickCount64(),utc=(ulong)TimeGMT(),seconds=0;
    string response;int code=JournalHttp(JournalOrigin,"sync/heartbeat",journalToken,body,response);
-   if(code==401){journalRevoked=true;Print("Journal: access refused. Check archive or revocation before pairing.");return true;}
-   if(code!=200 || JournalField(response,"protocol")!="1" || JournalField(response,"ok")!="true") JournalFailure(now,"transport");
-   else {JournalSuccess(now);journalHeartbeatAt=now+30000;}
+   if(JournalCredentialRefused(code,now,response))return true;
+   if(code!=200 || !JournalHeartbeatMatches(response,journalSession,seconds) || !JournalPublish(seconds,tick,utc))
+   {JournalWithdraw();journalAccessHint="";JournalFailure(now,"transport");}
+   else {JournalSuccess(now);journalHeartbeatAt=now+30000;journalAccessHint="";}
    return true;
 }
 bool JournalHistoryRetry()
@@ -571,17 +611,29 @@ bool JournalLiveStep(const ulong now)
    }
    return true;
 }
+// Keep local evidence ahead of network work, then service admission and the
+// heartbeat before an unbounded queue of Guardian or historical packets.
+bool JournalSyncReady(const ulong now)
+{
+   if(journalLock==INVALID_HANDLE || journalIdentity!=JournalIdentity())return false;
+   if(journalStorageFailed || !JournalSaveHints() || !TerminalInfoInteger(TERMINAL_CONNECTED))return false;
+   if(journalPending!="" || journalToken=="" || journalRevoked || !journalActivated)
+   {
+      if(now<journalNextHttp)return false;
+      if(journalPending!="" && !(journalResumePending && JournalTokenValid(JournalPairingCode) &&
+         JournalHash(JournalPairingCode)!=journalPendingHash))JournalPair(now);
+      else if(journalToken=="" || journalRevoked || journalPending!="")JournalStartActivation(now);
+      else JournalResume(now);
+      return false;
+   }
+   if(journalQueueBytes>JOURNAL_QUEUE_LIMIT-128*1024)journalError="queue_full";
+   if(now>=journalHeartbeatAt){JournalHeartbeat(now);return false;}
+   return JournalOnlineFresh();
+}
 void JournalTimer()
 {
-   if(journalLock==INVALID_HANDLE || journalIdentity!=JournalIdentity()) return;
-   if(!journalStorageFailed && !JournalSaveHints()) return;
-   if(!TerminalInfoInteger(TERMINAL_CONNECTED)) return;
    ulong now=GetTickCount64();
-   if(journalToken=="" || journalRevoked)
-   {if(!journalStorageFailed && now>=journalNextHttp) JournalPair(now);return;}
-   if(journalQueueBytes>JOURNAL_QUEUE_LIMIT-128*1024) journalError="queue_full";
-   if(now>=journalHeartbeatAt && JournalHeartbeat(now)) return;
-   if(journalStorageFailed || journalRejected) return;
+   if(journalLock==INVALID_HANDLE || journalStorageFailed || journalRejected || journalIdentity!=JournalIdentity())return;
    if(JournalSendQueued(now)) return;
    if(JournalHintStep()) return;
    if(now>=journalSnapshotAt && JournalSnapshot(now)) return;

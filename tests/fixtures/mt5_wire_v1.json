@@ -23,5 +23,61 @@
       "e-1"
     ],
     "protocol": 1
+  },
+  "headers": {
+    "X-SJ-Manager": "0.21.0",
+    "X-SJ-Protocol": "1",
+    "X-SJ-Instance": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "terminal_labels": {
+    "broker": " Synthetic ",
+    "server": " Demo-1 "
+  },
+  "identity": {
+    "broker": "Synthetic",
+    "server": "Demo-1",
+    "login": "123456",
+    "currency": "USD",
+    "protocol": 1,
+    "terminal": "Chu Sniper Manager"
+  },
+  "activation": {
+    "protocol": 1,
+    "manager": "0.21.0",
+    "instance_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "account_id": "11111111-1111-1111-1111-111111111111",
+    "device_id": null,
+    "history_start": "2026-01-01",
+    "license_seconds": 120,
+    "broker": "Synthetic",
+    "server": "Demo-1",
+    "login": "123456",
+    "currency": "USD",
+    "token": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "revoked_license": {
+    "detail": "license_revoked"
+  },
+  "expired_license": {
+    "detail": "license_expired"
+  },
+  "revoked_device": {
+    "detail": "device_revoked"
+  },
+  "archived_account": {
+    "detail": "account_archived"
+  },
+  "invalid_history_start": {
+    "detail": "invalid_history_start"
+  },
+  "heartbeat_ack": {
+    "protocol": 1,
+    "ok": true,
+    "session_id": "22222222-2222-4222-8222-222222222222",
+    "license_seconds": 120
+  },
+  "guardian_session": {
+    "device_id": "00000000-0000-0000-0000-000000000001",
+    "connection_revision": "aeddd6794c38672b14b212ebf4450a1f4ec86d3851b05a9f9d5342d5318b4c47"
   }
 }

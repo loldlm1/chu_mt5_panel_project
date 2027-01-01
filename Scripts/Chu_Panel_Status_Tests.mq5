@@ -1,36 +1,50 @@
 #property strict
 #include <Trade/Trade.mqh>
-// Only the connector sees synthetic opt-in and terminal responses. No real
+// The connector and Guardian share a synthetic origin. No real
 // pairing, device files, sender lock, account changes or HTTP in this test.
 #include "../Experts/ChuSniper/JournalFacts.mqh"
 bool reporting=false,lockAvailable=false,stateReadable=true,testerMode=false;
-string fixtureOrigin="https://example.invalid";
+string fixtureOrigin=JOURNAL_TRUSTED_ORIGIN;
 int lockOpens=0,lockCloses=0,deviceReads=0,httpCalls=0;
 int FixtureOpen(string path,int flags){lockOpens++;return lockAvailable?71:INVALID_HANDLE;}
 void FixtureClose(int handle){if(handle==71)lockCloses++;}
 bool FixtureState(){deviceReads++;return stateReadable;}
 bool FixtureExists(string path){return false;}
 int FixtureInfo(ENUM_MQL_INFO_INTEGER key){return key==MQL_TESTER && testerMode?1:0;}
+int heartbeatReply=401;
+string refusalBody="";
+string fixtureCode="";
+bool FixtureDevice(string &device){device=journalDevice;return device!="";}
 int FixtureHttp(string origin,string endpoint,string token,string body,string &response)
-{httpCalls++;return endpoint=="sync/heartbeat" || endpoint=="sync/events"?401:-1;}
+{
+   httpCalls++;
+   if(endpoint=="activate" || endpoint=="pair"){response=refusalBody;return heartbeatReply;}
+   if(endpoint!="sync/heartbeat")return endpoint=="sync/events"?401:-1;
+   response="{\"protocol\":1,\"ok\":true,\"session_id\":\"22222222-2222-4222-8222-222222222222\",\"license_seconds\":120}";
+   if(refusalBody!="")response=refusalBody;
+   return heartbeatReply;
+}
 bool FixturePacket(JournalPacket &packet){packet.endpoint="sync/events";return true;}
 #define JournalEnabled reporting
 #define JournalOrigin fixtureOrigin
+#define JournalPairingCode fixtureCode
 #define FileOpen FixtureOpen
 #define FileClose FixtureClose
 #define JournalLoadState FixtureState
 #define FileIsExist FixtureExists
+#define GuardianCurrentDevice FixtureDevice
 #define JournalHttp FixtureHttp
 #define JournalReadPacket FixturePacket
 #define MQLInfoInteger FixtureInfo
 #include "../Experts/ChuSniper/JournalConnector.mqh"
 #undef MQLInfoInteger
 #undef JournalEnabled
-#undef JournalOrigin
+#undef JournalPairingCode
 #undef FileOpen
 #undef FileClose
 #undef JournalLoadState
 #undef FileIsExist
+#undef GuardianCurrentDevice
 #undef JournalHttp
 #undef JournalReadPacket
 #include "../Experts/ChuSniper/GuardianLease.mqh"
@@ -130,6 +144,7 @@ bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const
 #define OnChartEvent PanelFixtureEvent
 #define OnTradeTransaction PanelFixtureTransaction
 #include "../Experts/Chu_Sniper_Manager.mq5"
+#undef JournalOrigin
 #undef EventSetMillisecondTimer
 #undef EventSetTimer
 #undef EventKillTimer
@@ -595,16 +610,150 @@ void CheckProjectionDrag()
    fixtureWidth=0;fixtureHeight=0;
 }
 string JournalHelp(){return ObjectGetString(0,PanelObjectName("journal"),OBJPROP_TOOLTIP);}
+void CheckHeartbeatRecovery()
+{
+   // Refusals persist a Guardian denial. Isolate that record from the
+   // independent clean-chart test and keep the permission key synthetic.
+   string previous=panelGuardianRoot;
+   panelGuardianRoot=previous+"admission\\";
+   guardianRoot=panelGuardianRoot;
+   journalRoot="panel-test-"+JournalUInt(GetMicrosecondCount());
+   journalDevice="11111111-1111-4111-8111-111111111111";
+   journalSession="22222222-2222-4222-8222-222222222222";
+   journalActivated=true;heartbeatReply=200;
+   ArrayResize(journalQueueFiles,1);journalQueueFiles[0]="synthetic.packet";
+   JournalHeartbeat(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"historial pendiente")>=0 && StatusFits("journal") &&
+         StringFind(JournalHelp(),"History pending")>=0,
+         "admission does not confirm an outstanding import");
+   heartbeatReply=-1;JournalHeartbeat(30000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"sin contacto")>=0 && StringFind(JournalHelp(),"120")>=0 &&
+         StringFind(JournalHelp(),"Retrying")>=0 && StringFind(JournalHelp(),"red")>=0 &&
+         ArraySize(journalQueueFiles)==1 && journalQueueFiles[0]=="synthetic.packet" && !JournalOnlineFresh(),
+         "a missed reply withdraws permission and retains evidence for retry");
+   heartbeatReply=200;JournalHeartbeat(35000);
+   journalCursor=(long)TimeCurrent();ArrayResize(journalQueueFiles,0);
+   JournalHeartbeat(65000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"contacto reciente")>=0 && JournalOnlineFresh() &&
+         StringFind(JournalHelp(),"Recent heartbeat")>=0,
+         "a matching heartbeat restores recent contact");
+   heartbeatReply=429;JournalHeartbeat(95000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"5/5")>=0 && StringFind(JournalHelp(),"Choose one")>=0 &&
+         GuardianDenied(guardianRoot) && !journalStorageFailed && !JournalOnlineFresh(),
+         "capacity refusal records the denial and explains how to switch");
+   heartbeatReply=423;JournalHeartbeat(110000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"pausa")>=0 && !JournalOnlineFresh(),
+         "a deliberate pause is distinct from losing contact");
+   ArrayResize(journalQueueFiles,1);journalQueueFiles[0]="synthetic.packet";
+   heartbeatReply=403;refusalBody="{\"detail\":\"license_expired\"}";
+   JournalHeartbeat(125000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"licencia caducada")>=0 && StringFind(JournalHelp(),"License expired")>=0 &&
+         !JournalOnlineFresh() && !journalRevoked,"expiry calls for renewal without revoking the device");
+   refusalBody="{\"detail\":\"license_revoked\"}";
+   JournalHeartbeat(240000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"licencia revocada")>=0 && StringFind(JournalHelp(),"License revoked")>=0 &&
+         !JournalOnlineFresh() && !journalRevoked && ArraySize(journalQueueFiles)==1,"license revocation keeps queued facts");
+   heartbeatReply=401;refusalBody="{\"detail\":\"account_archived\"}";
+   JournalHeartbeat(360000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"cuenta archivada")>=0 && StringFind(JournalHelp(),"Restore")>=0,
+         "archive calls for restoration");
+   journalRevoked=false;refusalBody="{\"detail\":\"device_revoked\"}";
+   JournalHeartbeat(480000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"dispositivo revocado")>=0 && StringFind(JournalHelp(),"Reconcile")>=0 &&
+         journalRevoked,"device revocation calls for reconciliation");
+   refusalBody="";
+   panelGuardianRoot=previous;
+   guardianRoot=previous;
+}
+void CheckPendingRecovery()
+{
+   JournalResetActivation();
+   journalToken=journalCodeHash="";
+   StringInit(fixtureCode,43,'a');
+   heartbeatReply=401;refusalBody="{\"detail\":\"account_archived\"}";
+   JournalStartActivation(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"cuenta archivada")>=0 &&
+         StringFind(JournalHelp(),"Restaura")>=0 && StringFind(JournalHelp(),"new code")>=0,
+         "archive before activation calls for restoration and a fresh code");
+   journalPending="pending";journalAccessHint="";
+   JournalPair(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"cuenta archivada")>=0 &&
+         StringFind(JournalHelp(),"codigo nuevo")>=0 && StringFind(JournalHelp(),"Restore")>=0,
+         "archive before pairing calls for restoration and a fresh code");
+   heartbeatReply=409;refusalBody="{\"detail\":\"invalid_history_start\"}";
+   journalPending="";
+   JournalStartActivation(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"fecha inicial")>=0 &&
+         StringFind(JournalHelp(),"initial date")>=0 && StringFind(JournalHelp(),"1970-01-03")>=0,
+         "invalid initial date before activation calls for correction in Journal");
+   journalPending="pending";journalAccessHint="";
+   JournalPair(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"fecha inicial")>=0 &&
+         StringFind(JournalHelp(),"3000-12-31")>=0 && !journalActivated,
+         "pending device can retry after date correction");
+   refusalBody="{\"detail\":\"Account identity or currency mismatch\"}";
+   JournalPair(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"cuenta y moneda")>=0 &&
+         StringFind(JournalHelp(),"broker, server, login and currency")>=0,
+         "identity conflict explains what to check in both languages");
+   heartbeatReply=403;refusalBody="{\"detail\":\"license_revoked\"}";
+   journalPending="";
+   JournalStartActivation(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"licencia revocada")>=0 &&
+         StringFind(JournalHelp(),"Renew")>=0 && StringFind(JournalHelp(),"new code")>=0 && !journalActivated,
+         "revocation before activation requires renewal before a fresh code");
+   journalPending="pending";
+   JournalPair(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"licencia revocada")>=0 &&
+         StringFind(JournalHelp(),"Renueva")>=0 && StringFind(JournalHelp(),"codigo nuevo")>=0 &&
+         !journalResumePending && !journalActivated,"revocation during pairing keeps the renewal remedy");
+   refusalBody="{\"detail\":\"license_expired\"}";
+   JournalPair(0);RenderPanel();
+   Check(StringFind(JournalHelp(),"License expired")>=0 && StringFind(JournalHelp(),"codigo nuevo")>=0,
+         "an expired license requires renewal before replacing the unfinished code");
+   refusalBody="{\"detail\":\"private-value\"}";
+   JournalPair(0);RenderPanel();
+   Check(StringFind(JournalHelp(),"online license")>=0 && StringFind(JournalHelp(),"private-value")<0 &&
+         StringFind(PanelInputText("journal"),"private-value")<0,"an unknown refusal never displays the server reply");
+   heartbeatReply=426;refusalBody="";
+   JournalPair(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"actualiza Manager")>=0 &&
+         StringFind(JournalHelp(),"Install")>=0 && StringFind(JournalHelp(),"Journal > MT5")>=0,
+         "unsupported build directs both languages to the approved download");
+   heartbeatReply=401;refusalBody="{\"detail\":\"Generate a new pairing code\"}";
+   JournalPair(0);JournalPair(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"genera otro codigo")>=0 &&
+         StringFind(JournalHelp(),"new code")>=0 && StringFind(JournalHelp(),"JournalPairingCode")>=0,
+         "expired attempt offers a new code in both languages after checking for a lost reply");
+   fixtureCode=refusalBody="";
+}
 void CheckSecondary()
 {
    reporting=true;testerMode=true;JournalInit();RenderPanel();
    Check(!PanelControlVisible("journal") && lockOpens==0,"tester never claims an account sender");
    testerMode=false;
    fixtureOrigin="http://example.invalid";JournalInit();RenderPanel();
-   Check(StringFind(PanelInputText("journal"),"origen")>=0 && lockOpens==0 && deviceReads==0,
+   Check(StringFind(PanelInputText("journal"),"origen")>=0 && StringFind(JournalHelp(),"Check account")>=0 &&
+         lockOpens==0 && deviceReads==0,
          "invalid origin never implies a live sender");
-   fixtureOrigin="https://example.invalid";
+   fixtureOrigin="https://earlier.invalid";JournalInit();RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"origen")>=0 && StringFind(JournalHelp(),"No cambies")>=0 &&
+         StringFind(JournalHelp(),"original service")>=0 && StringFind(JournalHelp(),JOURNAL_TRUSTED_ORIGIN)<0 &&
+         lockOpens==0 && deviceReads==0 && httpCalls==0,
+         "earlier service requires its matching build without switching queues");
+   fixtureOrigin=JOURNAL_TRUSTED_ORIGIN;
    JournalInit();JournalTimer();
+   string scope=JournalHash(journalIdentity+"|"+fixtureOrigin);
+   string key=JournalPermissionKey("11111111-1111-4111-8111-111111111111");
+#ifdef CHU_JOURNAL_QA
+   Check(journalRoot=="CSM_QA\\CSJ\\sync-"+scope+"\\" &&
+         journalIdeaRoot=="CSM_QA\\CSJ\\acct-"+journalIdentity+"\\ideas\\" &&
+         StringFind(key,"CSQ.")==0,"loopback sync, ideas and permissions are isolated");
+#else
+   Check(journalRoot=="CSJ\\sync-"+scope+"\\" &&
+         journalIdeaRoot=="CSJ\\acct-"+journalIdentity+"\\ideas\\" &&
+         StringFind(key,"CSJ.")==0,"standard profile keeps existing records and permissions");
+#endif
    chuLicenseStatus=CHU_LICENSE_MISSING;csmPanelStatus="License Required";RenderPanel();
    Check(lockOpens==1 && deviceReads==0 && httpCalls==0,"secondary never loads credentials or sends");
    Check(PanelControlVisible("journal") && StringFind(PanelInputText("journal"),"no envia")>=0 &&
@@ -669,9 +818,12 @@ void CheckSecondary()
    JournalShutdown();stateReadable=false;JournalInit();RenderPanel();
    Check(journalStorageFailed && StringFind(PanelInputText("journal"),"archivos")>=0 &&
          StringFind(JournalHelp(),"Conserva")>=0,"storage failure preserves files and clears token notice");
+   Check(!JournalSyncReady(0) && !JournalHeartbeat(0) && httpCalls==2,
+         "unavailable storage stops all heartbeats");
    JournalShutdown();stateReadable=true;JournalInit();journalRejected=true;RenderPanel();
    Check(StringFind(PanelInputText("journal"),"cola")>=0 && StringFind(JournalHelp(),"Conserva")>=0,
          "permanent packet rejection calls for queue recovery");
+   journalRejected=false;CheckHeartbeatRecovery();CheckPendingRecovery();
    JournalShutdown();reporting=false;JournalInit();RenderPanel();
    Check(lockCloses==4 && !PanelControlVisible("journal") && !journalRejected && !journalRevoked,
          "only acquired locks closed and opt-out resets errors");
