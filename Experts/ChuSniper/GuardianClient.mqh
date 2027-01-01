@@ -290,8 +290,8 @@ bool GuardianRefresh(const ulong now)
    string body="{\"protocol\":1,\"instance_id\":"+JournalQuote(guardianInstance)+",\"sequence\":"+JournalUInt(sequence)+"}";
    string reply;ulong sentTick=GetTickCount64(),sentWall=(ulong)TimeGMT();
    int status=JournalHttp(JournalOrigin,"guardian/lease",journalToken,body,reply);
-   if(status!=401 && JournalCredentialRefused(status,now))return true;
-   if(status==401)JournalWithdraw();
+   if(status!=401 && JournalCredentialRefused(status,now,reply))return true;
+   if(status==401){JournalWithdraw();journalAccessHint=JournalRefusalHint(status,reply);}
    guardianAuditRecovery="";
    string account=JournalPlain(JournalField(reply,"account_id"));GuardianLease lease;
    bool denied=status==401 || status==409 || status==413 || status==422;

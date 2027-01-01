@@ -12,12 +12,14 @@ bool FixtureState(){deviceReads++;return stateReadable;}
 bool FixtureExists(string path){return false;}
 int FixtureInfo(ENUM_MQL_INFO_INTEGER key){return key==MQL_TESTER && testerMode?1:0;}
 int heartbeatReply=401;
+string refusalBody="";
 bool FixtureDevice(string &device){device=journalDevice;return device!="";}
 int FixtureHttp(string origin,string endpoint,string token,string body,string &response)
 {
    httpCalls++;
    if(endpoint!="sync/heartbeat")return endpoint=="sync/events"?401:-1;
    response="{\"protocol\":1,\"ok\":true,\"session_id\":\"22222222-2222-4222-8222-222222222222\",\"license_seconds\":120}";
+   if(refusalBody!="")response=refusalBody;
    return heartbeatReply;
 }
 bool FixturePacket(JournalPacket &packet){packet.endpoint="sync/events";return true;}
@@ -627,7 +629,24 @@ void CheckHeartbeatRecovery()
    heartbeatReply=423;JournalHeartbeat(95000);RenderPanel();
    Check(StringFind(PanelInputText("journal"),"pausa")>=0 && !JournalOnlineFresh(),
          "a deliberate pause is distinct from losing contact");
-   heartbeatReply=401;
+   ArrayResize(journalQueueFiles,1);journalQueueFiles[0]="synthetic.packet";
+   heartbeatReply=403;refusalBody="{\"detail\":\"license_expired\"}";
+   JournalHeartbeat(120000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"licencia caducada")>=0 && StringFind(JournalHelp(),"License expired")>=0 &&
+         !JournalOnlineFresh() && !journalRevoked,"expiry calls for renewal without revoking the device");
+   refusalBody="{\"detail\":\"license_revoked\"}";
+   JournalHeartbeat(240000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"licencia revocada")>=0 && StringFind(JournalHelp(),"License revoked")>=0 &&
+         !JournalOnlineFresh() && !journalRevoked && ArraySize(journalQueueFiles)==1,"license revocation keeps queued facts");
+   heartbeatReply=401;refusalBody="{\"detail\":\"account_archived\"}";
+   JournalHeartbeat(360000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"cuenta archivada")>=0 && StringFind(JournalHelp(),"Restore")>=0,
+         "archive calls for restoration");
+   journalRevoked=false;refusalBody="{\"detail\":\"device_revoked\"}";
+   JournalHeartbeat(480000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"dispositivo revocado")>=0 && StringFind(JournalHelp(),"Reconcile")>=0 &&
+         journalRevoked,"device revocation calls for reconciliation");
+   refusalBody="";
 }
 void CheckSecondary()
 {

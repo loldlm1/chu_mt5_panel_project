@@ -2,6 +2,10 @@
 #define CSM_JOURNAL_ACTIVATION
 // A saved credential can request activation. Only a fresh server heartbeat
 // permits online use. Temporary globals are scoped to this terminal session.
+#define JOURNAL_EXPIRED "licencia caducada"
+#define JOURNAL_REVOKED "licencia revocada"
+#define JOURNAL_ARCHIVED "cuenta archivada"
+#define JOURNAL_DEVICE_REVOKED "dispositivo revocado"
 #define JOURNAL_FULL "5/5 | desconecta en Journal > MT5"
 #define JOURNAL_PAUSED "pausa | reconecta en Journal > MT5"
 string journalPending="",journalPendingHash="",journalPendingAccount="";
@@ -68,7 +72,17 @@ bool JournalLoadPending()
    journalPending=fields[1];journalPendingHash=fields[2];journalPendingAccount=fields[3];
    return true;
 }
-bool JournalCredentialRefused(const int code,const ulong now)
+// Only display recognized reasons. Never echo server text or credentials.
+string JournalRefusalHint(const int code,const string reply)
+{
+   string detail=JournalPlain(JournalField(reply,"detail"));
+   if(code==403 && detail=="license_expired")return JOURNAL_EXPIRED;
+   if(code==403 && detail=="license_revoked")return JOURNAL_REVOKED;
+   if(code==401 && detail=="account_archived")return JOURNAL_ARCHIVED;
+   if(code==401 && detail=="device_revoked")return JOURNAL_DEVICE_REVOKED;
+   return code==403?"revisa licencia":"";
+}
+bool JournalCredentialRefused(const int code,const ulong now,const string reply)
 {
    if(code!=401 && code!=403 && code!=426 && code!=412 && code!=423 && code!=429)return false;
    JournalWithdraw();journalActivated=false;journalSession="";
@@ -80,7 +94,7 @@ bool JournalCredentialRefused(const int code,const ulong now)
       journalNextHttp=now+(code==412?1000:15000);
       return true;
    }
-   journalAccessHint=code==426?"actualiza Manager":code==403?"revisa licencia":"";
+   journalAccessHint=code==426?"actualiza Manager":JournalRefusalHint(code,reply);
    if(code==401)journalRevoked=true;
    JournalFailure(now,"transport");
    return true;
@@ -90,9 +104,10 @@ string JournalTerminalBody(const string code="")
    return JournalActivationBody(AccountInfoString(ACCOUNT_COMPANY),AccountInfoString(ACCOUNT_SERVER),
       JournalUInt((ulong)AccountInfoInteger(ACCOUNT_LOGIN)),AccountInfoString(ACCOUNT_CURRENCY),code);
 }
-bool JournalActivationFailure(const int status,const ulong now)
+bool JournalActivationFailure(const int status,const ulong now,const string reply="")
 {
-   journalAccessHint=status==426?"actualiza Manager":status==403?"revisa licencia":
+   string hint=JournalRefusalHint(status,reply);
+   journalAccessHint=hint!=""?hint:status==426?"actualiza Manager":
       status==409?"revisa cuenta y moneda":status==401 || status==422?"genera otro codigo":"revisa WebRequest";
    JournalFailure(now,"transport");return false;
 }
@@ -105,7 +120,7 @@ bool JournalStartActivation(const ulong now)
    string body=JournalTerminalBody(JournalPairingCode),reply;
    int status=JournalHttp(JournalOrigin,"activate","",body,reply);
    if(status!=200 || !JournalActivationMatches(reply,journalInstance,body) || JournalField(reply,"device_id")!="null")
-      return JournalActivationFailure(status,now);
+      return JournalActivationFailure(status,now,reply);
    string token=JournalPlain(JournalField(reply,"token")),account=JournalPlain(JournalField(reply,"account_id"));
    if(!JournalTokenValid(token))return JournalActivationFailure(0,now);
    // Save the bearer *before* consuming the code. A restart can finish with
@@ -127,8 +142,8 @@ bool JournalPair(const ulong now)
       // the active-device route before ever requesting a replacement code.
       journalResumePending=true;JournalSuccess(now);return false;
    }
-   if(recover && status==423){JournalCredentialRefused(status,now);return false;}
-   if(status!=(recover?200:201))return JournalActivationFailure(status,now);
+   if(recover && status==423){JournalCredentialRefused(status,now,reply);return false;}
+   if(status!=(recover?200:201))return JournalActivationFailure(status,now,reply);
    string device=JournalPlain(JournalField(reply,"device_id")),start=JournalPlain(JournalField(reply,"history_start"));
    string session=JournalPlain(JournalField(reply,"session_id"));
    if(!JournalActivationMatches(reply,journalInstance,body) || !JournalUuidValid(device) || !JournalUuidValid(session) ||
@@ -154,11 +169,11 @@ bool JournalResume(const ulong now)
 {
    string body=JournalTerminalBody(),reply;
    int status=JournalHttp(JournalOrigin,"activate",journalToken,body,reply);
-   if(JournalCredentialRefused(status,now))return false;
+   if(JournalCredentialRefused(status,now,reply))return false;
    string session=JournalPlain(JournalField(reply,"session_id"));
    if(status!=200 || !JournalActivationMatches(reply,journalInstance,body) || !JournalUuidValid(session) ||
       JournalPlain(JournalField(reply,"device_id"))!=journalDevice)
-      return JournalActivationFailure(status,now);
+      return JournalActivationFailure(status,now,reply);
    journalAccount=JournalPlain(JournalField(reply,"account_id"));
    journalSession=session;journalActivated=true;journalHeartbeatAt=0;journalAccessHint="esperando conexion";
    JournalSuccess(now);return true;

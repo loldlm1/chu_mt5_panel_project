@@ -101,6 +101,13 @@ string JournalRoleCaption(string &hint)
          hint="Journal > MT5: hay 5 cuentas conectadas. Elige una para desconectarla.\n5 accounts connected. Choose one to disconnect in Journal > MT5.";
       else if(journalAccessHint==JOURNAL_PAUSED)
          hint="Journal > MT5: permite la reconexion para volver a sincronizar.\nAllow reconnection in Journal > MT5 to resume sync.";
+      else if(journalAccessHint==JOURNAL_EXPIRED || journalAccessHint==JOURNAL_REVOKED)
+         hint=(journalAccessHint==JOURNAL_EXPIRED?"License expired. ":"License revoked. ")+
+              "Renew in Journal > MT5. Keep the queue.\nRenueva en Journal > MT5. Conserva la cola y la vinculacion.";
+      else if(journalAccessHint==JOURNAL_ARCHIVED)
+         hint="Cuenta archivada. Restaura en Journal y aplica JournalEnabled false/true sin codigo.\nArchived. Restore and restart without a code.";
+      else if(journalAccessHint==JOURNAL_DEVICE_REVOKED)
+         hint="Dispositivo revocado. Concilia antes de generar otro codigo.\nDevice revoked. Reconcile before pairing again.";
       else hint="Journal > MT5: revisa la licencia, version, cuenta, servidor y moneda. F7: verifica el origen y WebRequest. Genera otro codigo si ha caducado.";
       return "Journal: "+journalAccessHint;
    }
@@ -244,7 +251,7 @@ bool JournalSendQueued(const ulong now)
    JournalPacket p;
    if(!JournalReadPacket(p)) return false;
    string response;int code=JournalHttp(JournalOrigin,p.endpoint,journalToken,p.body,response);
-   if(JournalCredentialRefused(code,now))return true;
+   if(JournalCredentialRefused(code,now,response))return true;
    if(code==409 || code==422 || code==413){journalRejected=true;journalError="transport";Print("Journal: server rejected queued packet; retained for recovery, HTTP ",code);return true;}
    if(code!=200 || !JournalAckMatches(response,p.ids,p.checkpoint,p.endpoint=="sync/snapshots"))
    {JournalFailure(now,"transport");return true;}
@@ -360,7 +367,7 @@ bool JournalHeartbeat(const ulong now)
       ",\"error\":"+(error==""?"null":JournalQuote(error))+"}";
    ulong tick=GetTickCount64(),utc=(ulong)TimeGMT(),seconds=0;
    string response;int code=JournalHttp(JournalOrigin,"sync/heartbeat",journalToken,body,response);
-   if(JournalCredentialRefused(code,now))return true;
+   if(JournalCredentialRefused(code,now,response))return true;
    if(code!=200 || !JournalHeartbeatMatches(response,journalSession,seconds) || !JournalPublish(seconds,tick,utc))
    {JournalWithdraw();journalAccessHint="";JournalFailure(now,"transport");}
    else {JournalSuccess(now);journalHeartbeatAt=now+30000;journalAccessHint="";}

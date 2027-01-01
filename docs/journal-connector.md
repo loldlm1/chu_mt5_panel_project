@@ -51,6 +51,27 @@ Keep the queue and credentials intact while resolving a refusal. New
 exposure requires separate Guardian checks. Protective improvements,
 reductions and closes remain subject to normal broker checks.
 
+## Renew or end a license
+
+On the signed-in Journal MT5 page, select the matching account. Renewal
+adds 30 days and keeps any remaining time. For a paired device, start the
+supported Manager on the original terminal. After a required update, even
+a refused activation can report that installed build for renewal. Without
+a paired device, enter the installed Manager version in Journal.
+
+- **Licencia caducada** (403 `license_expired`) or **licencia revocada**
+  (403 `license_revoked`) stops access. Renew in Journal. Keep the original
+  pairing and queue. Check for a fresh heartbeat and Guardian authorization.
+  A deliberate pause still needs **Allow reconnection**.
+- **Cuenta archivada** (401 `account_archived`) calls for restoring the
+  account and restarting the sender without a pairing code when safe.
+- **Dispositivo revocado** (401 `device_revoked`) means the device itself
+  lost access. Reconcile its evidence before pairing a replacement.
+
+Revoking a license stops sync and invalidates pending pairing codes.
+It preserves the device pairing, history and other accounts. To release
+a place temporarily use **Disconnect** instead.
+
 ## Switch connected accounts
 
 A signed-in Journal user can save and license as many accounts as needed

@@ -51,6 +51,18 @@
     "currency": "USD",
     "token": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
   },
+  "revoked_license": {
+    "detail": "license_revoked"
+  },
+  "expired_license": {
+    "detail": "license_expired"
+  },
+  "revoked_device": {
+    "detail": "device_revoked"
+  },
+  "archived_account": {
+    "detail": "account_archived"
+  },
   "heartbeat_ack": {
     "protocol": 1,
     "ok": true,

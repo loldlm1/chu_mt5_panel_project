@@ -559,8 +559,8 @@ bool GuardianFlushAudit(const ulong now)
    {if(!legacy)GuardianWriteRecord(marker,"checksum");GuardianInvalidate();FileClose(lock);return false;}
    FileClose(lock);
    string reply;int status=JournalHttp(JournalOrigin,"guardian/events",journalToken,fields[1],reply);
-   if(status!=401 && JournalCredentialRefused(status,now))return true;
-   if(status==401)JournalWithdraw();
+   if(status!=401 && JournalCredentialRefused(status,now,reply))return true;
+   if(status==401){JournalWithdraw();journalAccessHint=JournalRefusalHint(status,reply);}
    bool denied=status==401 || status==409 || status==422 || status==413;
    if(denied)GuardianPublishDenial(status,true);
    lock=GuardianLock();if(lock==INVALID_HANDLE)return true;
