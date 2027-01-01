@@ -72,6 +72,10 @@ void JournalInit()
    {journalStorageFailed=true;Print("Journal: storage integrity failure; preserve files for recovery");}
    JournalWithdraw();
 }
+bool JournalBackfilling()
+{
+   return journalCursor<(long)TimeCurrent()-86400;
+}
 // A local sender lock says nothing about network reachability.
 string JournalRoleCaption(string &hint)
 {
@@ -115,6 +119,26 @@ string JournalRoleCaption(string &hint)
    {
       hint="Conserva CSJ. Faltan eventos o acuses antiguos. Concilia el historial de Guardian antes de operar.";
       return "Journal: auditoria incompleta";
+   }
+   if(journalActivated)
+   {
+      if(!JournalOnlineFresh())
+      {
+         hint="Reintento automatico. Journal libera la plaza tras 120 s sin latidos. Revisa la red y WebRequest. Conserva la cola.";
+         return "Journal: sin contacto | reintentando";
+      }
+      if(journalError!="" || journalGap || journalLostHint)
+      {
+         hint="Hay contacto reciente, pero faltan datos. Conserva la cola y revisa el estado de MT5 en Journal.";
+         return "Journal: revisa sincronizacion";
+      }
+      if(JournalBackfilling() || ArraySize(journalQueueFiles)>0 || journalHintCount>0)
+      {
+         hint="Hay contacto reciente. Deja abierto el emisor y revisa los intervalos confirmados en Journal.";
+         return "Journal: historial pendiente";
+      }
+      hint="Emisor local. Latido cada 30 s. Verifica los intervalos importados y Guardian por separado en Journal.";
+      return "Journal: contacto reciente";
    }
    hint="Este grafico tiene el turno de envio. Verifica la conexion y el historial en Journal.";
    return "Journal: emisor local";
@@ -331,14 +355,14 @@ bool JournalHeartbeat(const ulong now)
    if(now<journalNextHttp || journalRevoked) return false;
    string error=journalStorageFailed?"storage":journalRejected?"transport":journalError;
    if(error=="" && (journalGap || journalLostHint)) error="history_unavailable";
-   string status=error!=""?"error":journalCursor<(long)TimeCurrent()-86400?"backfill":"connected";
+   string status=error!=""?"error":JournalBackfilling()?"backfill":"connected";
    string body="{\"protocol\":1,\"status\":"+JournalQuote(status)+",\"pending\":"+IntegerToString(ArraySize(journalQueueFiles)+journalHintCount)+
       ",\"error\":"+(error==""?"null":JournalQuote(error))+"}";
    ulong tick=GetTickCount64(),utc=(ulong)TimeGMT(),seconds=0;
    string response;int code=JournalHttp(JournalOrigin,"sync/heartbeat",journalToken,body,response);
    if(JournalCredentialRefused(code,now))return true;
    if(code!=200 || !JournalHeartbeatMatches(response,journalSession,seconds) || !JournalPublish(seconds,tick,utc))
-   {JournalWithdraw();JournalFailure(now,"transport");}
+   {JournalWithdraw();journalAccessHint="";JournalFailure(now,"transport");}
    else {JournalSuccess(now);journalHeartbeatAt=now+30000;journalAccessHint="";}
    return true;
 }

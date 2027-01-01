@@ -11,8 +11,15 @@ void FixtureClose(int handle){if(handle==71)lockCloses++;}
 bool FixtureState(){deviceReads++;return stateReadable;}
 bool FixtureExists(string path){return false;}
 int FixtureInfo(ENUM_MQL_INFO_INTEGER key){return key==MQL_TESTER && testerMode?1:0;}
+int heartbeatReply=401;
+bool FixtureDevice(string &device){device=journalDevice;return device!="";}
 int FixtureHttp(string origin,string endpoint,string token,string body,string &response)
-{httpCalls++;return endpoint=="sync/heartbeat" || endpoint=="sync/events"?401:-1;}
+{
+   httpCalls++;
+   if(endpoint!="sync/heartbeat")return endpoint=="sync/events"?401:-1;
+   response="{\"protocol\":1,\"ok\":true,\"session_id\":\"22222222-2222-4222-8222-222222222222\",\"license_seconds\":120}";
+   return heartbeatReply;
+}
 bool FixturePacket(JournalPacket &packet){packet.endpoint="sync/events";return true;}
 #define JournalEnabled reporting
 #define JournalOrigin fixtureOrigin
@@ -20,6 +27,7 @@ bool FixturePacket(JournalPacket &packet){packet.endpoint="sync/events";return t
 #define FileClose FixtureClose
 #define JournalLoadState FixtureState
 #define FileIsExist FixtureExists
+#define GuardianCurrentDevice FixtureDevice
 #define JournalHttp FixtureHttp
 #define JournalReadPacket FixturePacket
 #define MQLInfoInteger FixtureInfo
@@ -31,6 +39,7 @@ bool FixturePacket(JournalPacket &packet){packet.endpoint="sync/events";return t
 #undef FileClose
 #undef JournalLoadState
 #undef FileIsExist
+#undef GuardianCurrentDevice
 #undef JournalHttp
 #undef JournalReadPacket
 #include "../Experts/ChuSniper/GuardianLease.mqh"
@@ -595,6 +604,31 @@ void CheckProjectionDrag()
    fixtureWidth=0;fixtureHeight=0;
 }
 string JournalHelp(){return ObjectGetString(0,PanelObjectName("journal"),OBJPROP_TOOLTIP);}
+void CheckHeartbeatRecovery()
+{
+   // Use an isolated permission key. No token, terminal state or network access.
+   journalRoot="panel-test-"+JournalUInt(GetMicrosecondCount());
+   journalDevice="11111111-1111-4111-8111-111111111111";
+   journalSession="22222222-2222-4222-8222-222222222222";
+   journalActivated=true;heartbeatReply=200;
+   ArrayResize(journalQueueFiles,1);journalQueueFiles[0]="synthetic.packet";
+   JournalHeartbeat(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"historial pendiente")>=0 && StatusFits("journal"),
+         "admission does not confirm an outstanding import");
+   heartbeatReply=-1;JournalHeartbeat(30000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"sin contacto")>=0 && StringFind(JournalHelp(),"120")>=0 &&
+         ArraySize(journalQueueFiles)==1 && journalQueueFiles[0]=="synthetic.packet" && !JournalOnlineFresh(),
+         "a missed reply withdraws permission and retains evidence for retry");
+   heartbeatReply=200;JournalHeartbeat(35000);
+   journalCursor=(long)TimeCurrent();ArrayResize(journalQueueFiles,0);
+   JournalHeartbeat(65000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"contacto reciente")>=0 && JournalOnlineFresh(),
+         "a matching heartbeat restores recent contact");
+   heartbeatReply=423;JournalHeartbeat(95000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"pausa")>=0 && !JournalOnlineFresh(),
+         "a deliberate pause is distinct from losing contact");
+   heartbeatReply=401;
+}
 void CheckSecondary()
 {
    reporting=true;testerMode=true;JournalInit();RenderPanel();
@@ -672,6 +706,7 @@ void CheckSecondary()
    JournalShutdown();stateReadable=true;JournalInit();journalRejected=true;RenderPanel();
    Check(StringFind(PanelInputText("journal"),"cola")>=0 && StringFind(JournalHelp(),"Conserva")>=0,
          "permanent packet rejection calls for queue recovery");
+   journalRejected=false;CheckHeartbeatRecovery();
    JournalShutdown();reporting=false;JournalInit();RenderPanel();
    Check(lockCloses==4 && !PanelControlVisible("journal") && !journalRejected && !journalRevoked,
          "only acquired locks closed and opt-out resets errors");

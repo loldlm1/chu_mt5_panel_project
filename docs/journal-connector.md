@@ -78,11 +78,25 @@ deadline. The sender retains both sync and Guardian packets for retry.
 ## Identify the sender
 
 Only the chart holding the account lock sends. **Journal: emisor local**
-identifies that chart. Check the latest heartbeat and history in Journal to
-confirm delivery. **Journal: no envia | revisa emisor** means this chart
-does not send. Another chart may own the lock, or file access may have
-failed. Hover over the row for recovery steps. The role is independent of
-the Manager license and Guardian authorization.
+identifies that chart before activation. **Journal: no envia | revisa emisor**
+means this chart does not send. Another chart may own the lock, or file
+access may have failed. Hover over the row for recovery steps.
+
+After activation, read the sender row separately from Guardian authorization.
+
+- **Contacto reciente** means the last matching heartbeat reply is still
+  fresh. Manager sends a heartbeat every 30 seconds. Verify acknowledged
+  history and any reconciliation work separately.
+- **Historial pendiente** means a recent heartbeat and unfinished backfill
+  or queued evidence. Leave Manager running until delivery is confirmed.
+- **Revisa sincronizacion** means the sender reports a problem despite
+  recent contact. Keep the queue and check the MT5 page.
+- **Sin contacto** means Manager no longer has a fresh confirmation. It
+  retries automatically. A lost reply can leave the account visible in
+  Journal until 120 seconds after the last heartbeat the server accepted.
+  A restart rechecks the saved device and requests admission if needed.
+  Keep the original outbox for replay, including after a lost ACK.
+- **Pausa** requires the owner to [allow reconnection](#switch-connected-accounts).
 
 If the sender closed, the remaining charts do not take over automatically.
 When it is safe to reinitialize the EA, check that no other sender is active,
