@@ -1,6 +1,7 @@
 #ifndef CSM_JOURNAL_STORAGE
 #define CSM_JOURNAL_STORAGE
 #include "JournalWire.mqh"
+#include "StorageProfile.mqh"
 #define JOURNAL_QUEUE_LIMIT (64*1024*1024)
 string journalRoot="",journalDevice="",journalToken="",journalCodeHash="";
 long journalVersion=0,journalHistoryStart=0,journalCursor=0,journalAuditCursor=0;

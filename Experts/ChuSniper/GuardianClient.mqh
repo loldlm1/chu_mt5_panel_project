@@ -52,7 +52,7 @@ bool GuardianHasEvidence(const string root)
          if(identity=="")return true;
          string scope=JournalHash(identity+"|"+JournalOrigin);
          if(scope=="")return true;
-         guardianStatePath="CSJ\\sync-"+scope+"\\state";
+         guardianStatePath=JournalSyncFolder(scope)+"state";
       }
       guardianInspectedRoot=root;guardianInspectedOrigin=JournalOrigin;
       long find=FileFindFirst(root+"account-*",value);
@@ -342,7 +342,7 @@ bool GuardianCurrentDevice(string &device)
    }
    string origin=JournalHash(identity+"|"+JournalOrigin),record,fields[];
    if(origin=="")return false;
-   string path="CSJ\\sync-"+origin+"\\state";
+   string path=JournalSyncFolder(origin)+"state";
    if(FileIsExist(path+".tmp") || !JournalReadText(path,record) || StringSplit(record,10,fields)!=8 ||
       fields[0]!=JournalHash(StringSubstr(record,65)) || !JournalUuidValid(fields[1]))return false;
    device=fields[1];return true;

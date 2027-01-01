@@ -23,7 +23,7 @@ string JournalPermissionKey(const string device)
    if(journalRoot=="" || !JournalUuidValid(device) || StringLen(journalInstance)!=64 ||
       !JournalOriginValid(JournalOrigin))return "";
    string hash=JournalHash(journalRoot+"|"+journalInstance+"|"+JOURNAL_MANAGER_VERSION+"|"+device);
-   return hash==""?"":"CSJ."+StringSubstr(hash,0,54);
+   return hash==""?"":CSM_PERMISSION+StringSubstr(hash,0,54);
 }
 void JournalWithdraw(const bool renewing=false)
 {

@@ -53,13 +53,13 @@ void JournalInit()
    if(!JournalEnabled || MQLInfoInteger(MQL_TESTER) || AccountInfoInteger(ACCOUNT_LOGIN)<=0) return;
    journalShowRole=true;
    journalIdentity=JournalIdentity();if(journalIdentity=="") return;
-   string root="CSJ\\acct-"+journalIdentity+"\\";
+   string root=JournalAccountFolder(journalIdentity);
    journalIdeaRoot=root+"ideas\\";
    if(!JournalOriginValid(JournalOrigin)){Print("Journal: check the approved HTTPS origin");return;}
    string terminal=TerminalInfoString(TERMINAL_DATA_PATH);if(terminal=="")return;
    journalInstance=JournalHash(terminal+"|"+journalIdentity);if(journalInstance=="")return;
    string originHash=JournalHash(journalIdentity+"|"+JournalOrigin);if(originHash=="") return;
-   journalRoot="CSJ\\sync-"+originHash+"\\";
+   journalRoot=JournalSyncFolder(originHash);
    journalLock=FileOpen(root+"sender.lock",FILE_READ|FILE_WRITE|FILE_BIN); // no share flags
    if(journalLock==INVALID_HANDLE)
    {

@@ -162,7 +162,7 @@ datetime FixtureNow()
 }
 bool FixtureRead(const string path,string &value,const int limit=128*1024)
 {
-   if(StringFind(path,"CSJ\\sync-")!=0)return false;
+   if(StringFind(path,CSM_FILES+"CSJ\\sync-")!=0)return false;
    stateReads++;
    string record=fixtureDevice+"\nfixture\nfixture\n1\n1\n1\n1";
    value=JournalHash(record)+"\n"+record;
@@ -192,7 +192,7 @@ bool FixtureWrite(const string path,const string value)
 bool FixtureExists(const string path)
 {
    if(fakeIdentity==""){unscopedProbes++;return true;}
-   if(StringFind(path,"CSJ\\sync-")==0)return interruptedState || path==legacyState;
+   if(StringFind(path,CSM_FILES+"CSJ\\sync-")==0)return interruptedState || path==legacyState;
    if(publishModeDuringRead && path==FixtureRoot()+"mode")
    {
       bool exists=FileIsExist(path);
@@ -1262,7 +1262,7 @@ void CheckLegacyLink()
 {
    StartSender("lease-old-link");
    journalDevice=journalToken="";stateReads=0;
-   string path="CSJ\\sync-"+JournalHash(fakeIdentity+"|"+fixtureOrigin)+"\\state";
+   string path=JournalSyncFolder(JournalHash(fakeIdentity+"|"+fixtureOrigin))+"state";
    legacyState=path;
    int saved=journalLock;journalLock=INVALID_HANDLE;
    fixtureEnabled=false;journalIdentity="";

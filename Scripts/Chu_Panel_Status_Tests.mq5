@@ -1,6 +1,6 @@
 #property strict
 #include <Trade/Trade.mqh>
-// Only the connector sees synthetic opt-in and terminal responses. No real
+// The connector and Guardian share a synthetic origin. No real
 // pairing, device files, sender lock, account changes or HTTP in this test.
 #include "../Experts/ChuSniper/JournalFacts.mqh"
 bool reporting=false,lockAvailable=false,stateReadable=true,testerMode=false;
@@ -36,7 +36,6 @@ bool FixturePacket(JournalPacket &packet){packet.endpoint="sync/events";return t
 #include "../Experts/ChuSniper/JournalConnector.mqh"
 #undef MQLInfoInteger
 #undef JournalEnabled
-#undef JournalOrigin
 #undef FileOpen
 #undef FileClose
 #undef JournalLoadState
@@ -141,6 +140,7 @@ bool FixtureSetting(const long chart,const ENUM_CHART_PROPERTY_INTEGER key,const
 #define OnChartEvent PanelFixtureEvent
 #define OnTradeTransaction PanelFixtureTransaction
 #include "../Experts/Chu_Sniper_Manager.mq5"
+#undef JournalOrigin
 #undef EventSetMillisecondTimer
 #undef EventSetTimer
 #undef EventKillTimer
@@ -608,7 +608,11 @@ void CheckProjectionDrag()
 string JournalHelp(){return ObjectGetString(0,PanelObjectName("journal"),OBJPROP_TOOLTIP);}
 void CheckHeartbeatRecovery()
 {
-   // Use an isolated permission key. No token, terminal state or network access.
+   // Refusals persist a Guardian denial. Isolate that record from the
+   // independent clean-chart test and keep the permission key synthetic.
+   string previous=panelGuardianRoot;
+   panelGuardianRoot=previous+"admission\\";
+   guardianRoot=panelGuardianRoot;
    journalRoot="panel-test-"+JournalUInt(GetMicrosecondCount());
    journalDevice="11111111-1111-4111-8111-111111111111";
    journalSession="22222222-2222-4222-8222-222222222222";
@@ -626,12 +630,16 @@ void CheckHeartbeatRecovery()
    JournalHeartbeat(65000);RenderPanel();
    Check(StringFind(PanelInputText("journal"),"contacto reciente")>=0 && JournalOnlineFresh(),
          "a matching heartbeat restores recent contact");
-   heartbeatReply=423;JournalHeartbeat(95000);RenderPanel();
+   heartbeatReply=429;JournalHeartbeat(95000);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"5/5")>=0 && StringFind(JournalHelp(),"Choose one")>=0 &&
+         GuardianDenied(guardianRoot) && !journalStorageFailed && !JournalOnlineFresh(),
+         "capacity refusal records the denial and explains how to switch");
+   heartbeatReply=423;JournalHeartbeat(110000);RenderPanel();
    Check(StringFind(PanelInputText("journal"),"pausa")>=0 && !JournalOnlineFresh(),
          "a deliberate pause is distinct from losing contact");
    ArrayResize(journalQueueFiles,1);journalQueueFiles[0]="synthetic.packet";
    heartbeatReply=403;refusalBody="{\"detail\":\"license_expired\"}";
-   JournalHeartbeat(120000);RenderPanel();
+   JournalHeartbeat(125000);RenderPanel();
    Check(StringFind(PanelInputText("journal"),"licencia caducada")>=0 && StringFind(JournalHelp(),"License expired")>=0 &&
          !JournalOnlineFresh() && !journalRevoked,"expiry calls for renewal without revoking the device");
    refusalBody="{\"detail\":\"license_revoked\"}";
@@ -647,6 +655,8 @@ void CheckHeartbeatRecovery()
    Check(StringFind(PanelInputText("journal"),"dispositivo revocado")>=0 && StringFind(JournalHelp(),"Reconcile")>=0 &&
          journalRevoked,"device revocation calls for reconciliation");
    refusalBody="";
+   panelGuardianRoot=previous;
+   guardianRoot=previous;
 }
 void CheckSecondary()
 {
@@ -658,6 +668,17 @@ void CheckSecondary()
          "invalid origin never implies a live sender");
    fixtureOrigin=JOURNAL_TRUSTED_ORIGIN;
    JournalInit();JournalTimer();
+   string scope=JournalHash(journalIdentity+"|"+fixtureOrigin);
+   string key=JournalPermissionKey("11111111-1111-4111-8111-111111111111");
+#ifdef CHU_JOURNAL_QA
+   Check(journalRoot=="CSM_QA\\CSJ\\sync-"+scope+"\\" &&
+         journalIdeaRoot=="CSM_QA\\CSJ\\acct-"+journalIdentity+"\\ideas\\" &&
+         StringFind(key,"CSQ.")==0,"loopback sync, ideas and permissions are isolated");
+#else
+   Check(journalRoot=="CSJ\\sync-"+scope+"\\" &&
+         journalIdeaRoot=="CSJ\\acct-"+journalIdentity+"\\ideas\\" &&
+         StringFind(key,"CSJ.")==0,"standard profile keeps existing records and permissions");
+#endif
    chuLicenseStatus=CHU_LICENSE_MISSING;csmPanelStatus="License Required";RenderPanel();
    Check(lockOpens==1 && deviceReads==0 && httpCalls==0,"secondary never loads credentials or sends");
    Check(PanelControlVisible("journal") && StringFind(PanelInputText("journal"),"no envia")>=0 &&

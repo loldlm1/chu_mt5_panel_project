@@ -1,3 +1,4 @@
+#include "StorageProfile.mqh"
 enum ENUM_CSM_PANEL_THEME { PANEL_ORIGINAL=0, PANEL_PANDORA=1 };
 
 input group "LICENSING"
@@ -10,7 +11,7 @@ input bool IncludeOtherPositions=false;
 input group "PANEL APPEARANCE"
 input ENUM_CSM_PANEL_THEME PanelTheme=PANEL_ORIGINAL;
 CTrade trade;
-string panelObjectPrefix="CSM_",csmPanelStatus="";
+string panelObjectPrefix=CSM_OBJECTS,csmPanelStatus="";
 int tradeSide=1, breakEvenSide=1, takeProfitSide=1, riskMode=0, trailingMode=0;
 bool groupMode=true, pendingOrderMode=false, orderPrepared=false, fixedStopMode=false, riskRewardMode=true, percentTargetMode=false, breakEvenShown=false, takeProfitShown=false, tradeExecutionEnabled=false;
 double csmPlannedEntry=0,plannedStopLoss=0,plannedTakeProfit=0,stopDistancePoints=250,rewardRiskRatio=2,breakEvenPrice=0,takeProfitPrice=0;

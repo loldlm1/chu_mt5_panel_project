@@ -17,6 +17,9 @@
 
 int OnInit()
 {
+#ifdef CHU_JOURNAL_QA
+   if(!SupportedTradingAccount())return INIT_FAILED;
+#endif
    if(!StartPanelTimer())return INIT_FAILED;
    trade.SetExpertMagicNumber(Magic);
    trade.SetTypeFillingBySymbol(_Symbol);

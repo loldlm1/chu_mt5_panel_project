@@ -32,6 +32,31 @@ remains independent. A standalone key cannot authorize Journal.
    before pairing, generate another one. Revoke a device in Journal before
    replacing it. The original packets stay with their device.
 
+### Private loopback build
+
+Use an isolated, flat hedging demo and a fresh chart. Keep algorithmic trading
+off. Use a disposable Journal database, private HTTPS certificate and the
+exact loopback WebRequest origin above. Never add a global trust exception.
+Keep the QA EX5 and its approval list out of the public distribution.
+
+In a private staging tree, prepend the single line `#define CHU_JOURNAL_QA 1`
+to a copy of `Experts/Chu_Sniper_Manager.mq5` named
+`Experts/Chu_Sniper_Manager_QA.mq5`. Verify that the remaining source and
+headers match the candidate. Compile that copy and repeat the same procedure
+for `Scripts/Chu_Panel_Status_Tests.mq5`. On build 6410 the MCP compiler's
+`defines` option alone left the standard profile active. Require the native
+script's loopback isolation assertion to pass before testing the private EA.
+Compile the standard profile from unmodified sources.
+
+The QA profile requires a demo hedging account. It uses
+`MQL5/Files/CSM_QA/` for the panel and all Journal and Guardian records,
+separate chart objects and temporary permissions. Check that the directory
+is unused before a fresh run. Preserve it for same-run reactivation, reconnects
+and repeated charts. Never copy device credentials or prior grants into it.
+Existing installations still use `CSJ/` and their original panel records.
+Use **only** the QA profile on the participating charts. Revoke the temporary
+device and close those charts before retiring the isolated files.
+
 ## Online permission
 
 An approved version and protocol, active account license, matching terminal

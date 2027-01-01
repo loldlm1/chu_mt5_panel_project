@@ -117,6 +117,9 @@ class ConnectorSourceTests(unittest.TestCase):
             self.assertEqual(ea.count(updated), 1)
             ea = ea.replace(updated, previous)
         start = '   if(!StartPanelTimer())return INIT_FAILED;\n'
+        qa_guard = '#ifdef CHU_JOURNAL_QA\n   if(!SupportedTradingAccount())return INIT_FAILED;\n#endif\n'
+        self.assertIn(qa_guard + start, ea)
+        ea = ea.replace(qa_guard, '')
         stop = '   if(!panelTimerActive)return;\n   EventKillTimer();panelTimerActive=false;'
         self.assertEqual(ea.count(start), 1)
         self.assertEqual(ea.count(stop), 1)

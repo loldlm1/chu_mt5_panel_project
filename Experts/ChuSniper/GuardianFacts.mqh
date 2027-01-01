@@ -284,7 +284,7 @@ bool GuardianHistoryRead(const ulong start,const ulong end,const string rule,Gua
          if(identity==""){h.reviewed=false;continue;}
          string origin=JournalHash(identity+"|"+JournalOrigin),device="",state,fields[];
          if(origin==""){h.reviewed=false;continue;}
-         string root="CSJ\\sync-"+origin+"\\";
+         string root=JournalSyncFolder(origin);
          if(!JournalReadText(root+"state",state) || StringSplit(state,10,fields)!=8 ||
             fields[0]!=JournalHash(StringSubstr(state,65)) || !JournalUuidValid(fields[1])){h.reviewed=false;continue;}
          device=fields[1];hash=JournalFactHash(data,stamp);

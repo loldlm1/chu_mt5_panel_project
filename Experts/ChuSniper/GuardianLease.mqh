@@ -87,7 +87,7 @@ string GuardianAccountRoot()
 {
    string identity=GuardianIdentity();
    if(identity=="")return "";
-   return "CSJ\\acct-"+identity+"\\guardian\\";
+   return JournalAccountFolder(identity)+"guardian\\";
 }
 // Checksum detects interrupted/corrupted local data, not malicious tampering.
 bool GuardianWriteRecord(const string path,const string value)

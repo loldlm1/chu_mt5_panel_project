@@ -1,6 +1,6 @@
 # Manager and Journal QA handoff
 
-**Manager 0.21.0 and Journal 0.7.0 · In progress.** [SJ-008](https://github.com/loldlm1/sniper_journal/issues/104) covers the compatible panel, online activation and five simultaneous connections per user. Follow [Journal draft #132](https://github.com/loldlm1/sniper_journal/pull/132) and the [joint verification ticket](https://github.com/loldlm1/sniper_journal/issues/115). Native runtime verification on the candidate remains **NOT RUN**. Only isolated hedging demos or Strategy Tester are eligible for verification.
+**Manager 0.21.0 and Journal 0.7.0 · In progress.** [SJ-008](https://github.com/loldlm1/sniper_journal/issues/104) covers the compatible panel, online activation and five simultaneous connections per user. Follow [Journal draft #132](https://github.com/loldlm1/sniper_journal/pull/132) and the [joint verification ticket](https://github.com/loldlm1/sniper_journal/issues/115). The private loopback build ran on a flat hedging demo. Broker execution during an interruption remains **NOT RUN**. Only isolated hedging demos or Strategy Tester are eligible for verification.
 
 ## Previous campaign
 
@@ -22,6 +22,10 @@ The original script checklist specified an isolated, connected hedging demo, a c
 | Added five | [Expiry](../Scripts/Chu_Guardian_Expiry_Tests.mq5), [recovery](../Scripts/Chu_Guardian_Recovery_Tests.mq5), [panel](../Scripts/Chu_Panel_Status_Tests.mq5), [pending orders](../Scripts/Chu_Pending_Tests.mq5), [exits](../Scripts/Chu_Exit_Tests.mq5) |
 
 Use the [license](licensing.md#verify-on-demo), [Guardian](guardian.md#verification), [connector](journal-connector.md#verification) and [panel](panel.md#check-canceled-previews) guides for prerequisites and expected results.
+
+**SJ-008 · 1 January 2027.** Build 6410 compiled the standard and [loopback](journal-connector.md#private-loopback-build) EAs with zero errors and one Market version warning each. All ten scripts compiled without warnings and passed, including 62 license assertions. Use a chart with a fresh quote and bid above 200 points for the expiry fixture. The pending fixture needs a 0.01 tick and point, and the exits fixture needs 0.01 minimum lot and step. Keep the terminal free of modal dialogs while the panel script runs.
+
+The downloaded private build reported contact, a checkpoint and a snapshot. A second chart stayed on standby. The panel showed a deliberate pause, the five-account limit, revocation and an unsupported build. Guardian blocked while authorization was unavailable and required a fresh grant after recovery. Four additional senders and the switching account were synthetic HTTP clients. The native scripts used paper positions and a recording adapter for stop improvements, reductions and closes. No broker orders were submitted. See the [joint evidence](https://github.com/loldlm1/sniper_journal/pull/132) for hashes, controls, failed attempts and remaining checks.
 
 **PASS on Manager `132fc57`, build 6410.** The EA compiled with one Market version warning. All ten scripts compiled without warnings and passed, including all 62 license assertions. These checks cover controlled cases. Button, broker and reconnect observations are separate evidence.
 
