@@ -41,5 +41,11 @@ void OnStart()
    Check(JournalPermissionFresh(120,100,100,120099,219) &&
          !JournalPermissionFresh(120,100,100,120100,219) && !JournalPermissionFresh(120,100,100,120099,220) &&
          !JournalPermissionFresh(120,100,100,99,101),"exclusive lifetime from request start");
+   string session="22222222-2222-4222-8222-222222222222";
+   string beat="{\"protocol\":1,\"ok\":true,\"session_id\":\"22222222-2222-4222-8222-222222222222\",\"license_seconds\":120}";
+   Check(JournalHeartbeatMatches(beat,session,value) && value==120,"admitted session");
+   Check(!JournalHeartbeatMatches(beat,"33333333-3333-4333-8333-333333333333",value),"late heartbeat");
+   Check(!JournalHeartbeatMatches(beat,"",value),"missing session");
+   Check(!JournalHeartbeatMatches(reply,session,value),"activation is not admission");
    Print("Journal wire fixtures: failures=",failures);
 }

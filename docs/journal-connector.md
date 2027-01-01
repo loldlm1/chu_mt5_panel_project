@@ -51,6 +51,30 @@ Keep the queue and credentials intact while resolving a refusal. New
 exposure requires separate Guardian checks. Protective improvements,
 reductions and closes remain subject to normal broker checks.
 
+## Switch connected accounts
+
+A signed-in Journal user can save and license as many accounts as needed
+and connect five at once. Charts on the same account share one sender.
+The first accepted heartbeat consumes a place. A pairing alone consumes
+none. Manager keeps the session ID in memory and checks that the heartbeat
+reply matches it. Only a heartbeat refreshes contact. At 120 seconds
+without contact Manager must request admission again.
+
+- **5/5** means all five places are in use. Open **MT5** in Journal,
+  review the broker, server and login and choose **Disconnect** on one
+  account. Confirm the choice. Other accounts continue syncing.
+- **Pausa** means the owner disconnected this account. Its license,
+  pairing, saved history and pending packets remain. To switch back,
+  choose **Allow reconnection** in Journal. Manager automatically retries
+  when running. The server checks availability again.
+- **Reconectando** means Manager needs a fresh session. Keep the saved
+  device and private files. Check the next heartbeat, pending imports and
+  Guardian authorization after reconnecting.
+
+An explicit disconnect takes effect immediately on the server. As with
+revocation, local online permission ends on the first refusal or its own
+deadline. The sender retains both sync and Guardian packets for retry.
+
 ## Identify the sender
 
 Only the chart holding the account lock sends. **Journal: emisor local**

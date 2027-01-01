@@ -50,5 +50,11 @@
     "login": "123456",
     "currency": "USD",
     "token": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "heartbeat_ack": {
+    "protocol": 1,
+    "ok": true,
+    "session_id": "22222222-2222-4222-8222-222222222222",
+    "license_seconds": 120
   }
 }

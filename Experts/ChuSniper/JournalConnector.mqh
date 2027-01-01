@@ -93,7 +93,11 @@ string JournalRoleCaption(string &hint)
    }
    if(journalAccessHint!="")
    {
-      hint="Journal > MT5: revisa la licencia, version, cuenta, servidor y moneda. F7: verifica el origen y WebRequest. Genera otro codigo si ha caducado.";
+      if(journalAccessHint==JOURNAL_FULL)
+         hint="Journal > MT5: hay 5 cuentas conectadas. Elige una para desconectarla.\n5 accounts connected. Choose one to disconnect in Journal > MT5.";
+      else if(journalAccessHint==JOURNAL_PAUSED)
+         hint="Journal > MT5: permite la reconexion para volver a sincronizar.\nAllow reconnection in Journal > MT5 to resume sync.";
+      else hint="Journal > MT5: revisa la licencia, version, cuenta, servidor y moneda. F7: verifica el origen y WebRequest. Genera otro codigo si ha caducado.";
       return "Journal: "+journalAccessHint;
    }
    if(journalRevoked)
@@ -333,8 +337,7 @@ bool JournalHeartbeat(const ulong now)
    ulong tick=GetTickCount64(),utc=(ulong)TimeGMT(),seconds=0;
    string response;int code=JournalHttp(JournalOrigin,"sync/heartbeat",journalToken,body,response);
    if(JournalCredentialRefused(code,now))return true;
-   if(code!=200 || JournalField(response,"protocol")!="1" || JournalField(response,"ok")!="true" ||
-      !JournalParseUInt(JournalField(response,"license_seconds"),seconds) || !JournalPublish(seconds,tick,utc))
+   if(code!=200 || !JournalHeartbeatMatches(response,journalSession,seconds) || !JournalPublish(seconds,tick,utc))
    {JournalWithdraw();JournalFailure(now,"transport");}
    else {JournalSuccess(now);journalHeartbeatAt=now+30000;journalAccessHint="";}
    return true;

@@ -187,7 +187,13 @@ bool JournalActivationMatches(const string reply,const string instance,const str
           JournalField(reply,"login")==JournalField(identity,"login") &&
           JournalField(reply,"currency")==JournalField(identity,"currency");
 }
-string journalInstance="";
+bool JournalHeartbeatMatches(const string reply,const string session,ulong &seconds)
+{
+   return JournalUuidValid(session) && JournalField(reply,"protocol")=="1" && JournalField(reply,"ok")=="true" &&
+      JournalPlain(JournalField(reply,"session_id"))==session &&
+      JournalParseUInt(JournalField(reply,"license_seconds"),seconds) && seconds>0 && seconds<=120;
+}
+string journalInstance="",journalSession="";
 int JournalHttp(const string origin,const string endpoint,const string token,const string body,string &response)
 {
    uchar bytes[];char payload[],reply[];string headers;
@@ -198,6 +204,11 @@ int JournalHttp(const string origin,const string endpoint,const string token,con
    string requestHeaders="Content-Type: application/json\r\nAccept: application/json\r\n";
    if(StringLen(journalInstance)!=64 || (token!="" && !JournalTokenValid(token)))return -1;
    requestHeaders+="X-SJ-Manager: "+JOURNAL_MANAGER_VERSION+"\r\nX-SJ-Protocol: 1\r\nX-SJ-Instance: "+journalInstance+"\r\n";
+   if(endpoint!="activate" && endpoint!="pair")
+   {
+      if(!JournalUuidValid(journalSession))return -1;
+      requestHeaders+="X-SJ-Session: "+journalSession+"\r\n";
+   }
    if(token!="") requestHeaders+="Authorization: Bearer "+token+"\r\n";
    ResetLastError();
    int code=WebRequest("POST",origin+"/api/mt5/"+endpoint,requestHeaders,1000,payload,reply,headers);

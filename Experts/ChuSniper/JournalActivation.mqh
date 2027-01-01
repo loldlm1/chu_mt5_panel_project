@@ -2,6 +2,8 @@
 #define CSM_JOURNAL_ACTIVATION
 // A saved credential can request activation. Only a fresh server heartbeat
 // permits online use. Temporary globals are scoped to this terminal session.
+#define JOURNAL_FULL "5/5 | desconecta en Journal > MT5"
+#define JOURNAL_PAUSED "pausa | reconecta en Journal > MT5"
 string journalPending="",journalPendingHash="",journalPendingAccount="";
 string journalAccount="",journalAccessHint="";
 bool journalResumePending=false,journalActivated=false;
@@ -9,7 +11,7 @@ bool journalResumePending=false,journalActivated=false;
 void JournalResetActivation()
 {
    journalPending=journalPendingHash=journalPendingAccount="";
-   journalAccount=journalAccessHint="";
+   journalSession=journalAccount=journalAccessHint="";
    journalResumePending=journalActivated=false;
 }
 string JournalPermissionKey(const string device)
@@ -68,9 +70,16 @@ bool JournalLoadPending()
 }
 bool JournalCredentialRefused(const int code,const ulong now)
 {
-   if(code!=401 && code!=403 && code!=426)return false;
-   JournalWithdraw();journalActivated=false;
+   if(code!=401 && code!=403 && code!=426 && code!=412 && code!=423 && code!=429)return false;
+   JournalWithdraw();journalActivated=false;journalSession="";
    GuardianPublishDenial(code);
+   if(code==412 || code==423 || code==429)
+   {
+      // Keep immutable sync and audit packets. Resume via the existing bearer.
+      journalAccessHint=code==429?JOURNAL_FULL:code==423?JOURNAL_PAUSED:"reconectando";
+      journalNextHttp=now+(code==412?1000:15000);
+      return true;
+   }
    journalAccessHint=code==426?"actualiza Manager":code==403?"revisa licencia":"";
    if(code==401)journalRevoked=true;
    JournalFailure(now,"transport");
@@ -118,9 +127,11 @@ bool JournalPair(const ulong now)
       // the active-device route before ever requesting a replacement code.
       journalResumePending=true;JournalSuccess(now);return false;
    }
+   if(recover && status==423){JournalCredentialRefused(status,now);return false;}
    if(status!=(recover?200:201))return JournalActivationFailure(status,now);
    string device=JournalPlain(JournalField(reply,"device_id")),start=JournalPlain(JournalField(reply,"history_start"));
-   if(!JournalActivationMatches(reply,journalInstance,body) || !JournalUuidValid(device) ||
+   string session=JournalPlain(JournalField(reply,"session_id"));
+   if(!JournalActivationMatches(reply,journalInstance,body) || !JournalUuidValid(device) || !JournalUuidValid(session) ||
       JournalPlain(JournalField(reply,"account_id"))!=journalPendingAccount || StringLen(start)!=10)
       return JournalActivationFailure(0,now);
    StringReplace(start,"-",".");long basis=(long)StringToTime(start+" 00:00:00");
@@ -136,7 +147,7 @@ bool JournalPair(const ulong now)
    journalPending=journalPendingHash=journalPendingAccount="";
    journalRevoked=false;journalRejected=false;journalAuditIncomplete=false;journalError="";journalWindowStart=0;journalLivePhase=0;
    journalHeartbeatAt=0;journalSnapshotAt=0;journalLiveAt=0;journalAuditAt=0;
-   journalActivated=true;journalAccessHint="esperando conexion";
+   journalSession=session;journalActivated=true;journalAccessHint="esperando conexion";
    JournalSuccess(now);Print("Journal: device paired; clear pairing code from EA inputs");return true;
 }
 bool JournalResume(const ulong now)
@@ -144,11 +155,12 @@ bool JournalResume(const ulong now)
    string body=JournalTerminalBody(),reply;
    int status=JournalHttp(JournalOrigin,"activate",journalToken,body,reply);
    if(JournalCredentialRefused(status,now))return false;
-   if(status!=200 || !JournalActivationMatches(reply,journalInstance,body) ||
+   string session=JournalPlain(JournalField(reply,"session_id"));
+   if(status!=200 || !JournalActivationMatches(reply,journalInstance,body) || !JournalUuidValid(session) ||
       JournalPlain(JournalField(reply,"device_id"))!=journalDevice)
       return JournalActivationFailure(status,now);
    journalAccount=JournalPlain(JournalField(reply,"account_id"));
-   journalActivated=true;journalHeartbeatAt=0;journalAccessHint="esperando conexion";
+   journalSession=session;journalActivated=true;journalHeartbeatAt=0;journalAccessHint="esperando conexion";
    JournalSuccess(now);return true;
 }
 #endif
