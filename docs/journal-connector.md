@@ -22,6 +22,9 @@ remains independent. A standalone key cannot authorize Journal.
    within ten minutes. Keep inputs private. Never save a preset with
    credentials. Manager verifies the account and version, stores a pending
    bearer in the terminal's private Files sandbox and finishes pairing.
+   The initial date must be from 1970-01-03 through 3000-12-31. Correct it
+   in Accounts before pairing. If history has locked the date, keep the
+   records and ask the administrator to reconcile the account.
    Clear the code after pairing. Check the first heartbeat in Journal.
    Even an account with no trades can confirm contact and send history.
 4. Confirm historical broker offset only for a verified broker-wall interval
@@ -128,7 +131,9 @@ a paired device, enter the installed Manager version in Journal.
   pairing and queue. Check for a fresh heartbeat and Guardian authorization.
   A deliberate pause still needs **Allow reconnection**.
 - **Cuenta archivada** (401 `account_archived`) calls for restoring the
-  account and restarting the sender without a pairing code when safe.
+  account. Restart an existing device without a pairing code when safe.
+  If still unpaired after restoration, generate a new code. Archiving
+  invalidates the previous attempt.
 - **Dispositivo revocado** (401 `device_revoked`) means the device itself
   lost access. Reconcile its evidence before pairing a replacement.
 

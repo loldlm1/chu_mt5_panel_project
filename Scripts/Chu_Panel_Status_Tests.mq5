@@ -13,10 +13,12 @@ bool FixtureExists(string path){return false;}
 int FixtureInfo(ENUM_MQL_INFO_INTEGER key){return key==MQL_TESTER && testerMode?1:0;}
 int heartbeatReply=401;
 string refusalBody="";
+string fixtureCode="";
 bool FixtureDevice(string &device){device=journalDevice;return device!="";}
 int FixtureHttp(string origin,string endpoint,string token,string body,string &response)
 {
    httpCalls++;
+   if(endpoint=="activate" || endpoint=="pair"){response=refusalBody;return heartbeatReply;}
    if(endpoint!="sync/heartbeat")return endpoint=="sync/events"?401:-1;
    response="{\"protocol\":1,\"ok\":true,\"session_id\":\"22222222-2222-4222-8222-222222222222\",\"license_seconds\":120}";
    if(refusalBody!="")response=refusalBody;
@@ -25,6 +27,7 @@ int FixtureHttp(string origin,string endpoint,string token,string body,string &r
 bool FixturePacket(JournalPacket &packet){packet.endpoint="sync/events";return true;}
 #define JournalEnabled reporting
 #define JournalOrigin fixtureOrigin
+#define JournalPairingCode fixtureCode
 #define FileOpen FixtureOpen
 #define FileClose FixtureClose
 #define JournalLoadState FixtureState
@@ -36,6 +39,7 @@ bool FixturePacket(JournalPacket &packet){packet.endpoint="sync/events";return t
 #include "../Experts/ChuSniper/JournalConnector.mqh"
 #undef MQLInfoInteger
 #undef JournalEnabled
+#undef JournalPairingCode
 #undef FileOpen
 #undef FileClose
 #undef JournalLoadState
@@ -658,6 +662,38 @@ void CheckHeartbeatRecovery()
    panelGuardianRoot=previous;
    guardianRoot=previous;
 }
+void CheckPendingRecovery()
+{
+   JournalResetActivation();
+   journalToken=journalCodeHash="";
+   StringInit(fixtureCode,43,'a');
+   heartbeatReply=401;refusalBody="{\"detail\":\"account_archived\"}";
+   JournalStartActivation(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"cuenta archivada")>=0 &&
+         StringFind(JournalHelp(),"Restaura")>=0 && StringFind(JournalHelp(),"new code")>=0,
+         "archive before activation calls for restoration and a fresh code");
+   journalPending="pending";journalAccessHint="";
+   JournalPair(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"cuenta archivada")>=0 &&
+         StringFind(JournalHelp(),"codigo nuevo")>=0 && StringFind(JournalHelp(),"Restore")>=0,
+         "archive before pairing calls for restoration and a fresh code");
+   heartbeatReply=409;refusalBody="{\"detail\":\"invalid_history_start\"}";
+   journalPending="";
+   JournalStartActivation(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"fecha inicial")>=0 &&
+         StringFind(JournalHelp(),"initial date")>=0 && StringFind(JournalHelp(),"1970-01-03")>=0,
+         "invalid initial date before activation calls for correction in Journal");
+   journalPending="pending";journalAccessHint="";
+   JournalPair(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"fecha inicial")>=0 &&
+         StringFind(JournalHelp(),"3000-12-31")>=0 && !journalActivated,
+         "pending device can retry after date correction");
+   refusalBody="{\"detail\":\"Account identity or currency mismatch\"}";
+   JournalPair(0);RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"cuenta y moneda")>=0,
+         "unrelated identity conflict retains its own guidance");
+   fixtureCode=refusalBody="";
+}
 void CheckSecondary()
 {
    reporting=true;testerMode=true;JournalInit();RenderPanel();
@@ -666,6 +702,11 @@ void CheckSecondary()
    fixtureOrigin="http://example.invalid";JournalInit();RenderPanel();
    Check(StringFind(PanelInputText("journal"),"origen")>=0 && lockOpens==0 && deviceReads==0,
          "invalid origin never implies a live sender");
+   fixtureOrigin="https://earlier.invalid";JournalInit();RenderPanel();
+   Check(StringFind(PanelInputText("journal"),"origen")>=0 && StringFind(JournalHelp(),"No cambies")>=0 &&
+         StringFind(JournalHelp(),"original service")>=0 && StringFind(JournalHelp(),JOURNAL_TRUSTED_ORIGIN)<0 &&
+         lockOpens==0 && deviceReads==0 && httpCalls==0,
+         "earlier service requires its matching build without switching queues");
    fixtureOrigin=JOURNAL_TRUSTED_ORIGIN;
    JournalInit();JournalTimer();
    string scope=JournalHash(journalIdentity+"|"+fixtureOrigin);
@@ -748,7 +789,7 @@ void CheckSecondary()
    JournalShutdown();stateReadable=true;JournalInit();journalRejected=true;RenderPanel();
    Check(StringFind(PanelInputText("journal"),"cola")>=0 && StringFind(JournalHelp(),"Conserva")>=0,
          "permanent packet rejection calls for queue recovery");
-   journalRejected=false;CheckHeartbeatRecovery();
+   journalRejected=false;CheckHeartbeatRecovery();CheckPendingRecovery();
    JournalShutdown();reporting=false;JournalInit();RenderPanel();
    Check(lockCloses==4 && !PanelControlVisible("journal") && !journalRejected && !journalRevoked,
          "only acquired locks closed and opt-out resets errors");

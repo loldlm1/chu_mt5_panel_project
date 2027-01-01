@@ -81,7 +81,9 @@ string JournalRoleCaption(string &hint)
 {
    if(journalRoot=="")
    {
-      hint="F7: verifica la cuenta y usa "+JOURNAL_TRUSTED_ORIGIN+" en JournalOrigin y WebRequest.";
+      if(JournalLegacyOrigin(JournalOrigin) && !JournalOriginValid(JournalOrigin))
+         hint="No cambies el origen. Pide la version para el servicio original.\nStop. Keep the queue and request a build for the original service.";
+      else hint="F7: verifica la cuenta y usa "+JOURNAL_TRUSTED_ORIGIN+" en JournalOrigin y WebRequest.";
       return "Journal: revisa cuenta y origen";
    }
    if(journalLock==INVALID_HANDLE)
@@ -104,6 +106,10 @@ string JournalRoleCaption(string &hint)
       else if(journalAccessHint==JOURNAL_EXPIRED || journalAccessHint==JOURNAL_REVOKED)
          hint=(journalAccessHint==JOURNAL_EXPIRED?"License expired. ":"License revoked. ")+
               "Renew in Journal > MT5. Keep the queue.\nRenueva en Journal > MT5. Conserva la cola y la vinculacion.";
+      else if(journalAccessHint==JOURNAL_ARCHIVED_PAIR)
+         hint="Restaura la cuenta en Journal. Si sigue sin vincular, genera un codigo nuevo.\nRestore in Journal. If still unpaired, generate a new code.";
+      else if(journalAccessHint==JOURNAL_HISTORY_DATE)
+         hint="Journal: revisa la fecha inicial (1970-01-03 a 3000-12-31). Si esta fija, avisa al admin.\nCheck the initial date in Journal. If locked, ask admin.";
       else if(journalAccessHint==JOURNAL_ARCHIVED)
          hint="Cuenta archivada. Restaura en Journal y aplica JournalEnabled false/true sin codigo.\nArchived. Restore and restart without a code.";
       else if(journalAccessHint==JOURNAL_DEVICE_REVOKED)

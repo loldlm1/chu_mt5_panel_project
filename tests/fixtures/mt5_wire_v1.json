@@ -67,6 +67,9 @@
   "archived_account": {
     "detail": "account_archived"
   },
+  "invalid_history_start": {
+    "detail": "invalid_history_start"
+  },
   "heartbeat_ack": {
     "protocol": 1,
     "ok": true,

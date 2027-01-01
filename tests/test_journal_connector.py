@@ -430,7 +430,7 @@ class ConnectorSourceTests(unittest.TestCase):
         for label in fixture['terminal_labels'].values():
             self.assertIn(json.dumps(label), native)
         panel = (ROOT / 'Scripts/Chu_Panel_Status_Tests.mq5').read_text()
-        for key in ('expired_license', 'revoked_license', 'revoked_device', 'archived_account'):
+        for key in ('expired_license', 'revoked_license', 'revoked_device', 'archived_account', 'invalid_history_start'):
             self.assertIn(json.dumps(json.dumps(fixture[key], separators=(',', ':'))), panel)
         self.assertIn(fixture['ticket'], native)
         self.assertIn(fixture['commission'], native)

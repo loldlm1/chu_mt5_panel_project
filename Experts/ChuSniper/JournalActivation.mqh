@@ -5,6 +5,8 @@
 #define JOURNAL_EXPIRED "licencia caducada"
 #define JOURNAL_REVOKED "licencia revocada"
 #define JOURNAL_ARCHIVED "cuenta archivada"
+#define JOURNAL_ARCHIVED_PAIR "cuenta archivada | codigo anulado"
+#define JOURNAL_HISTORY_DATE "revisa la fecha inicial"
 #define JOURNAL_DEVICE_REVOKED "dispositivo revocado"
 #define JOURNAL_FULL "5/5 | desconecta en Journal > MT5"
 #define JOURNAL_PAUSED "pausa | reconecta en Journal > MT5"
@@ -100,6 +102,7 @@ string JournalRefusalHint(const int code,const string reply)
    if(code==403 && detail=="license_revoked")return JOURNAL_REVOKED;
    if(code==401 && detail=="account_archived")return JOURNAL_ARCHIVED;
    if(code==401 && detail=="device_revoked")return JOURNAL_DEVICE_REVOKED;
+   if(code==409 && detail=="invalid_history_start")return JOURNAL_HISTORY_DATE;
    return code==403?"revisa licencia":"";
 }
 bool JournalCredentialRefused(const int code,const ulong now,const string reply)
@@ -123,9 +126,10 @@ string JournalTerminalBody(const string code="")
    return JournalActivationBody(AccountInfoString(ACCOUNT_COMPANY),AccountInfoString(ACCOUNT_SERVER),
       JournalUInt((ulong)AccountInfoInteger(ACCOUNT_LOGIN)),AccountInfoString(ACCOUNT_CURRENCY),code);
 }
-bool JournalActivationFailure(const int status,const ulong now,const string reply="")
+bool JournalActivationFailure(const int status,const ulong now,const string reply="",const bool pairing=false)
 {
    string hint=JournalRefusalHint(status,reply);
+   if(pairing && hint==JOURNAL_ARCHIVED)hint=JOURNAL_ARCHIVED_PAIR;
    journalAccessHint=hint!=""?hint:status==426?"actualiza Manager":
       status==409?"revisa cuenta y moneda":status==401 || status==422?"genera otro codigo":"revisa WebRequest";
    JournalFailure(now,"transport");return false;
@@ -139,7 +143,7 @@ bool JournalStartActivation(const ulong now)
    string body=JournalTerminalBody(JournalPairingCode),reply;
    int status=JournalHttp(JournalOrigin,"activate","",body,reply);
    if(status!=200 || !JournalActivationMatches(reply,journalInstance,body) || JournalField(reply,"device_id")!="null")
-      return JournalActivationFailure(status,now,reply);
+      return JournalActivationFailure(status,now,reply,true);
    string token=JournalPlain(JournalField(reply,"token")),account=JournalPlain(JournalField(reply,"account_id"));
    if(!JournalTokenValid(token))return JournalActivationFailure(0,now);
    // Save the bearer *before* consuming the code. A restart can finish with
@@ -155,14 +159,14 @@ bool JournalPair(const ulong now)
    string body=JournalTerminalBody(),reply;
    bool recover=journalResumePending;
    int status=JournalHttp(JournalOrigin,recover?"activate":"pair",journalPending,body,reply);
-   if(status==401 && !recover)
+   if(status==401 && !recover && JournalRefusalHint(status,reply)!=JOURNAL_ARCHIVED)
    {
       // The reply may have been lost after commit. Check the same bearer on
       // the active-device route before ever requesting a replacement code.
       journalResumePending=true;JournalSuccess(now);return false;
    }
    if(recover && status==423){JournalCredentialRefused(status,now,reply);return false;}
-   if(status!=(recover?200:201))return JournalActivationFailure(status,now,reply);
+   if(status!=(recover?200:201))return JournalActivationFailure(status,now,reply,!recover);
    string device=JournalPlain(JournalField(reply,"device_id")),start=JournalPlain(JournalField(reply,"history_start"));
    string session=JournalPlain(JournalField(reply,"session_id"));
    if(!JournalActivationMatches(reply,journalInstance,body) || !JournalUuidValid(device) || !JournalUuidValid(session) ||
